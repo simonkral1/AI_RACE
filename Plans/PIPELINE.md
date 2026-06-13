@@ -33,6 +33,7 @@ A new player can: launch, pick a faction, understand what to do within 2 minutes
 - [ ] **P1.4** Menus & shell polish: faction select, intro/briefing, settings, top bar — professional layout, hierarchy, hover/focus states.
 
 ### P2 — Adjustable panel layout
+- [x] **P2.0 (Simon direct, 2026-06-13)** Remove the left faction panel entirely → two-column layout (map + command center). Rival intel was NOT lost: the map already renders a full click-to-open faction dossier (capability/safety/trust/compute, fog-of-war banded). Branch `panel-victory`.
 - [ ] **P2.1** Resizable splitters on left/right panels (drag, persisted to localStorage).
 - [ ] **P2.2** Collapsible sections (accordion) in both panels; faction cards collapse to one-line rows with microbars.
 - [ ] **P2.3** Full panel collapse to icon rails, `[` / `]` shortcuts, map full-bleed mode.
@@ -71,7 +72,9 @@ A new player can: launch, pick a faction, understand what to do within 2 minutes
 - [ ] **P7.1** Onboarding: first-turn guided callouts (existing tutorial.ts audit/extend); "what do I do" affordances.
 - [x] **P7.2a** Rebuild `scripts/playtest_assert.mjs` against the current UI: boot → continue-or-new campaign → faction select → lock directive → advance quarter (deterministic) → event choice → assert no console errors/unstyled DOM at each step, screenshots to output/overnight/. This is the pipeline's regression smoke for every later wave.
 - [ ] **P7.2** Automated playtest harness: scripted full-campaign runs in `?no_llm=1`, assert no crash, victory/loss reachable, stat ranges sane; run nightly each iteration.
+- [x] **P7.3a (Simon direct, 2026-06-13)** Victory conditions clearer + harder. CLEARER: command-center "How You Win" section now shows the closest path's per-requirement ✓/○ checklist with live values, plus a difficulty/sustain status note (token-correct on dark shell). HARDER: tightened thresholds (safe AGI 80→85 / global 70→75, dominant lead 80→100% / cap 90→92, soft power cap 80→85, regulatory 65→70 / 60→65, alliance+control influence 120→130); added `EARLIEST_DECISIVE_TURN=8` gate and `VICTORY_SUSTAIN_TURNS=2` (a decisive lead must be held 2 consecutive turns — engine `victoryWatch`). +3 engine tests. Branch `panel-victory`.
 - [ ] **P7.3** Balance pass from playtest telemetry: income curves, tech costs, victory condition tuning (typical win turn 18–28 target).
+- [ ] **P7.3b (FOLLOW-UP, found 2026-06-13)** `influence` is clamped to [0,100] but the **alliance (≥130) and control (≥130) government victories are therefore unreachable** — dead win paths. Either exempt influence from the clamp, add an influence-boosting mechanic that exceeds 100, or rescale those thresholds. Was already broken at 120 pre-change.
 - [ ] **P7.4** Juice: micro-animations on stat changes, turn-start/end transitions, sound hooks (audio.ts exists).
 
 ## Iteration protocol (each wakeup)

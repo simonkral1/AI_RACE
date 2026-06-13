@@ -1,5 +1,5 @@
 import { ACTIONS } from '../data/actions.js';
-import { ACTION_POINTS_PER_TURN, DETECTION, ESPIONAGE, GOVERNMENT_VICTORY, MAX_TURN, OPENNESS_MULTIPLIERS, SAFETY_THRESHOLDS } from './constants.js';
+import { ACTION_POINTS_PER_TURN, DETECTION, EARLIEST_DECISIVE_TURN, ESPIONAGE, GOVERNMENT_VICTORY, MAX_TURN, OPENNESS_MULTIPLIERS, SAFETY_THRESHOLDS, VICTORY_SUSTAIN_TURNS } from './constants.js';
 import { addUnifiedResearch, getUnifiedResearchPool, normalizeUnifiedResearch, spendUnifiedResearch } from './research.js';
 import { computeGlobalSafety, applyResourceDelta, applyScoreDelta, applyStatDelta, computeResearchGain } from './stats.js';
 import { unlockAvailableTechs } from './tech.js';
@@ -642,23 +642,56 @@ export const resolveTurn = (
     }
   }
 
-  // Check for non-deployment victory/loss conditions for all factions
-  for (const faction of Object.values(state.factions)) {
-    // Check victory conditions (dominant, public trust, alliance, control)
-    const victoryResult = checkVictoryConditions(state, faction.id, false);
-    if (victoryResult.victory) {
+  // Decisive (non-deployment) victories — dominant, public trust, alliance, control.
+  // Two difficulty gates apply (see constants.ts):
+  //   1. Nothing can trigger before EARLIEST_DECISIVE_TURN.
+  //   2. The condition must be HELD for VICTORY_SUSTAIN_TURNS consecutive turns
+  //      (a single lucky spike is not enough — the lead must be sustained).
+  let decisiveCandidate: { factionId: string; type: VictoryType; message: string } | null = null;
+  if (state.turn >= EARLIEST_DECISIVE_TURN) {
+    for (const faction of Object.values(state.factions)) {
+      const victoryResult = checkVictoryConditions(state, faction.id, false);
+      if (victoryResult.victory && victoryResult.type) {
+        decisiveCandidate = {
+          factionId: faction.id,
+          type: victoryResult.type,
+          message: victoryResult.message,
+        };
+        break;
+      }
+    }
+  }
+
+  if (decisiveCandidate) {
+    const watch = state.victoryWatch;
+    if (watch && watch.factionId === decisiveCandidate.factionId && watch.type === decisiveCandidate.type) {
+      watch.turns += 1;
+    } else {
+      state.victoryWatch = { factionId: decisiveCandidate.factionId, type: decisiveCandidate.type, turns: 1 };
+    }
+
+    if (state.victoryWatch!.turns >= VICTORY_SUSTAIN_TURNS) {
       state.gameOver = true;
-      state.winnerId = faction.id;
-      state.victoryType = victoryResult.type;
-      state.log.push(victoryResult.message);
+      state.winnerId = decisiveCandidate.factionId;
+      state.victoryType = decisiveCandidate.type;
+      state.log.push(decisiveCandidate.message);
       return;
     }
 
-    // Check loss conditions (collapse, obsolescence, coup)
+    const watcherName = state.factions[decisiveCandidate.factionId]?.name ?? decisiveCandidate.factionId;
+    state.log.push(
+      `${watcherName} is on the brink of a decisive victory — holding the condition ${state.victoryWatch!.turns}/${VICTORY_SUSTAIN_TURNS} turns.`
+    );
+  } else {
+    // Condition broken (or too early): reset the streak.
+    state.victoryWatch = undefined;
+  }
+
+  // Check loss conditions (collapse, obsolescence, coup) for all factions
+  for (const faction of Object.values(state.factions)) {
     const lossResult = checkLossConditions(state, faction.id, false);
     if (lossResult.loss) {
-      // For now, only end game if the player faction would lose
-      // (can be expanded to handle AI faction losses differently)
+      // For now, only warn (can be expanded to handle AI faction losses differently)
       state.log.push(`Warning: ${lossResult.message}`);
     }
   }

@@ -1,5 +1,7 @@
 import { div, span, el, button } from './base.js';
 import { renderMiniVictoryBars } from './VictoryTracker.js';
+import { calculateVictoryProgress } from '../../core/victoryConditions.js';
+import { EARLIEST_DECISIVE_TURN, VICTORY_SUSTAIN_TURNS } from '../../core/constants.js';
 import type {
   ActionDefinition,
   GameState,
@@ -770,12 +772,62 @@ function createDirectiveLockerPanel(
 function createVictorySection(state: GameState, factionId: string): HTMLElement {
   const section = div({ className: 'command-center__victory' });
 
-  section.appendChild(createSectionHeader('Victory Progress'));
+  section.appendChild(createSectionHeader('How You Win'));
 
-  // Use mini victory bars from VictoryTracker
+  // Mini bars: all paths at a glance.
   const bars = renderMiniVictoryBars(state, factionId);
   bars.className = 'command-center__victory-bars';
   section.appendChild(bars);
+
+  // Primary objective: the path you're closest to, with an explicit checklist so
+  // it's clear exactly what's still missing.
+  const progress = calculateVictoryProgress(state, factionId).filter((p) => !p.isWarning);
+  const primary = progress.slice().sort((a, b) => b.progress - a.progress)[0];
+
+  if (primary) {
+    const detail = div({ className: 'command-center__victory-detail' });
+
+    const head = div({ className: 'command-center__victory-detail-head' });
+    head.appendChild(span({ className: 'command-center__victory-detail-label', text: `Closest: ${primary.label}` }));
+    head.appendChild(span({ className: 'command-center__victory-detail-pct', text: `${primary.progress}%` }));
+    detail.appendChild(head);
+
+    const reqs = primary.subRequirements ?? primary.requirements.map((text) => ({ text, met: false }));
+    const list = div({ className: 'command-center__victory-reqs' });
+    for (const req of reqs) {
+      const row = div({ className: `command-center__victory-req ${req.met ? 'is-met' : 'is-unmet'}` });
+      row.appendChild(span({ className: 'command-center__victory-req-mark', text: req.met ? '✓' : '○' }));
+      row.appendChild(span({ className: 'command-center__victory-req-text', text: req.text }));
+      list.appendChild(row);
+    }
+    detail.appendChild(list);
+    section.appendChild(detail);
+  }
+
+  // Difficulty status: turn-gate before the decisive window, or the live sustain
+  // countdown once someone is on the brink.
+  const watch = state.victoryWatch;
+  if (watch) {
+    const isPlayer = watch.factionId === factionId;
+    const who = isPlayer ? 'You are' : `${state.factions[watch.factionId]?.name ?? 'A rival'} is`;
+    const note = div({
+      className: `command-center__victory-note ${isPlayer ? 'is-good' : 'is-bad'}`,
+      text: `${who} holding a decisive lead — ${watch.turns}/${VICTORY_SUSTAIN_TURNS} turns. ${isPlayer ? 'Sustain it to win.' : 'Disrupt it before they lock the win.'}`,
+    });
+    section.appendChild(note);
+  } else if (state.turn < EARLIEST_DECISIVE_TURN) {
+    const note = div({
+      className: 'command-center__victory-note',
+      text: `Decisive wins (dominance, soft power, alliance, control) unlock at turn ${EARLIEST_DECISIVE_TURN}. Then the lead must be held ${VICTORY_SUSTAIN_TURNS} turns.`,
+    });
+    section.appendChild(note);
+  } else {
+    const note = div({
+      className: 'command-center__victory-note',
+      text: `A decisive lead must be held ${VICTORY_SUSTAIN_TURNS} consecutive turns to win.`,
+    });
+    section.appendChild(note);
+  }
 
   return section;
 }
@@ -1843,6 +1895,110 @@ export const EXPANDED_COMMAND_CENTER_STYLES = `
 
 .command-center__victory-bars {
   margin-top: 8px;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Ensure mini-bar text is readable on the dark command-center shell
+   (VictoryTracker's own styles fall back to near-black). */
+.command-center__victory .victory-mini-bars__label {
+  color: var(--ink);
+}
+.command-center__victory .victory-mini-bars__pct {
+  color: var(--muted);
+}
+.command-center__victory .victory-mini-bars__bar {
+  background: var(--surface-inset, rgba(140, 170, 200, 0.12));
+}
+
+/* Primary-objective checklist */
+.command-center__victory-detail {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--surface-inset, rgba(140, 170, 200, 0.08));
+  border-radius: var(--radius-sm, 3px);
+  border-left: 2px solid var(--accent-safety);
+}
+
+.command-center__victory-detail-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+
+.command-center__victory-detail-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--ink);
+}
+
+.command-center__victory-detail-pct {
+  font-family: var(--mono, 'IBM Plex Mono', monospace);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-safety);
+}
+
+.command-center__victory-reqs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.command-center__victory-req {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.command-center__victory-req-mark {
+  flex-shrink: 0;
+  font-weight: 700;
+  width: 12px;
+  text-align: center;
+}
+
+.command-center__victory-req.is-met .command-center__victory-req-mark {
+  color: var(--accent-safety);
+}
+
+.command-center__victory-req.is-met .command-center__victory-req-text {
+  color: var(--ink);
+}
+
+.command-center__victory-req.is-unmet .command-center__victory-req-mark {
+  color: var(--muted);
+}
+
+.command-center__victory-req.is-unmet .command-center__victory-req-text {
+  color: var(--muted);
+}
+
+/* Difficulty / sustain status note */
+.command-center__victory-note {
+  margin-top: 10px;
+  padding: 8px 10px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--muted);
+  background: var(--surface-inset, rgba(140, 170, 200, 0.06));
+  border-radius: var(--radius-sm, 3px);
+}
+
+.command-center__victory-note.is-good {
+  color: var(--ink);
+  border-left: 2px solid var(--accent-safety);
+  background: rgba(58, 154, 106, 0.12);
+}
+
+.command-center__victory-note.is-bad {
+  color: var(--ink);
+  border-left: 2px solid var(--danger);
+  background: var(--danger-bg, rgba(217, 79, 61, 0.14));
 }
 
 /* Action Bar — bottom of command center */

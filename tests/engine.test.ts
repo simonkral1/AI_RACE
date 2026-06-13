@@ -370,6 +370,67 @@ describe('resolveTurn', () => {
     });
   });
 
+  describe('decisive victory gating (turn gate + sustain)', () => {
+    // Helper: rig us_lab_a to satisfy the Dominant victory (high capability + a
+    // commanding lead over every other lab). Uses capability rather than influence
+    // because influence is clamped to 100, below the alliance/control thresholds.
+    const rigDominantVictory = (state: GameState) => {
+      state.factions['us_lab_a'].capabilityScore = 95; // >= dominant minCapability
+      for (const faction of Object.values(state.factions)) {
+        if (faction.type === 'lab' && faction.id !== 'us_lab_a') faction.capabilityScore = 5;
+      }
+    };
+
+    it('does not award a decisive victory before EARLIEST_DECISIVE_TURN', () => {
+      const state = createInitialState();
+      const rng = seededRng(42);
+      state.turn = 3; // -> 4 after advance, still below the gate (8)
+      rigDominantVictory(state);
+
+      resolveTurn(state, {}, rng);
+
+      expect(state.gameOver).toBe(false);
+      expect(state.victoryWatch).toBeUndefined();
+    });
+
+    it('requires the condition to be held for VICTORY_SUSTAIN_TURNS', () => {
+      const state = createInitialState();
+      const rng = seededRng(42);
+      state.turn = 10; // past the gate
+      rigDominantVictory(state);
+
+      // First qualifying turn: on the brink, not yet won.
+      resolveTurn(state, {}, rng);
+      expect(state.gameOver).toBe(false);
+      expect(state.victoryWatch?.factionId).toBe('us_lab_a');
+      expect(state.victoryWatch?.type).toBe('dominant');
+      expect(state.victoryWatch?.turns).toBe(1);
+
+      // Re-rig (a turn of income/decay may have nudged values) and sustain.
+      rigDominantVictory(state);
+      resolveTurn(state, {}, rng);
+      expect(state.gameOver).toBe(true);
+      expect(state.winnerId).toBe('us_lab_a');
+      expect(state.victoryType).toBe('dominant');
+    });
+
+    it('resets the streak when the condition lapses', () => {
+      const state = createInitialState();
+      const rng = seededRng(42);
+      state.turn = 10;
+      rigDominantVictory(state);
+
+      resolveTurn(state, {}, rng);
+      expect(state.victoryWatch?.turns).toBe(1);
+
+      // Break the condition: a rival lab closes the capability gap.
+      state.factions['us_lab_b'].capabilityScore = 90;
+      resolveTurn(state, {}, rng);
+      expect(state.gameOver).toBe(false);
+      expect(state.victoryWatch).toBeUndefined();
+    });
+  });
+
   describe('game over handling', () => {
     it('does not resolve turns when game is over', () => {
       const state = createInitialState();

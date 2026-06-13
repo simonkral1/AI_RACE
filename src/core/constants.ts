@@ -45,6 +45,12 @@ export const TURN_START_QUARTER = 1;
 // Game ends at turn 32 (2033 Q4) - 8 years of quarters
 export const MAX_TURN = 32;
 
+// Difficulty gates for decisive (non-deployment, non-time-limit) victories:
+// dominant, public_trust, alliance, control.
+// These must be earned, not stumbled into early or held for a single lucky turn.
+export const EARLIEST_DECISIVE_TURN = 8;   // No decisive victory before 2028 (2 years in)
+export const VICTORY_SUSTAIN_TURNS = 2;    // Condition must hold this many consecutive turns
+
 // Government victory thresholds
 export const GOVERNMENT_VICTORY = {
   allLabsSafeThreshold: 60, // All labs must have safetyScore >= this

@@ -143,6 +143,12 @@ export interface GameState {
   lossType?: string;
   /** Faction that lost (if specific faction lost) */
   loserId?: string;
+  /**
+   * Tracks a faction currently meeting a decisive victory condition, and for how
+   * many consecutive turns. A decisive victory is only declared once the condition
+   * is sustained for VICTORY_SUSTAIN_TURNS. Transient (not persisted across reload).
+   */
+  victoryWatch?: { factionId: string; type: string; turns: number };
 }
 
 export interface StrategyProfile {

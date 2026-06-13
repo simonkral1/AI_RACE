@@ -28,31 +28,34 @@ export type LossType =
 export const MIN_VICTORY_TURN = 0;
 
 // Victory thresholds
+// Tightened 2026-06-13 for a harder game: decisive wins should demand a clearly
+// dominant position, not a marginal edge. See also EARLIEST_DECISIVE_TURN and
+// VICTORY_SUSTAIN_TURNS in constants.ts (a condition must also be HELD to win).
 export const VICTORY_THRESHOLDS = {
   safeAgi: {
-    factionSafety: 80,
-    globalSafety: 70,
+    factionSafety: 85,          // Was 80 — safe deployment must be genuinely safe
+    globalSafety: 75,           // Was 70 — the world must be broadly stable, not just you
   },
   dominant: {
-    capabilityLeadPercent: 80,  // Must have 80%+ capability lead over second place
-    minCapability: 90,          // Must have at least this much capability (prevents early trigger)
+    capabilityLeadPercent: 100, // Was 80 — must be at least 2x the runner-up
+    minCapability: 92,          // Was 90
   },
   publicTrust: {
     minTrust: 97,               // Very high trust required
-    minCapability: 80,          // Proxy for "products deployed"
+    minCapability: 85,          // Was 80 — proxy for broadly deployed products
   },
   regulatory: {
     maxTurn: MAX_TURN,
-    labSafetyMin: 65,
-    globalSafetyMin: 60,
+    labSafetyMin: 70,           // Was 65 — every lab must be solidly safe
+    globalSafetyMin: 65,        // Was 60
   },
   alliance: {
     minTrust: 93,               // Trust threshold for each ally (very high to prevent early trigger)
     minAllies: 4,               // Need 4+ factions as allies
-    minInfluence: 120,          // Government needs very high influence
+    minInfluence: 130,          // Was 120 — commanding influence
   },
   control: {
-    minInfluence: 120,          // Near-total control (raised to prevent early trigger)
+    minInfluence: 130,          // Was 120 — near-total control
     labCapabilityMax: 15,       // Labs must be heavily suppressed
   },
   // Loss thresholds
@@ -89,12 +92,20 @@ export interface LossResult {
   details?: Record<string, number | string>;
 }
 
+/** A single requirement toward a victory, with whether it is currently satisfied. */
+export interface VictoryRequirement {
+  text: string;
+  met: boolean;
+}
+
 export interface VictoryProgress {
   type: VictoryType | LossType;
   label: string;
   progress: number;        // 0-100
   isWarning?: boolean;     // True for loss conditions approaching threshold
   requirements: string[];
+  /** Structured requirements with met/unmet flags (drives ✓/✗ display). */
+  subRequirements?: VictoryRequirement[];
   currentStatus: string;
 }
 
@@ -508,6 +519,11 @@ export function calculateVictoryProgress(state: GameState, factionId: string): V
         `Global Safety >= ${VICTORY_THRESHOLDS.safeAgi.globalSafety}`,
         'AGI Capability unlocked',
       ],
+      subRequirements: [
+        { text: `Your Safety ≥ ${VICTORY_THRESHOLDS.safeAgi.factionSafety} (now ${faction.safetyScore.toFixed(0)})`, met: faction.safetyScore >= VICTORY_THRESHOLDS.safeAgi.factionSafety },
+        { text: `Global Safety ≥ ${VICTORY_THRESHOLDS.safeAgi.globalSafety} (now ${state.globalSafety.toFixed(0)})`, met: state.globalSafety >= VICTORY_THRESHOLDS.safeAgi.globalSafety },
+        { text: `AGI capability unlocked`, met: faction.canDeployAgi },
+      ],
       currentStatus: `Safety: ${faction.safetyScore.toFixed(0)}, Global: ${state.globalSafety.toFixed(0)}, AGI: ${faction.canDeployAgi ? 'Ready' : 'Not ready'}`,
     });
 
@@ -525,6 +541,10 @@ export function calculateVictoryProgress(state: GameState, factionId: string): V
         `${VICTORY_THRESHOLDS.dominant.capabilityLeadPercent}%+ capability lead over competitors`,
         `Capability >= ${VICTORY_THRESHOLDS.dominant.minCapability}`,
       ],
+      subRequirements: [
+        { text: `Capability ≥ ${VICTORY_THRESHOLDS.dominant.minCapability} (now ${faction.capabilityScore.toFixed(0)})`, met: faction.capabilityScore >= VICTORY_THRESHOLDS.dominant.minCapability },
+        { text: `${VICTORY_THRESHOLDS.dominant.capabilityLeadPercent}%+ lead over rivals (now ${capabilityLead.toFixed(0)}%)`, met: capabilityLead >= VICTORY_THRESHOLDS.dominant.capabilityLeadPercent },
+      ],
       currentStatus: `Lead: ${capabilityLead.toFixed(0)}%, Capability: ${faction.capabilityScore.toFixed(0)}`,
     });
 
@@ -539,6 +559,10 @@ export function calculateVictoryProgress(state: GameState, factionId: string): V
       requirements: [
         `Soft Power >= ${VICTORY_THRESHOLDS.publicTrust.minTrust}`,
         `Capability >= ${VICTORY_THRESHOLDS.publicTrust.minCapability}`,
+      ],
+      subRequirements: [
+        { text: `Soft Power ≥ ${VICTORY_THRESHOLDS.publicTrust.minTrust} (now ${faction.resources.trust.toFixed(0)})`, met: faction.resources.trust >= VICTORY_THRESHOLDS.publicTrust.minTrust },
+        { text: `Capability ≥ ${VICTORY_THRESHOLDS.publicTrust.minCapability} (now ${faction.capabilityScore.toFixed(0)})`, met: faction.capabilityScore >= VICTORY_THRESHOLDS.publicTrust.minCapability },
       ],
       currentStatus: `Soft Power: ${faction.resources.trust.toFixed(0)}, Capability: ${faction.capabilityScore.toFixed(0)}`,
     });
@@ -592,6 +616,11 @@ export function calculateVictoryProgress(state: GameState, factionId: string): V
         `Global Safety >= ${VICTORY_THRESHOLDS.regulatory.globalSafetyMin}`,
         `Survive to turn ${VICTORY_THRESHOLDS.regulatory.maxTurn}`,
       ],
+      subRequirements: [
+        { text: `All ${labs.length} labs safety ≥ ${VICTORY_THRESHOLDS.regulatory.labSafetyMin} (now ${compliantLabs.length}/${labs.length})`, met: compliantLabs.length === labs.length },
+        { text: `Global Safety ≥ ${VICTORY_THRESHOLDS.regulatory.globalSafetyMin} (now ${state.globalSafety.toFixed(0)})`, met: state.globalSafety >= VICTORY_THRESHOLDS.regulatory.globalSafetyMin },
+        { text: `Reach turn ${VICTORY_THRESHOLDS.regulatory.maxTurn} (${turnsRemaining} left)`, met: state.turn >= VICTORY_THRESHOLDS.regulatory.maxTurn },
+      ],
       currentStatus: `Labs: ${compliantLabs.length}/${labs.length} compliant, ${turnsRemaining} turns remaining`,
     });
 
@@ -610,6 +639,10 @@ export function calculateVictoryProgress(state: GameState, factionId: string): V
         `${VICTORY_THRESHOLDS.alliance.minAllies}+ factions with soft power >= ${VICTORY_THRESHOLDS.alliance.minTrust}`,
         `Influence >= ${VICTORY_THRESHOLDS.alliance.minInfluence}`,
       ],
+      subRequirements: [
+        { text: `${VICTORY_THRESHOLDS.alliance.minAllies}+ allies (soft power ≥ ${VICTORY_THRESHOLDS.alliance.minTrust}) — now ${potentialAllies.length}`, met: potentialAllies.length >= VICTORY_THRESHOLDS.alliance.minAllies },
+        { text: `Influence ≥ ${VICTORY_THRESHOLDS.alliance.minInfluence} (now ${faction.resources.influence.toFixed(0)})`, met: faction.resources.influence >= VICTORY_THRESHOLDS.alliance.minInfluence },
+      ],
       currentStatus: `Allies: ${potentialAllies.length}/${VICTORY_THRESHOLDS.alliance.minAllies}, Influence: ${faction.resources.influence.toFixed(0)}`,
     });
 
@@ -625,6 +658,10 @@ export function calculateVictoryProgress(state: GameState, factionId: string): V
       requirements: [
         `All labs capability <= ${VICTORY_THRESHOLDS.control.labCapabilityMax}`,
         `Influence >= ${VICTORY_THRESHOLDS.control.minInfluence}`,
+      ],
+      subRequirements: [
+        { text: `All ${labs.length} labs capability ≤ ${VICTORY_THRESHOLDS.control.labCapabilityMax} (now ${controlledLabs.length}/${labs.length})`, met: controlledLabs.length === labs.length },
+        { text: `Influence ≥ ${VICTORY_THRESHOLDS.control.minInfluence} (now ${faction.resources.influence.toFixed(0)})`, met: faction.resources.influence >= VICTORY_THRESHOLDS.control.minInfluence },
       ],
       currentStatus: `Labs controlled: ${controlledLabs.length}/${labs.length}, Influence: ${faction.resources.influence.toFixed(0)}`,
     });
