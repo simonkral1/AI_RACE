@@ -43,6 +43,12 @@ starting values; package E5 tunes them against section 6. Resources and scores s
 - Quarterly output `R = (8 + freeCompute * 0.9) * researchMultiplier * (crisis ? 0.8 : 1)`; capability track
   gets `R * posture.capability%`, safety track `R * posture.safety%`. Products share yields capital
   `freeCompute * posture.products% * 0.10 * (1 + 0.25 * products)` (governments: influence, at 0.04).
+- Validation (labs): each quarter assurance rises by
+  `V = safetyOutput * 0.6 * (1 − assurance / 100) / (1 + 0.4 * generation)`, where `safetyOutput` is the safety
+  track's quarterly output. It is not consumed from the pool. This is the main source of assurance: keeping
+  a new generation validated costs compute that could have gone to capability. Safety techs keep their flat
+  bonuses and perks. Governments get no validation; their safety slot funds oversight techs.
+- Automatic purchases: at most one unlock per track per quarter.
 - `research_capabilities` / `research_safety` stay as moves but become sprints: cost 5 capital, add 35% of
   that track's quarterly output this quarter. They are no longer the main source of research.
 - Forecast API for the UI, in `src/core/forecast.ts`:
@@ -201,8 +207,8 @@ subscription). No OpenRouter. Tiers, each overridable by env (`AGENT_TIER_<NAME>
 | A2 | Balance harness and scripted policies | `src/cli.ts`, `src/sim/`, `tests/sim/` | merged 05ef407; baseline 3/10 targets |
 | A3 | Split `src/ui/main.ts` into `src/ui/app/` modules | `src/ui/main.ts`, `src/ui/app/` | merged c5a4396 |
 | A4 | Map panel: political styling, layout, living layers | `WorldMapCanvas.ts`, `src/ui/map/`, map CSS, map section of `index.html` | wave 0 |
-| E2 | Assurance, launch risk, launch resolution | `src/core/risk.ts`, safety/deploy parts of core, `src/ai/launchPolicy.ts` | wave 0 |
-| E1 | Posture and research tracks | research/tech/income parts of core, AI posture | after A3 + E2 |
+| E2 | Assurance, launch risk, launch resolution | `src/core/risk.ts`, safety/deploy parts of core, `src/ai/launchPolicy.ts` | merged 3319898; no catastrophes yet (AI rebuilds assurance to 100 for free) |
+| E1 | Posture and research tracks | research/tech/income parts of core, AI posture | running |
 | E3 | Training runs and scarcity | projects/economy parts of core | after E1 |
 | E4 | Governments: license, export controls, governed transition | agreements/victory parts of core | after E2 |
 | E5 | Asymmetry and balance tuning to targets | `BALANCE`, policies | after E1–E4 |
@@ -237,3 +243,12 @@ Also: the `balanced` policy as US Executive wins by control 100% of the time —
   `renderLog` clears `state.log` as a render side effect.
 - Browser tests flake under machine load when several agents run Playwright at once; re-run a failing spec
   alone before treating it as real.
+- From E2: 100 seeds at spec values gave safe_agi 87, control 13; winners Nexus 51, DeepCent 25, US Executive
+  12, OpenBrain 11, PRC 1; mean 23.3 turns. Scripted governments filed about 192 injunctions per 100 games
+  (trigger: band midpoint > 0.15), which stretches games; scripted sabotage never fired. `cli.ts` does not
+  yet report contained failures. `src/sim/policies.ts` still uses `launchLooksSafe` thresholds.
+- For G1 (prompts are stale after E2): `llmDecision.ts` `isDeployAgiAvailable` still requires 85/75 and sends
+  `safetyThresholds`; `server/agentServer.ts` persona text mentions "safety >= 80 and global safety >= 70";
+  `gamemaster.ts` and `narrativeAI.ts` say "deploy safe AGI". Agents must be told launch is a gamble shown as
+  a band, the three outcomes, and that `share_safety`, `injunction`, `sabotage` need an open window.
+- `purchaseTech` called directly from the UI bypasses the decay hook until the next quarter (`syncGeneration`).
