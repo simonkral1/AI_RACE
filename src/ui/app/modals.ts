@@ -3,7 +3,6 @@ import { BranchId } from '../../core/types.js';
 import { EXPANDED_COMMAND_CENTER_STYLES } from '../components/ExpandedCommandCenter.js';
 import { EventModal } from '../components/EventModal.js';
 import { type ChatMessage as GMChatMessage, type QuickActionType as GMQuickActionType, hideGamemasterModal, showGamemasterModal, updateGamemasterModal } from '../components/GamemasterModal.js';
-import { INTRO_SEQUENCE_STYLES } from '../components/IntroSequence.js';
 import { TECH_TREE } from '../../data/techTree.js';
 import { TECH_TREE_MODAL_STYLES, TechTreeModal } from '../components/TechTreeModal.js';
 import { autosave } from '../saveManager.js';
@@ -202,14 +201,6 @@ export const toggleTechTreeModal = (): void => {
 
 // Inject Command Center and Tech Tree Modal styles
 export const injectCommandCenterStyles = (): void => {
-  // Inject Intro Sequence styles
-  if (!document.getElementById('intro-sequence-styles')) {
-    const introStyle = document.createElement('style');
-    introStyle.id = 'intro-sequence-styles';
-    introStyle.textContent = INTRO_SEQUENCE_STYLES;
-    document.head.appendChild(introStyle);
-  }
-
   // Inject Tech Tree Modal styles
   if (!document.getElementById('tech-tree-modal-styles')) {
     const techTreeStyle = document.createElement('style');
