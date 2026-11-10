@@ -13,6 +13,7 @@ export interface SerializedGameState {
   globalSafety: number;
   gameOver: boolean;
   winnerId?: string;
+  coWinnerId?: string;
   log: string[];
   logVisibility?: GameState['logVisibility'];
   version: number;
@@ -69,6 +70,7 @@ export const serializeState = (
     globalSafety: state.globalSafety,
     gameOver: state.gameOver,
     winnerId: state.winnerId,
+    coWinnerId: state.coWinnerId,
     logVisibility: state.logVisibility,
     log: state.log.slice(-50), // Keep last 50 log entries
     version: SAVE_VERSION,
@@ -178,6 +180,7 @@ export const deserializeState = (json: SerializedGameState): GameState => {
     globalSafety: json.globalSafety,
     gameOver: json.gameOver,
     winnerId: json.winnerId,
+    coWinnerId: json.coWinnerId,
     log: json.log,
     logVisibility: json.logVisibility,
     alliances,
@@ -186,7 +189,8 @@ export const deserializeState = (json: SerializedGameState): GameState => {
     victoryType: json.victoryType,
     lossType: json.lossType,
     loserId: json.loserId,
-    campaign: json.campaign,
+    // Saves written before the government package lack its campaign fields.
+    campaign: json.campaign && { ...json.campaign, exportControls: json.campaign.exportControls ?? {}, mobilization: json.campaign.mobilization ?? null, injunctions: json.campaign.injunctions ?? [], controlStreak: json.campaign.controlStreak ?? {} },
     eventState: json.eventState,
     globalSafetyModifier: json.globalSafetyModifier ?? 0,
     victoryWatch: json.victoryWatch,

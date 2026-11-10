@@ -1,14 +1,14 @@
 import type { ActionChoice, ActionDefinition, GameState } from './types.js';
 import { ACTIONS } from '../data/actions.js';
-import { activeAgreements, bilateralTrust, canRegulate, ensureCampaignState, homeGovernment } from './campaign.js';
+import { activeAgreements, bilateralTrust, canRegulate, ensureCampaignState, exportControlsActive, homeGovernment, ownsChipAsset } from './campaign.js';
 import { formatBand, getLaunchRiskBand } from './risk.js';
 import { computeResearchGain } from './stats.js';
 import { getResearchPerks } from './researchStrategy.js';
 import { BALANCE, OPENNESS_MULTIPLIERS } from './constants.js';
 import { getSprintGain } from './research.js';
 
-const TARGETED = new Set(['espionage', 'subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'form_alliance', 'share_safety', 'injunction', 'sabotage']);
-const LAB_TARGETED = new Set(['subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'share_safety', 'injunction', 'sabotage']);
+const TARGETED = new Set(['espionage', 'subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'form_alliance', 'share_safety', 'injunction', 'sabotage', 'export_controls']);
+const LAB_TARGETED = new Set(['subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'share_safety', 'injunction', 'sabotage', 'export_controls']);
 /** R5 moves: legal only while some lab has an announced, unlaunched deployment window. */
 const WINDOW_MOVES = new Set(['share_safety', 'injunction', 'sabotage']);
 
@@ -25,6 +25,11 @@ export function getActionIssue(state: GameState, factionId: string, choice: Acti
   if (TARGETED.has(action.id) && (!target || target.id === factionId)) return 'Choose another faction as the target.';
   if (LAB_TARGETED.has(action.id) && target?.type !== 'lab') return 'This action requires a laboratory target.';
   if (['regulate', 'executive_order'].includes(action.id) && !canRegulate(state, factionId, target.id)) return 'Requires domestic jurisdiction, an inspection agreement, or enforceable chip export controls.';
+  if (action.id === 'export_controls') {
+    if (!ownsChipAsset(state, factionId)) return 'Requires ownership of the advanced chip supply.';
+    if (homeGovernment(target.id) === factionId) return 'Export controls apply to foreign laboratories.';
+    if (exportControlsActive(state, target.id)) return `${target.name} is already under export controls.`;
+  }
   if (action.id === 'strategic_initiative' && homeGovernment(target.id) !== factionId && !activeAgreements(state, factionId).some(a => [a.proposerId, a.targetId].includes(target.id))) return 'Requires a domestic lab or an active agreement.';
   if (WINDOW_MOVES.has(action.id)) {
     const open = labsWithOpenWindow(state);
@@ -77,6 +82,8 @@ export function describeActionPlan(state: GameState, factionId: string, choice: 
     state_resources: 'State infrastructure support creates three quarters of political obligations',
     regulate: 'Inspection coverage for three quarters; reduce capability growth and improve safety',
     executive_order: 'Enforce a three-quarter inspection order within your jurisdiction',
+    export_controls: `Target foreign lab's compute builds and leases yield half for ${BALANCE.government.exportControls.quarters} quarters; +${BALANCE.government.exportControls.tension} tension`,
+    state_mobilization: `DeepCent gains ${BALANCE.government.mobilization.compute} compute now and must hold at least ${BALANCE.government.mobilization.minCapability} capability posture for ${BALANCE.government.mobilization.quarters} quarters; your public opinion ${BALANCE.government.mobilization.publicOpinion}`,
   };
   const sprintEffect = effects.find((e) => e.startsWith('Sprint:'));
   let risk = choice.openness === 'secret' ? 'Secrecy erodes reputation and can breach inspection agreements.' : 'Public research can benefit rivals.';

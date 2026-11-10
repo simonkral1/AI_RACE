@@ -117,7 +117,10 @@ export type ActionKind =
   // Deployment-window moves (R5)
   | 'share_safety'
   | 'injunction'
-  | 'sabotage';
+  | 'sabotage'
+  // Government moves (R6)
+  | 'export_controls'
+  | 'state_mobilization';
 
 export interface ActionDefinition {
   id: string;
@@ -163,6 +166,8 @@ export interface GameState {
   actionResults?: Array<{ factionId: string; actionId: string; executed: boolean; reason?: string; deltas: Record<string, number> }>;
   gameOver: boolean;
   winnerId?: string;
+  /** A government that shares the win (governed transition, R6). */
+  coWinnerId?: string;
   log: string[];
   /** Audiences for private log messages; omitted messages are public. */
   logVisibility?: Record<string, string[]>;

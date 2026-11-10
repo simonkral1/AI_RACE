@@ -109,8 +109,15 @@ Agreements require consent. An offer has no effect until the target accepts it, 
 | Compute access | A government supplies up to 10 compute to a lab. The lab pays 3 capital per quarter and the government pays 2; the lab grants inspections and pauses deployment for the first two quarters. |
 | Joint evaluation | Both parties pay 2 capital per quarter for three quarters, each gains safety, and both exchange verified intelligence. Secret research breaches it. |
 | Deployment pause | Both parties gain safety while a two-quarter pause is active and permit inspections. Accelerating development or launching AGI breaches it. |
+| Government license | A government licenses a lab in its jurisdiction for eight quarters (one license per lab). The lab gains 8 compute and 1 market access and must keep assurance at 60 or more (75 from generation 3), with one grace quarter after signing and after each generation change. Falling below the floor after grace, or launching with a risk band midpoint above 0.15, breaches it. A license is not a coalition partnership and does not count toward the alliance victory. |
 
 Breaching an agreement ends it, removes any granted compute, costs the offender trust and influence, and reduces bilateral trust. Bilateral trust starts higher for domestic pairs than cross-border pairs, rises through cooperation, and is used by the alliance victory. The alliance list alone is not enough to win: only distinct active agreements and their bilateral trust count.
+
+### Government moves
+
+- **Export controls** (US Executive; requires owning the chip supply; target a foreign lab): for three quarters the target's compute builds and leases yield half. Costs 5 influence, adds 15 tension with the target, five-quarter cooldown.
+- **State mobilisation** (PRC Executive): DeepCent gains 10 compute at once, PRC public opinion falls 5, and for two quarters DeepCent's posture is held at 70 capability or more (applies once the posture mechanic exists). Costs 6 capital, five-quarter cooldown.
+- **Injunction** (R5): scripted governments file at most one injunction per target window, only when the visible band midpoint is above 0.25.
 
 ## Intelligence, map assets, and jurisdiction
 
@@ -138,7 +145,8 @@ Non-deployment victories are checked after turn 8 and must be sustained for two 
 | Dominant | A laboratory has capability at least 85, a lead of at least 20% over the strongest rival, the AGI capability, actually launches after its window, and the launch holds. |
 | Public trust | A laboratory has the AGI capability, capability at least 80, three operating products, access to two markets, trust at least 95, actually launches after its window, and the launch holds. |
 | Alliance | A government has influence at least 85, at least three distinct partners with active agreements, and bilateral trust at least 50 with each. |
-| Control | A government has influence at least 90, hard power at least 60, and current regulatory coverage for every laboratory. |
+| Control | A government has influence at least 90, hard power at least 60, and every laboratory holds an active license from it (or is covered by an injunction it imposed) for four consecutive quarters. Regulatory coverage alone no longer counts. |
+| Governed transition | A laboratory launches successfully while holding an active license from government G and its band midpoint at launch is at most 0.10. The laboratory wins and G is the co-winner; for a government player this is a win. |
 | Regulatory | At turn 32, a government has every laboratory at safety at least 70 and global safety at least 65. The government with the highest influence wins if the condition is met. |
 
 The victory tracker shows each requirement separately. A missing deployment milestone keeps a lab path below 100%, even when its safety or reputation values are high.

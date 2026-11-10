@@ -6,7 +6,7 @@
  */
 
 import { BALANCE } from '../core/constants.js';
-import { bilateralTrust, ensureCampaignState } from '../core/campaign.js';
+import { activeLicense, bilateralTrust, ensureCampaignState, injunctionFiledForWindow } from '../core/campaign.js';
 import { getActionIssue, labsWithOpenWindow } from '../core/actionRules.js';
 import { bandMidpoint, getObservedLaunchRisk, type LaunchRiskBand } from '../core/risk.js';
 import type { ActionChoice, GameState } from '../core/types.js';
@@ -75,12 +75,17 @@ export function chooseWindowMove(state: GameState, factionId: string): ActionCho
   const observed = (id: string): LaunchRiskBand | null => getObservedLaunchRisk(state, factionId, id);
 
   if (faction.type === 'government') {
+    // One injunction per target window, and only against a visibly dangerous band. A lab that holds this
+    // government's own license and is under the governed limit is left alone: its launch is a shared win.
+    const G = BALANCE.government.injunction;
     for (const id of open) {
       const band = observed(id);
-      if (band && bandMidpoint(band) > window.aiInjunctionMinMidpoint) {
-        const move = choice('injunction', id);
-        if (isLegal(state, factionId, move)) return move;
-      }
+      if (!band || bandMidpoint(band) <= G.aiMinMidpoint) continue;
+      if (injunctionFiledForWindow(state, factionId, id)) continue;
+      const license = activeLicense(state, id);
+      if (license?.proposerId === factionId && bandMidpoint(band) < G.exemptMidpoint) continue;
+      const move = choice('injunction', id);
+      if (isLegal(state, factionId, move)) return move;
     }
     return null;
   }

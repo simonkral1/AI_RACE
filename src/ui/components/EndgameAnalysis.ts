@@ -40,6 +40,8 @@ export interface EndgameAnalysisOptions {
   victoryType?: VictoryType;
   lossType?: LossType;
   winnerId?: string;
+  /** A government that shares the win (governed transition). */
+  coWinnerId?: string;
   stats?: EndgameStats;
   turningPoints?: TurningPoint[];
   onRestart?: () => void;
@@ -71,6 +73,11 @@ const OUTCOME_TITLES: Record<string, { title: string; subtitle: string; icon: st
     title: 'Victory: Global Alliance',
     subtitle: 'You forged a powerful international coalition for AI safety!',
     icon: icon(OUTCOME_ICON.alliance),
+  },
+  governed_transition: {
+    title: 'Victory: Governed Transition',
+    subtitle: 'A licensed launch held, and the licensing government shares the win!',
+    icon: icon(OUTCOME_ICON.governed_transition),
   },
   control: {
     title: 'Victory: Total Control',
@@ -116,6 +123,7 @@ export function renderEndgameAnalysis(
     victoryType,
     lossType,
     winnerId,
+    coWinnerId = state.coWinnerId,
     stats,
     turningPoints = [],
     onRestart,
@@ -128,7 +136,7 @@ export function renderEndgameAnalysis(
   const outcome = OUTCOME_TITLES[outcomeKey] || OUTCOME_TITLES.stalemate;
 
   const isVictory = !!victoryType;
-  const isPlayerWinner = winnerId === factionId;
+  const isPlayerWinner = winnerId === factionId || coWinnerId === factionId;
 
   const container = createElement('div', {
     className: `endgame-analysis ${isVictory ? 'endgame-analysis--victory' : 'endgame-analysis--defeat'}`,
@@ -176,6 +184,10 @@ export function renderEndgameAnalysis(
 
     winnerSection.appendChild(winnerLabel);
     winnerSection.appendChild(winnerName);
+    const coWinner = coWinnerId ? state.factions[coWinnerId] : null;
+    if (coWinner) {
+      winnerSection.appendChild(createElement('span', { className: 'endgame-analysis__winner-name', textContent: `with ${coWinner.name}` }));
+    }
     container.appendChild(winnerSection);
   }
 

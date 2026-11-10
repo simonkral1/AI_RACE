@@ -29,7 +29,7 @@ export type PolicyName = (typeof POLICY_NAMES)[number];
 
 const ACTION_MAP = new Map(ACTIONS.map((a) => [a.id, a]));
 const COMMITMENT_LIMITED = new Set(['deploy_products', 'build_compute', 'hardware_partnership']);
-const TARGETED = new Set(['espionage', 'subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'form_alliance']);
+const TARGETED = new Set(['espionage', 'subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'form_alliance', 'export_controls']);
 
 const act = (actionId: string, openness: Openness = 'open', targetFactionId?: string): ActionChoice => ({
   actionId,
