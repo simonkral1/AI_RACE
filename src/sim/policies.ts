@@ -8,6 +8,7 @@
 import { ACTIONS } from '../data/actions.js';
 import { decideActionsHeuristic } from '../ai/decideActions.js';
 import { choosePosture } from '../ai/posturePolicy.js';
+import { chooseAiResearch } from '../ai/researchPolicy.js';
 import { ACTION_POINTS_PER_TURN } from '../core/constants.js';
 import { ensureCampaignState, homeGovernment } from '../core/campaign.js';
 import { getActionIssue } from '../core/actionRules.js';
@@ -149,12 +150,13 @@ export const heuristic: Policy = (state, factionId, rng) => ({
   actions: decideActionsHeuristic(state, factionId, rng),
 });
 
-/** No moves at all; default posture and the faction's default research goal. */
+/** No moves at all, no research choices: default posture, and nothing researched. */
 export const passive: Policy = () => ({ actions: [] });
 
 export const randomLegal: Policy = (state, factionId, rng) => {
   const faction = state.factions[factionId];
   if (!faction) return { actions: [] };
+  chooseAiResearch(state, factionId, rng, 'random');
   const plan = new Plan(state, faction);
   const legal = enumerateLegalActions(state, factionId);
   for (let attempts = 0; attempts < 20 && !plan.full && legal.length > 0; attempts += 1) {
@@ -164,8 +166,9 @@ export const randomLegal: Policy = (state, factionId, rng) => {
   return { actions: plan.actions };
 };
 
-export const rush: Policy = (state, factionId) => {
+export const rush: Policy = (state, factionId, rng) => {
   const faction = state.factions[factionId];
+  chooseAiResearch(state, factionId, rng, 'rush');
   const plan = new Plan(state, faction);
   const posture = { capability: 80, safety: 10, products: 10 };
   const campaign = campaignOf(state, factionId);
@@ -187,8 +190,9 @@ export const rush: Policy = (state, factionId) => {
   return { actions: plan.fill(act('policy'), act('research_safety')), posture };
 };
 
-export const safetyFirst: Policy = (state, factionId) => {
+export const safetyFirst: Policy = (state, factionId, rng) => {
   const faction = state.factions[factionId];
+  chooseAiResearch(state, factionId, rng, 'safety');
   const plan = new Plan(state, faction);
   const posture = { capability: 35, safety: 50, products: 15 };
   if (faction.type === 'lab') {
@@ -214,8 +218,9 @@ export const safetyFirst: Policy = (state, factionId) => {
   return { actions: plan.fill(act('policy'), act('research_safety')), posture };
 };
 
-export const balanced: Policy = (state, factionId) => {
+export const balanced: Policy = (state, factionId, rng) => {
   const faction = state.factions[factionId];
+  chooseAiResearch(state, factionId, rng, 'balanced');
   const plan = new Plan(state, faction);
   const posture = adaptivePosture(state, faction);
   const campaign = campaignOf(state, factionId);

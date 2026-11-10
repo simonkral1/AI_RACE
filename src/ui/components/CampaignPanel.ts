@@ -13,6 +13,7 @@ import { POSTURE_KEYS, clampPostureShift, ensurePosture, normalizePosture, postu
 import { getEconomyForecast, getResearchForecast } from '../../core/forecast.js';
 import { getValidationGain, techTrack } from '../../core/research.js';
 import { getResearchMilestone, getResearchPerks } from '../../core/researchStrategy.js';
+import { getStartableBets } from '../../core/researchChoice.js';
 import { isTechAvailableForFaction } from '../../core/techAccess.js';
 import { describeActionPlan } from '../../core/actionRules.js';
 import { TECH_TREE } from '../../data/techTree.js';
@@ -186,9 +187,14 @@ const renderTrack = (
   track: ResearchTrack,
 ): HTMLElement => {
   const forecast = getResearchForecast(options.state, faction.id)[track];
-  const targetNodes = TECH_TREE
-    .filter((node) => isTechAvailableForFaction(node, faction) && !faction.unlockedTechs.has(node.id) && techTrack(node) === track)
-    .sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+  // Research bets: a running project shows alone (a fork choice is locked); with none running, the bets that could be started.
+  const running = forecast.targetId ? TECH_TREE.find((node) => node.id === forecast.targetId) : undefined;
+  const startable = new Set(getStartableBets(faction, track).map((bet) => bet.id));
+  const targetNodes = running
+    ? [running]
+    : TECH_TREE
+      .filter((node) => isTechAvailableForFaction(node, faction) && startable.has(node.id) && techTrack(node) === track)
+      .sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
   const block = div({ className: `campaign-panel__track campaign-panel__track--${track}`, dataset: { track } });
   block.appendChild(createTitle(TRACK_LABELS[track], `${safeRound(forecast.pool)} RP · +${safeRound(forecast.incomePerQuarter)} per quarter`));
   const selectClass = track === 'capability'
@@ -196,19 +202,19 @@ const renderTrack = (
     : 'campaign-panel__select campaign-panel__research-select--safety';
   const select = makeSelect(
     selectClass,
-    targetNodes.map((node) => ({ value: node.id, label: `${node.name} · ${node.cost} RP · ${node.branch}` })),
+    [...(running ? [] : [{ value: '', label: targetNodes.length ? 'Choose research' : 'Nothing to choose' }]), ...targetNodes.map((node) => ({ value: node.id, label: `${node.name} · ${node.cost} RP · ${node.branch}` }))],
     forecast.targetId ?? '',
-    Boolean(options.busy) || targetNodes.length === 0,
+    Boolean(options.busy) || running !== undefined || targetNodes.length === 0,
   );
-  select.addEventListener('change', () => callbacks.onResearchGoal?.(select.value));
-  block.appendChild(div({ className: 'campaign-panel__field', children: [span({ text: 'Research goal' }), select] }));
+  select.addEventListener('change', () => { if (select.value) callbacks.onResearchGoal?.(select.value); });
+  block.appendChild(div({ className: 'campaign-panel__field', children: [span({ text: 'Research project' }), select] }));
   const next = forecast.nextTechId ? TECH_TREE.find((node) => node.id === forecast.nextTechId) : undefined;
   const parts: string[] = [];
-  if (next) parts.push(`Next unlock: ${next.name} · ${forecast.nextTechCost} RP`);
+  if (next) parts.push(`${next.name} · ${forecast.nextTechCost} RP`);
   if (forecast.targetId) {
-    parts.push(forecast.etaQuarters === null ? 'Goal out of reach at this posture' : `Goal in ${forecast.etaQuarters} quarter${forecast.etaQuarters === 1 ? '' : 's'}`);
+    parts.push(forecast.etaQuarters === null ? 'Out of reach at this posture' : `Done in ${forecast.etaQuarters} quarter${forecast.etaQuarters === 1 ? '' : 's'}`);
   } else {
-    parts.push('Nothing left to research on this track');
+    parts.push(targetNodes.length ? 'No project running: choose one' : 'Nothing left to research on this track');
   }
   if (track === 'safety' && faction.type === 'lab') {
     parts.push(`Validation: +${safeRound(getValidationGain(faction, forecast.incomePerQuarter))} assurance per quarter`);
@@ -272,7 +278,7 @@ const renderEconomy = (
   const perks = getResearchPerks(faction);
   section.appendChild(div({
     className: 'campaign-panel__economy-note',
-    text: `Safety controls: ${perks.evaluations} evaluations lower deficit; ${perks.monitoring} monitoring extend the incident window; ${perks.containment} containment reduce incident damage.`,
+    text: `Research bets: safety deficit ${perks.safetyDeficitDelta >= 0 ? '+' : ''}${perks.safetyDeficitDelta}; incident chance x${perks.incidentChanceMult.toFixed(2)}; incident damage x${perks.incidentDamageMult.toFixed(2)}.`,
   }));
   if (campaign.leases.length) {
     section.appendChild(div({

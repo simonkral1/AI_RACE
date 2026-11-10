@@ -1,9 +1,11 @@
 import { ACTIONS } from '../data/actions.js';
 import { ACTION_POINTS_PER_TURN, BALANCE, DETECTION, EARLIEST_DECISIVE_TURN, ESPIONAGE, GOVERNMENT_VICTORY, MAX_TURN, OPENNESS_MULTIPLIERS, VICTORY_SUSTAIN_TURNS } from './constants.js';
-import { addResearch, branchTrack, ensureResearchState, getResearchOutput, getResearchPool, getSprintGain, getTotalResearch, getValidationGain, spendResearch } from './research.js';
+import { addResearch, branchTrack, ensureResearchState, getOpennessResearchMultiplier, getResearchMultiplier, getResearchOutput, getResearchPool, getSprintGain, getTotalResearch, getValidationGain, spendResearch } from './research.js';
 import { computeGlobalSafety, applyResourceDelta, applyScoreDelta, applyStatDelta, computeResearchGain } from './stats.js';
-import { ensureResearchGoals, unlockAvailableTechs } from './tech.js';
+import { ensureResearchGoals } from './tech.js';
+import { completeDueProjects } from './researchChoice.js';
 import { getResearchPerks } from './researchStrategy.js';
+import { getBet } from './researchBets.js';
 import { getActionIssue } from './actionRules.js';
 import { activateMobilization, announceDeployment, applyExportControls, breachLicenseOnLaunch, changeBilateralTrust, checkAgreementAction, enforcePostureDirectives, ensureCampaignState, exportControlYield, recordInjunction, recordIntelligence, runCampaignDiplomacy, tickAgreements, tickEconomy, updateControlStreaks, updateInstitutionalCrisis, updateSafetyPressure, withdrawDeployment } from './campaign.js';
 import { clamp } from './utils.js';
@@ -53,6 +55,13 @@ const applyIncome = (faction: FactionState, state: GameState): void => {
   addResearch(faction, 'safety', output.safety);
   ensureCampaignState(state).factions[faction.id].researchOutput = { capability: output.capability, safety: output.safety };
   faction.postureBase = { ...faction.posture };
+  // Open collaboration: rival labs receive a share of this faction's capability output.
+  const spill = getResearchPerks(faction).rivalSpilloverShare;
+  if (spill > 0 && faction.type === 'lab') {
+    for (const rival of Object.values(state.factions)) {
+      if (rival.type === 'lab' && rival.id !== faction.id) addResearch(rival, 'capability', output.capability * spill);
+    }
+  }
 };
 
 const applyOpenness = (faction: FactionState, openness: Openness): void => {
@@ -63,12 +72,14 @@ const applyOpenness = (faction: FactionState, openness: Openness): void => {
   if (mod.safetyDelta) {
     applyScoreDelta(faction, 'safetyScore', mod.safetyDelta);
   }
-  if (mod.capabilityDelta) {
+  // Secret research gives a small capability edge, unless the faction has published its weights (Open weights).
+  if (mod.capabilityDelta && !(openness === 'secret' && getResearchPerks(faction).secretResearchBonusLost)) {
     applyScoreDelta(faction, 'capabilityScore', mod.capabilityDelta);
   }
 };
 
 const resolveResearch = (
+  state: GameState,
   faction: FactionState,
   action: ActionDefinition,
   openness: Openness,
@@ -77,7 +88,7 @@ const resolveResearch = (
   for (const [branch, base] of Object.entries(action.baseResearch)) {
     const branchId = branch as keyof typeof action.baseResearch;
     if (base === undefined) continue;
-    const gain = computeResearchGain(faction, branchId, base) * OPENNESS_MULTIPLIERS[openness].research * (base > 0 ? getResearchPerks(faction).researchMultiplier : 1);
+    const gain = computeResearchGain(faction, branchId, base) * getOpennessResearchMultiplier(faction, openness) * (base > 0 ? getResearchMultiplier(state, faction) : 1);
     if (gain !== 0) addResearch(faction, branchTrack(branchId), gain);
     if (
       openness === 'open'
@@ -157,16 +168,19 @@ const resolveEspionage = (
 ): void => {
   if (!target || target.id === attacker.id) return;
 
-  // Success scales with attacker opsec vs target security level
-  const successChance = clamp(
+  // Success scales with attacker opsec vs target security level. Research bets: Offensive cyber adds to it,
+  // Security multiplies the target's exposure down.
+  const attackerPerks = getResearchPerks(attacker);
+  const successChance = clamp(clamp(
     ESPIONAGE.baseSuccess
       + attacker.opsec * ESPIONAGE.opsecAttackFactor
       + attacker.resources.cybersecurity * 0.0015
       - target.opsec * ESPIONAGE.opsecDefenseFactor
       - target.resources.cybersecurity * 0.0015
-      - target.securityLevel * 0.04,
+      - target.securityLevel * 0.04
+      + attackerPerks.espionageSuccessBonus,
     0.05, 0.85,
-  );
+  ) * getResearchPerks(target).espionageDefenceMult, 0.02, 0.95);
 
   if (rng() < successChance) {
     recordIntelligence(state, attacker.id, target.id, 'espionage');
@@ -193,9 +207,19 @@ const resolveEspionage = (
     applyResourceDelta(target, { trust: 2 });
     // Generate tension between factions
     raiseTension(state, attacker.id, target.id, 15);
+    raiseDetectedTension(state, attacker);
     // Public opinion hit for the attacker
     attacker.publicOpinion = clamp(attacker.publicOpinion - 8, 0, 100);
     log.push(`${attacker.name} was caught spying on ${target.name}! Tensions rise.`);
+  }
+};
+
+/** Offensive cyber: a detected covert action raises tension with every lab. */
+const raiseDetectedTension = (state: GameState, attacker: FactionState): void => {
+  const extra = getResearchPerks(attacker).detectedTensionDelta;
+  if (extra <= 0) return;
+  for (const lab of Object.values(state.factions)) {
+    if (lab.type === 'lab' && lab.id !== attacker.id) raiseTension(state, attacker.id, lab.id, extra);
   }
 };
 
@@ -204,7 +228,7 @@ export const resolveSabotage = (attacker: FactionState, target: FactionState | u
   const deployment = target ? ensureCampaignState(state).factions[target.id].deployment : null;
   if (!target || target.id === attacker.id || !deployment) return;
   const w = BALANCE.risk.window.sabotage;
-  const successChance = clamp(
+  const successChance = clamp(clamp(
     ESPIONAGE.baseSuccess
       + attacker.opsec * ESPIONAGE.opsecAttackFactor
       + attacker.resources.cybersecurity * 0.0015
@@ -212,9 +236,9 @@ export const resolveSabotage = (attacker: FactionState, target: FactionState | u
       - target.resources.cybersecurity * 0.0015
       - target.securityLevel * 0.04,
     0.05, 0.85,
-  );
+  ) * getResearchPerks(target).sabotageDefenceMult, 0.02, 0.95);
   if (rng() < successChance) {
-    deployment.launchTurn = Math.max(deployment.launchTurn, state.turn) + w.delayQuarters;
+    deployment.launchTurn = Math.max(deployment.launchTurn, state.turn) + w.delayQuarters + getResearchPerks(attacker).sabotageDelayBonus;
     state.log.push(`${attacker.name} sabotaged ${target.name}'s launch preparations, delaying it to turn ${deployment.launchTurn}.`);
   }
   const detectionChance = clamp(0.15 + target.securityLevel * 0.05 + target.opsec * 0.002 + target.resources.cybersecurity * 0.001, 0, 0.95);
@@ -222,6 +246,7 @@ export const resolveSabotage = (attacker: FactionState, target: FactionState | u
     raiseTension(state, attacker.id, target.id, w.tension);
     applyResourceDelta(attacker, { trust: -w.trustLoss });
     changeBilateralTrust(state, attacker.id, target.id, -w.trustLoss);
+    raiseDetectedTension(state, attacker);
     state.log.push(`${attacker.name} was caught sabotaging ${target.name}'s launch! Tensions rise.`);
   }
 };
@@ -379,7 +404,7 @@ const resolveAction = (
       : action.securityLevelDelta,
   };
 
-  resolveResearch(faction, scaledAction, choice.openness, disclosures);
+  resolveResearch(state, faction, scaledAction, choice.openness, disclosures);
   applyActionScoreEffects(faction, scaledAction);
 
   if (choice.openness === 'secret') {
@@ -570,10 +595,11 @@ const resolveAction = (
       const target = choice.targetFactionId ? state.factions[choice.targetFactionId] : undefined;
       if (target && target.type === 'lab') {
         const w = BALANCE.risk.window.shareSafety;
-        applyScoreDelta(target, 'safetyScore', w.assurance);
+        const amount = w.assurance + getResearchPerks(faction).shareSafetyBonus;
+        applyScoreDelta(target, 'safetyScore', amount);
         recordIntelligence(state, target.id, faction.id, 'inspection');
         campaign.cooldowns[action.id] = state.turn + w.cooldown;
-        state.log.push(`${faction.name} shared its safety work with ${target.name} during the deployment window: +${w.assurance} assurance for ${target.name}, and ${target.name} now has inspection-grade intelligence on ${faction.name}.`);
+        state.log.push(`${faction.name} shared its safety work with ${target.name} during the deployment window: +${amount} assurance for ${target.name}, and ${target.name} now has inspection-grade intelligence on ${faction.name}.`);
       }
       break;
     }
@@ -581,7 +607,10 @@ const resolveAction = (
       const target = choice.targetFactionId ? state.factions[choice.targetFactionId] : undefined;
       const targetDeployment = target ? ensureCampaignState(state).factions[target.id].deployment : null;
       if (target && targetDeployment) {
-        const delay = BALANCE.risk.window.injunction.delayQuarters;
+        const perks = getResearchPerks(faction);
+        const delay = BALANCE.risk.window.injunction.delayQuarters + perks.injunctionDelayDelta;
+        // Light touch makes an injunction cost more influence than the base move charged.
+        if (perks.injunctionCostMult !== 1) applyResourceDelta(faction, { influence: -(perks.injunctionCostMult - 1) * BALANCE.risk.window.injunction.influenceCost });
         targetDeployment.launchTurn = Math.max(targetDeployment.launchTurn, state.turn) + delay;
         recordInjunction(state, faction.id, target.id, targetDeployment.announcedTurn, state.turn + delay);
         state.log.push(`${faction.name} obtained an injunction against ${target.name}'s launch, delaying it ${delay} quarters to turn ${targetDeployment.launchTurn}.`);
@@ -729,10 +758,10 @@ export const resolveTurn = (
   }
 
   for (const faction of Object.values(state.factions)) {
-    const unlocked = unlockAvailableTechs(faction);
+    const unlocked = completeDueProjects(state, faction);
     if (unlocked.length) ensureCampaignState(state).factions[faction.id].lastResearchPurchaseTurn = state.turn;
     for (const techId of unlocked) {
-      const entry = `${faction.name} unlocked ${techId}.`;
+      const entry = `${faction.name} completed ${getBet(techId)?.name ?? techId}.`;
       state.log.push(entry);
       state.logVisibility ??= {};
       state.logVisibility[entry] = [faction.id];
@@ -768,7 +797,7 @@ export const resolveTurn = (
   for (const faction of Object.values(state.factions)) {
     updatePublicOpinion(faction, state);
     updateHardPower(faction);
-    updateSafetyPressure(state, faction);
+    updateSafetyPressure(state, faction, rng);
     updateInstitutionalCrisis(state, faction);
   }
   decayTensions(state);
@@ -806,7 +835,7 @@ export const resolveTurn = (
 
     applyContainedFailure(state, factionId);
     const c = BALANCE.risk.contained;
-    state.log.push(`${faction.name} lost ${-c.capability} capability, ${-c.trust} trust and ${-c.capital} capital and cannot launch again for ${c.relaunchCooldown} quarters. Every lab lost public support, governments gained influence and regulatory coverage over domestic labs, and global safety rose by ${c.globalSafetyModifier}.`);
+    state.log.push(`${faction.name} lost ${-c.capability} capability, ${-c.trust} trust and ${-c.capital} capital and cannot launch again for ${Math.max(1, c.relaunchCooldown + getResearchPerks(faction).relaunchCooldownDelta)} quarters. Every lab lost public support, governments gained influence and regulatory coverage over domestic labs, and global safety rose by ${c.globalSafetyModifier}.`);
   }
 
   // Decisive (non-deployment) victories — dominant, public trust, alliance, control.

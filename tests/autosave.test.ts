@@ -69,7 +69,8 @@ const buildMidGameState = (): GameState => {
     player.researchPools = { capability: 120, safety: 95 };
     player.posture = { capability: 55, safety: 30, products: 15 };
     player.postureBase = { capability: 50, safety: 35, products: 15 };
-    player.researchTargets = { capability: 'cap_agi_breakthrough', safety: 'safe_scalable_oversight' };
+    player.unlockedTechs.add('cap_foundation_model');
+    player.researchProjects = { capability: { betId: 'ops_efficient_inference', startTurn: 3 }, safety: { betId: 'safe_interp_1', startTurn: 3 } };
     player.unlockedTechs.add('interpretability_tools');
     player.unlockedTechs.add('scalable_oversight');
     player.unlockedTechs.add('constitutional_ai');
@@ -132,7 +133,8 @@ describe('P0.2 autosave: serialize/deserialize round-trip', () => {
     expect(player.researchPools).toEqual({ capability: 120, safety: 95 });
     expect(player.posture).toEqual({ capability: 55, safety: 30, products: 15 });
     expect(player.postureBase).toEqual({ capability: 50, safety: 35, products: 15 });
-    expect(player.researchTargets).toEqual({ capability: 'cap_agi_breakthrough', safety: 'safe_scalable_oversight' });
+    expect(player.researchProjects).toEqual({ capability: { betId: 'ops_efficient_inference', startTurn: 3 }, safety: { betId: 'safe_interp_1', startTurn: 3 } });
+    expect(player.researchTargets).toEqual({ capability: 'ops_efficient_inference', safety: 'safe_interp_1' });
     expect(player.research.capabilities).toBe(120);
     expect(player.research.safety).toBe(95);
 

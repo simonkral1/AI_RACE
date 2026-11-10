@@ -25,6 +25,7 @@ describe('campaign-backed victory requirements', () => {
     government.hardPower = 60;
     // Control now means consented authority: every lab licensed for four consecutive quarters (regulatory coverage no longer counts).
     for (const lab of Object.values(state.factions).filter((faction) => faction.type === 'lab')) {
+      lab.unlockedTechs.add('safe_evals_1'); // only labs with Evaluations I can be licensed
       respondToAgreement(state, proposeAgreement(state, government.id, lab.id, 'license')!.id, lab.id, true);
       state.turn += 1;
     }

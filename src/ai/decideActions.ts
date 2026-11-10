@@ -6,6 +6,7 @@ import { activeLicense, ensureCampaignState, homeGovernment } from '../core/camp
 import { getActionIssue } from '../core/actionRules.js';
 import { observedCapability } from '../core/intelligence.js';
 import { explainPosture } from './posturePolicy.js';
+import { chooseAiResearch } from './researchPolicy.js';
 import { ActionChoice, ActionDefinition, FactionState, GameState, Openness } from '../core/types.js';
 import { decideActionsWithLlm, type DecisionContext } from './llmDecision.js';
 
@@ -260,6 +261,8 @@ const chooseGovernmentActions = (state: GameState, faction: FactionState, rng: (
 export const decideActionsHeuristic = (state: GameState, factionId: string, rng: () => number): ActionChoice[] => {
   const faction = state.factions[factionId];
   if (!faction) return [];
+  // Research bets: a scripted faction picks a project for every idle track (src/ai/researchPolicy.ts).
+  chooseAiResearch(state, factionId, rng);
   const strategy = getStrategy(factionId);
   const labPrimary = faction.type === 'lab' ? chooseLabResearch(state, faction, strategy) : null;
   const raw = faction.type === 'lab'
@@ -280,6 +283,8 @@ export const decideActions = async (
 ): Promise<ActionChoice[]> => {
   const faction = state.factions[factionId];
   if (!faction) return [];
+  // Agents plan moves; research bets are chosen by the persona policy so every non-player faction always has a project.
+  chooseAiResearch(state, factionId, rng);
   const llmChoices = await decideActionsWithLlm(state, factionId, context);
   if (llmChoices && llmChoices.length > 0) return normalizeChoices(state, faction, llmChoices);
   const fallback = decideActionsHeuristic(state, factionId, rng);

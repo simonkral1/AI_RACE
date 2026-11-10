@@ -77,11 +77,10 @@ export const BALANCE = {
     perGlobalGap: 0.004,
     pointMin: 0.02,
     pointMax: 0.90,
-    /** Uncertainty band: half-width shrinks with evaluation and monitoring coverage. */
+    /** Uncertainty band: base half-width; research bets change it (`bandHalfWidthDelta`), within these limits. */
     bandHalfWidth: 0.20,
-    bandHalfWidthPerPerk: 0.03,
     bandHalfWidthMin: 0.03,
-    bandHalfWidthMax: 0.20,
+    bandHalfWidthMax: 0.30,
     /** Extra half-width for DeepCent. */
     deepcentExtraHalfWidth: 0.05,
     /** How far riskBias (-1..1) shifts the band off the true value, as a share of the half-width. */
@@ -91,14 +90,11 @@ export const BALANCE = {
     /** Contained failure covers min(point * containedRatio, containedCeiling - point) above point. */
     containedRatio: 0.8,
     containedCeiling: 0.95,
-    /** Assurance decay at each lab milestone unlock. */
+    /** Assurance decay at each lab milestone unlock; research bets add `assuranceDecayDelta` (R1a). */
     decay: {
       base: 0.35,
-      perTransferTech: 0.05,
       openBrainBonus: 0.10,
       floor: 0.10,
-      /** Techs that carry assurance work across a model generation. */
-      transferTechs: ['safe_feature_steering', 'safe_scalable_oversight', 'safe_formal_verification', 'safe_corrigibility'] as readonly string[],
     },
     /** Contained launch failure. */
     contained: {
@@ -131,6 +127,31 @@ export const BALANCE = {
       openActionAssurance: 0,
       agreementAssurancePerQuarter: 1,
       publicationSpilloverCap: 1,
+    },
+  },
+  /** R1a: research bets (Plans/OVERHAUL_V2.md section 12). Perk values themselves live in src/data/researchBets.ts. */
+  bets: {
+    /**
+     * Chance per eligible quarter that a safety deficit turns into an incident. It was certain before bets existed;
+     * `incidentChanceMult` (Agents +20%) needs room to grow, so the base is below 1. Capped at 1 after the multiplier.
+     */
+    incidentBaseChance: 0.75,
+    /** Staged release (cap_staged_release): starts when the deployment-ready system is complete. */
+    stagedRelease: { quarters: 2, incomePerQuarter: 6 },
+    /** Scripted labs' licence acceptance: each 1.0 of `licenceAcceptanceBonus` lowers the trust needed by `trustPerBonus` points and adds `gainPerBonus` to the gain side of the decision. */
+    licenceAcceptance: { trustPerBonus: 100, gainPerBonus: 10 },
+    /** Scripted research choices (src/ai/researchPolicy.ts). */
+    ai: {
+      /** Seeded per-faction, per-bet variation added to a persona's weight, in score points (plus or minus). */
+      jitter: 12,
+      /** A bet scoring below this is not started (keeps thin personas thin). */
+      minScore: 25,
+      /** Chance, per faction and fork, that a scripted faction takes its second-choice option (seeded, so a game is consistent). */
+      deviation: 0.2,
+      /** Added to safety bets for a lab whose assurance has fallen well below what a launch needs. */
+      assuranceBoost: 20,
+      /** Capability gap to the best rival at which DeepCent prefers Open collaboration (it is behind). */
+      openCollabGap: 10,
     },
   },
   /** R1: posture, the standing allocation of compute (package E1). Integers summing to 100. */

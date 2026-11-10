@@ -46,6 +46,7 @@ describe('launch resolution in the engine', () => {
     const trusted = readyState();
     const lab = trusted.factions.us_lab_a;
     lab.capabilityScore = 85; lab.resources.trust = 100;
+    lab.unlockedTechs.add('safe_evals_1'); // foreign-market eligibility: markets beyond home need Evaluations I
     for (const id of ['us_lab_b', 'cn_lab']) trusted.factions[id].capabilityScore = 80;
     ensureCampaignState(trusted).factions.us_lab_a.products = 3;
     resolveTurn(trusted, LAUNCH, () => 0.99);
@@ -197,7 +198,8 @@ describe('AI launch policy', () => {
     ensureCampaignState(state).factions[id].riskBias = 0;
     return state;
   };
-  const ALL_PERKS = ['safe_evals_framework', 'safe_basic_interp', 'safe_sparse_autoencoders', 'safe_cot_monitoring', 'safe_deception_detection', 'safe_circuit_analysis'];
+  // Enough band-narrowing bets to reach the 0.03 half-width floor.
+  const ALL_PERKS = ['safe_interp_1', 'safe_interp_2', 'safe_interp_3', 'cap_supervised_automation', 'cap_verified_build'];
 
   it('never reads the hidden point value', () => {
     const source = readFileSync(new URL('../src/ai/launchPolicy.ts', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');

@@ -4,8 +4,8 @@ import { activeAgreements, bilateralTrust, canRegulate, ensureCampaignState, exp
 import { formatBand, getLaunchRiskBand } from './risk.js';
 import { computeResearchGain } from './stats.js';
 import { getResearchPerks } from './researchStrategy.js';
-import { BALANCE, OPENNESS_MULTIPLIERS } from './constants.js';
-import { getSprintGain } from './research.js';
+import { BALANCE } from './constants.js';
+import { getOpennessResearchMultiplier, getResearchMultiplier, getSprintGain } from './research.js';
 
 const TARGETED = new Set(['espionage', 'subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'form_alliance', 'share_safety', 'injunction', 'sabotage', 'export_controls']);
 const LAB_TARGETED = new Set(['subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'share_safety', 'injunction', 'sabotage', 'export_controls']);
@@ -40,6 +40,8 @@ export function getActionIssue(state: GameState, factionId: string, choice: Acti
       if (!open.includes(target.id)) return `${target.name} has no announced deployment window.`;
       if (!canRegulate(state, factionId, target.id)) return 'Requires jurisdiction over the launching lab.';
       if (faction.resources.influence < window.injunction.minInfluence) return `Requires influence of at least ${window.injunction.minInfluence}.`;
+      const cost = window.injunction.influenceCost * getResearchPerks(faction).injunctionCostMult;
+      if (faction.resources.influence < cost) return `Insufficient influence: requires ${cost}.`;
     }
     if (action.id === 'sabotage' && !open.includes(target.id)) return `${target.name} has no announced deployment window.`;
   }
@@ -60,7 +62,7 @@ export function describeActionPlan(state: GameState, factionId: string, choice: 
   const faction = state.factions[factionId];
   if (!action || !faction) return { name: 'Unavailable action', cost: '', effect: '', risk: '', issue: 'Choose an action.' };
   const cost = Object.entries(action.baseResourceDelta).filter(([, d]) => d! < 0).map(([k, d]) => `${-d!} ${k}`).join(', ') || 'One action slot';
-  const research = Object.entries(action.baseResearch).reduce((n, [b, base]) => n + computeResearchGain(faction, b as keyof ActionDefinition['baseResearch'], base! > 0 ? base! * effectBoost : base!) * OPENNESS_MULTIPLIERS[choice.openness].research * (base! > 0 ? getResearchPerks(faction).researchMultiplier : 1), 0);
+  const research = Object.entries(action.baseResearch).reduce((n, [b, base]) => n + computeResearchGain(faction, b as keyof ActionDefinition['baseResearch'], base! > 0 ? base! * effectBoost : base!) * getOpennessResearchMultiplier(faction, choice.openness) * (base! > 0 ? getResearchMultiplier(state, faction) : 1), 0);
   const effects: string[] = [research ? `About ${Math.round(research)} RP toward your research plan` : '', ...Object.entries(action.baseResourceDelta).filter(([, d]) => d! > 0).map(([k, d]) => `+${d} ${k}`)];
   if (action.kind === 'research_capabilities' || action.kind === 'research_safety') {
     const track = action.kind === 'research_safety' ? 'safety' : 'capability';
@@ -74,9 +76,9 @@ export function describeActionPlan(state: GameState, factionId: string, choice: 
     hardware_partnership: '12 compute immediately for three quarters; 3 capital upkeep each quarter',
     deploy_products: 'One revenue product; recurring revenue and additional safety exposure',
     deploy_agi: 'Announce a two-quarter deployment window, or launch once your window opens',
-    share_safety: `Target lab gains ${BALANCE.risk.window.shareSafety.assurance} assurance and inspection-grade intelligence on you`,
-    injunction: `Delay the launch by ${BALANCE.risk.window.injunction.delayQuarters} quarters`,
-    sabotage: `On success, delay the launch by ${BALANCE.risk.window.sabotage.delayQuarters} quarter; if detected, tension rises and trust falls`,
+    share_safety: `Target lab gains ${BALANCE.risk.window.shareSafety.assurance + getResearchPerks(faction).shareSafetyBonus} assurance and inspection-grade intelligence on you`,
+    injunction: `Delay the launch by ${BALANCE.risk.window.injunction.delayQuarters + getResearchPerks(faction).injunctionDelayDelta} quarters`,
+    sabotage: `On success, delay the launch by ${BALANCE.risk.window.sabotage.delayQuarters + getResearchPerks(faction).sabotageDelayBonus} quarter(s); if detected, tension rises and trust falls`,
     investigate_safety: 'Improve controls and investigate the current safety warning',
     contain_incident: 'Withdraw the launch window and stabilize the safety incident',
     state_resources: 'State infrastructure support creates three quarters of political obligations',

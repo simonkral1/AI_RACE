@@ -80,7 +80,9 @@ describe('posture', () => {
     const migrated = deserializeState(old);
     expect(migrated.factions.us_lab_b.posture).toEqual({ capability: 60, safety: 15, products: 25 });
     expect(getResearchPool(migrated.factions.us_lab_b, 'capability') + getResearchPool(migrated.factions.us_lab_b, 'safety')).toBeCloseTo(50);
-    expect(migrated.factions.us_lab_b.researchTargets.capability).toBeDefined();
+    // Old goals pointed into the removed tree: nothing is chosen for anyone.
+    expect(migrated.factions.us_lab_b.researchProjects).toEqual({});
+    expect(migrated.factions.us_lab_b.researchTargets).toEqual({});
   });
 });
 
@@ -90,53 +92,57 @@ describe('research tracks', () => {
     expect(['safety', 'policy'].map((b) => branchTrack(b as any))).toEqual(['safety', 'safety']);
   });
 
-  it('gives every faction a default goal on both tracks', () => {
+  it('starts no project for any faction: choosing is the faction\'s decision', () => {
     const state = createInitialState();
     for (const f of Object.values(state.factions)) {
-      expect(f.researchTargets.capability, f.id).toBeDefined();
-      expect(f.researchTargets.safety, f.id).toBeDefined();
+      expect(f.researchTargets.capability, f.id).toBeUndefined();
+      expect(f.researchTargets.safety, f.id).toBeUndefined();
+      expect(f.researchProjects ?? {}, f.id).toEqual({});
     }
   });
 
-  it('routes goals and purchases by the tech track', () => {
+  it('routes projects and purchases by the tech track', () => {
     const lab = createInitialState().factions.us_lab_a;
-    const capGoal = lab.researchTargets.capability;
-    expect(setResearchTarget(lab, 'safe_scalable_oversight')).toBe(true);
-    expect(lab.researchTargets.safety).toBe('safe_scalable_oversight');
-    expect(lab.researchTargets.capability).toBe(capGoal);
-    expect(setResearchTarget(lab, 'ops_h100_cluster')).toBe(true);
-    expect(lab.researchTargets.capability).toBe('ops_h100_cluster');
+    lab.unlockedTechs.add('cap_foundation_model');
+    expect(setResearchTarget(lab, 'safe_interp_1')).toBe(true);
+    expect(lab.researchTargets.safety).toBe('safe_interp_1');
+    expect(lab.researchTargets.capability).toBeUndefined();
+    expect(setResearchTarget(lab, 'ops_efficient_inference')).toBe(true);
+    expect(lab.researchTargets.capability).toBe('ops_efficient_inference');
+    // One project per track at a time.
+    expect(setResearchTarget(lab, 'ops_datacenter_engineering')).toBe(false);
 
     setResearchPool(lab, 'capability', 0);
     setResearchPool(lab, 'safety', 100);
-    expect(purchaseTech(lab, 'cap_foundation_model')).toBe(false);
-    expect(purchaseTech(lab, 'safe_model_spec')).toBe(true);
-    expect(getResearchPool(lab, 'safety')).toBe(100 - 8);
+    expect(purchaseTech(lab, 'ops_datacenter_engineering')).toBe(false);
+    expect(purchaseTech(lab, 'safe_align_1')).toBe(true);
+    expect(getResearchPool(lab, 'safety')).toBe(100 - 40);
     expect(getResearchPool(lab, 'capability')).toBe(0);
   });
 
-  it('buys at most one tech per track per quarter and falls back to the default goal', () => {
+  it('completes at most one project per track per quarter and never picks for the faction', () => {
     const lab = createInitialState().factions.us_lab_a;
+    lab.unlockedTechs.add('cap_foundation_model');
     setResearchPool(lab, 'capability', 5000);
     setResearchPool(lab, 'safety', 5000);
-    const fresh = createInitialState().factions.us_lab_a;
-    setResearchPool(fresh, 'capability', 5000);
-    setResearchPool(fresh, 'safety', 5000);
-    expect(unlockAvailableTechs(fresh)).toHaveLength(2);
-    setResearchTarget(lab, 'cap_foundation_model');
-    expect(lab.researchTargets.capability).toBe('cap_foundation_model');
-    purchaseTech(lab, 'cap_foundation_model');
-    expect(lab.researchTargets.capability).toBe('cap_agi_breakthrough');
+    expect(unlockAvailableTechs(lab)).toEqual([]);
+    setResearchTarget(lab, 'ops_efficient_inference');
+    setResearchTarget(lab, 'safe_interp_1');
+    expect(unlockAvailableTechs(lab)).toEqual(['ops_efficient_inference', 'safe_interp_1']);
+    expect(lab.researchTargets.capability).toBeUndefined();
+    expect(unlockAvailableTechs(lab)).toEqual([]);
   });
 
-  it('keeps getResearchPlan and the deprecated pool working for the capability goal', () => {
+  it('keeps getResearchPlan and the deprecated pool working for the capability project', () => {
     const lab = createInitialState().factions.us_lab_a;
     setResearchPool(lab, 'capability', 10);
     setResearchPool(lab, 'safety', 99);
     expect(getUnifiedResearchPool(lab)).toBe(10);
+    expect(getResearchPlan(lab)).toBeNull();
+    setResearchTarget(lab, 'cap_foundation_model');
     const plan = getResearchPlan(lab)!;
     expect(plan.nextTechId).toBe('cap_foundation_model');
-    expect(plan.remainingResearch).toBeGreaterThan(1000);
+    expect(plan.remainingResearch).toBe(10);
   });
 
   it('computes quarterly output from free compute and posture', () => {
@@ -165,9 +171,10 @@ describe('research tracks', () => {
     const before = getResearchOutput(state, 'us_lab_b');
     resolveTurn(state, {}, mulberry32(1), 'cn_lab');
     const f = state.factions.us_lab_b;
-    // The first unlock may spend some, so compare pool plus spent techs loosely.
-    expect(f.unlockedTechs.size).toBeGreaterThan(0);
-    expect(getResearchPool(f, 'capability') + getResearchPool(f, 'safety')).toBeLessThanOrEqual(before.capability + before.safety + 1);
+    // Nothing was chosen, so nothing was spent: the pools hold exactly the quarter's output.
+    expect(f.unlockedTechs.size).toBe(0);
+    expect(getResearchPool(f, 'capability')).toBeCloseTo(before.capability);
+    expect(getResearchPool(f, 'safety')).toBeCloseTo(before.safety);
   });
 
   it('products share pays capital to labs and influence to governments', () => {
@@ -252,26 +259,34 @@ describe('sprints', () => {
 describe('forecasts', () => {
   it('reports both tracks with pool, income, goal and ETA', () => {
     const state = createInitialState();
+    const empty = getResearchForecast(state, 'us_lab_a');
+    expect(empty.capability.targetId).toBeNull();
+    expect(empty.safety.targetId).toBeNull();
+    state.factions.us_lab_a.unlockedTechs.add('cap_foundation_model');
+    setResearchTarget(state.factions.us_lab_a, 'ops_datacenter_engineering');
+    setResearchTarget(state.factions.us_lab_a, 'safe_interp_1');
     const f = getResearchForecast(state, 'us_lab_a');
     expect(f.capability.track).toBe('capability');
     expect(f.capability.incomePerQuarter).toBeCloseTo(getResearchOutput(state, 'us_lab_a').capability);
-    expect(f.capability.targetId).toBe('cap_agi_breakthrough');
-    expect(f.capability.nextTechId).toBe('cap_foundation_model');
-    expect(f.capability.nextTechCost).toBe(8);
+    expect(f.capability.targetId).toBe('ops_datacenter_engineering');
+    expect(f.capability.nextTechId).toBe('ops_datacenter_engineering');
+    expect(f.capability.nextTechCost).toBe(80);
     expect(f.capability.etaQuarters).toBeGreaterThan(1);
-    expect(f.safety.targetId).toBe('safe_automated_research');
+    expect(f.safety.targetId).toBe('safe_interp_1');
   });
 
-  it('ETA falls as posture shifts toward the track, and is pure', () => {
+  it('ETA falls as posture shifts toward the track, and the forecast is pure', () => {
     const state = createInitialState();
-    const before = getResearchForecast(state, 'us_lab_a');
+    state.factions.us_lab_a.unlockedTechs.add('cap_foundation_model');
+    setResearchTarget(state.factions.us_lab_a, 'ops_datacenter_engineering');
+    setResearchTarget(state.factions.us_lab_a, 'safe_interp_1');
     const snapshot = JSON.stringify(serializeState(state));
+    const before = getResearchForecast(state, 'us_lab_a');
+    expect(JSON.stringify(serializeState(state))).toBe(snapshot);
     setPosture(state, 'us_lab_a', { capability: 80, safety: 10, products: 10 });
     const after = getResearchForecast(state, 'us_lab_a');
     expect(after.capability.etaQuarters!).toBeLessThan(before.capability.etaQuarters!);
     expect(after.safety.etaQuarters ?? 999).toBeGreaterThan(before.safety.etaQuarters ?? 998);
-    const again = createInitialState();
-    expect(JSON.stringify(serializeState(again))).toBe(snapshot);
   });
 
   it('ETA is 1 when the pool already covers a one-step goal', () => {

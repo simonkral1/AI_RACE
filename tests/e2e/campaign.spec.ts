@@ -50,10 +50,12 @@ test.describe('Campaign command center', () => {
     await openCampaign(page);
     const researchSelect = page.locator('.campaign-panel__research-select');
     await page.locator('.campaign-panel__secondary').filter({ has: researchSelect }).locator('summary').click();
-    await researchSelect.selectOption('cap_agi_breakthrough');
-    await expect.poll(async () => (await gameText(page)).campaign?.researchTarget).toBe('cap_agi_breakthrough');
+    // Nothing is chosen for the player: the capability track starts with no project.
+    expect((await gameText(page)).campaign?.researchTarget ?? null).toBeNull();
+    await researchSelect.selectOption('cap_foundation_model');
+    await expect.poll(async () => (await gameText(page)).campaign?.researchTarget).toBe('cap_foundation_model');
     const autosave = await page.evaluate(() => localStorage.getItem('agi_race_save_autosave') || '');
-    expect(autosave).toContain('cap_agi_breakthrough');
+    expect(autosave).toContain('cap_foundation_model');
   });
 
   test('posture sliders always sum to 100, respect inertia and persist; both tracks show a goal', async ({ page }) => {
@@ -79,12 +81,15 @@ test.describe('Campaign command center', () => {
     expect(autosave).toContain(`"capability":${after.capability}`);
 
     const text = await page.evaluate(() => JSON.parse((window as any).render_game_to_text()));
-    expect(text.researchTargets.capability).toBeTruthy();
-    expect(text.researchTargets.safety).toBeTruthy();
+    // The player always chooses: no project on either track at the start.
+    expect(text.researchTargets.capability).toBeNull();
+    expect(text.researchTargets.safety).toBeNull();
     expect(text.forecast.research.safety.incomePerQuarter).toBeGreaterThan(0);
     await page.locator('.campaign-panel__secondary').filter({ has: page.locator('.campaign-panel__research-select') }).locator('summary').click();
-    await page.locator('.campaign-panel__research-select--safety').selectOption('safe_scalable_oversight');
-    await expect.poll(async () => (await gameText(page) as any).researchTargets?.safety).toBe('safe_scalable_oversight');
+    // Assurance bets need the foundation model first, so the safety select has nothing to offer yet.
+    await expect(page.locator('.campaign-panel__research-select--safety')).toBeDisabled();
+    await page.locator('.campaign-panel__research-select').selectOption('cap_foundation_model');
+    await expect.poll(async () => (await gameText(page) as any).researchTargets?.capability).toBe('cap_foundation_model');
   });
 
   test('previews and executes a single typed intention without a filler action', async ({ page }) => {
@@ -113,7 +118,7 @@ test.describe('Campaign command center', () => {
     await page.locator('.command-center__directive-input').fill(draft);
     const research = page.locator('.campaign-panel__research-select');
     await page.locator('.campaign-panel__secondary').filter({ has: research }).locator('summary').click();
-    await research.selectOption('cap_agi_breakthrough');
+    await research.selectOption('cap_foundation_model');
     await expect(page.locator('.command-center__directive-input')).toHaveValue(draft);
   });
 

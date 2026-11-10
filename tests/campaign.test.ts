@@ -119,16 +119,18 @@ describe('campaign commitments', () => {
 
   it('preserves commitments, victory countdowns and pending events through save/load', () => {
     const s = createInitialState();
-    setResearchTarget(s.factions.us_lab_a, 'cap_ai_researcher');
-    setResearchTarget(s.factions.us_lab_a, 'safe_scalable_oversight');
+    s.factions.us_lab_a.unlockedTechs.add('cap_foundation_model');
+    setResearchTarget(s.factions.us_lab_a, 'ops_efficient_inference');
+    setResearchTarget(s.factions.us_lab_a, 'safe_interp_1');
     s.victoryWatch = { factionId: 'us_gov', type: 'alliance', turns: 1 };
     proposeAgreement(s, 'us_gov', 'us_lab_a', 'compute_access');
     const event = selectCampaignEvent(s, 'us_lab_a', () => 0)!;
     const loaded = deserializeState(serializeState(s));
     expect(loaded.campaign).toEqual(s.campaign);
     expect(loaded.victoryWatch).toEqual(s.victoryWatch);
-    expect(loaded.factions.us_lab_a.researchTargets).toEqual({ capability: 'cap_ai_researcher', safety: 'safe_scalable_oversight' });
-    expect(loaded.factions.us_lab_a.researchTarget).toBe('cap_ai_researcher');
+    expect(loaded.factions.us_lab_a.researchTargets).toEqual({ capability: 'ops_efficient_inference', safety: 'safe_interp_1' });
+    expect(loaded.factions.us_lab_a.researchTarget).toBe('ops_efficient_inference');
+    expect(loaded.factions.us_lab_a.researchProjects).toEqual(s.factions.us_lab_a.researchProjects);
     expect(selectCampaignEvent(loaded, 'us_lab_a', () => 0.99)?.id).toBe(event.id);
     resolveCampaignEvent(loaded, event, event.choices[0], 'us_lab_a');
     expect(loaded.eventState?.pending?.us_lab_a).toBeUndefined();
@@ -159,21 +161,18 @@ describe('campaign commitments', () => {
     expect(getVisibleLog(loaded, 'cn_lab').some(entry => entry.includes('obtained verified intelligence'))).toBe(false);
   });
 
-  // Premise changed (overhaul R2): every faction, the player included, always has a goal per track, so
-  // completing a goal falls back to the default goal instead of leaving the track idle; and at most one
-  // automatic unlock happens per track per quarter.
-  it('completes an explicit player goal and falls back to the default goal', () => {
+  // Premise changed (research bets): nothing is chosen for a faction. A project completes at the end of the quarter
+  // its pool covers the cost, and then the track waits for the next decision.
+  it('completes a chosen project and then waits for the next choice', () => {
     const s = createInitialState(), f = s.factions.us_lab_a;
     setResearchTarget(f, 'cap_foundation_model');
     setResearchPool(f, 'capability', 200);
     resolveTurn(s, {}, mulberry32(42), f.id);
     expect(f.unlockedTechs.has('cap_foundation_model')).toBe(true);
-    expect(f.researchTargets.capability).toBe('cap_agi_breakthrough');
+    expect(f.researchTargets.capability).toBeUndefined();
     const completed = f.unlockedTechs.size;
     resolveTurn(s, {}, mulberry32(43), f.id);
-    // One capability and at most one safety unlock per quarter.
-    expect(f.unlockedTechs.size).toBeGreaterThan(completed);
-    expect(f.unlockedTechs.size - completed).toBeLessThanOrEqual(2);
+    expect(f.unlockedTechs.size).toBe(completed);
   });
 
   it('gives every simultaneous safe launcher initiative across different seeds', () => {
@@ -196,19 +195,28 @@ describe('campaign commitments', () => {
     expect(winners).toEqual(new Set(['us_lab_a', 'us_lab_b', 'cn_lab']));
   });
 
-  it('monitoring buys reaction time and containment reduces actual incident damage', () => {
-    const baseline = createInitialState(), monitored = createInitialState(), contained = createInitialState();
-    monitored.factions.us_lab_a.unlockedTechs.add('safe_cot_monitoring');
-    contained.factions.us_lab_a.unlockedTechs.add('safe_sandboxing');
-    for (const s of [baseline, monitored, contained]) {
+  it('Agents makes incidents likelier and Control makes them cheaper', () => {
+    const build = (tech?: string) => {
+      const s = createInitialState();
+      if (tech) s.factions.us_lab_a.unlockedTechs.add(tech);
       const f = s.factions.us_lab_a;
       f.capabilityScore = 90; f.safetyScore = 10;
-      updateSafetyPressure(s, f);
-      s.turn = 2; updateSafetyPressure(s, f);
+      return s;
+    };
+    // Incident chance: base 0.75, Agents x1.2 = 0.9. A roll of 0.8 is an incident only with Agents.
+    for (const [tech, stage] of [[undefined, 'warning'], ['cap_agents', 'incident']] as const) {
+      const s = build(tech);
+      updateSafetyPressure(s, s.factions.us_lab_a, () => 0.8);
+      s.turn = 2; updateSafetyPressure(s, s.factions.us_lab_a, () => 0.8);
+      expect(s.campaign!.factions.us_lab_a.safety.stage, String(tech)).toBe(stage);
     }
-    expect(monitored.campaign!.factions.us_lab_a.safety.stage).toBe('warning');
-    expect(baseline.campaign!.factions.us_lab_a.safety.stage).toBe('incident');
-    expect(contained.factions.us_lab_a.resources.capital).toBeGreaterThan(baseline.factions.us_lab_a.resources.capital);
+    // Control cuts incident damage; Agents' deficit penalty is +8 on the deficit.
+    const baseline = build(), controlled = build('safe_control_1');
+    for (const s of [baseline, controlled]) { updateSafetyPressure(s, s.factions.us_lab_a); s.turn = 2; updateSafetyPressure(s, s.factions.us_lab_a); }
+    expect(controlled.factions.us_lab_a.resources.capital).toBeGreaterThan(baseline.factions.us_lab_a.resources.capital);
+    const withAgents = build('cap_agents'), without = build();
+    updateSafetyPressure(withAgents, withAgents.factions.us_lab_a); updateSafetyPressure(without, without.factions.us_lab_a);
+    expect(withAgents.campaign!.factions.us_lab_a.safety.debt).toBe(without.campaign!.factions.us_lab_a.safety.debt + 8);
   });
 
 });

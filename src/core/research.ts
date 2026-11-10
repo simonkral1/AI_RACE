@@ -8,7 +8,7 @@
  */
 
 import { BALANCE, OPENNESS_MULTIPLIERS } from './constants.js';
-import { ensureCampaignState } from './campaign.js';
+import { activeAgreements, ensureCampaignState } from './campaign.js';
 import { getFreeCompute } from './compute.js';
 import { ensurePosture, getProductYield } from './posture.js';
 import { getGeneration } from './risk.js';
@@ -83,15 +83,31 @@ export interface ResearchOutput {
   multiplier: number;
 }
 
+/**
+ * Research output multiplier from the bets a faction owns: `researchMult`, times `researchMultWithAgreement`
+ * while it holds any active agreement (Open collaboration).
+ */
+export const getResearchMultiplier = (state: GameState, faction: FactionState): number => {
+  const perks = getResearchPerks(faction);
+  return perks.researchMult * (perks.researchMultWithAgreement !== 1 && activeAgreements(state, faction.id).length > 0 ? perks.researchMultWithAgreement : 1);
+};
+
+/** Research multiplier of an action's openness. Losing the secret bonus (Open weights) makes secret research neutral. */
+export const getOpennessResearchMultiplier = (faction: FactionState, openness: 'open' | 'secret'): number => {
+  const base = OPENNESS_MULTIPLIERS[openness].research;
+  return openness === 'secret' && getResearchPerks(faction).secretResearchBonusLost ? Math.min(base, 1) : base;
+};
+
 /** Quarterly research output by track at the faction's current posture, before sprints. */
 export const getResearchOutput = (state: GameState, factionId: string): ResearchOutput => {
   const faction = state.factions[factionId];
   if (!faction) return { total: 0, capability: 0, safety: 0, multiplier: 1 };
   ensurePosture(faction);
   const R = BALANCE.research;
-  const multiplier = getResearchPerks(faction).researchMultiplier;
+  const multiplier = getResearchMultiplier(state, faction);
   const crisis = ensureCampaignState(state).factions[factionId]?.crisis ? R.crisisMultiplier : 1;
-  const total = (R.base + getFreeCompute(state, factionId) * R.perCompute) * multiplier * crisis;
+  const compute = getFreeCompute(state, factionId) * R.perCompute * (1 + getResearchPerks(faction).computeResearchBonus);
+  const total = (R.base + compute) * multiplier * crisis;
   return {
     total,
     multiplier,
@@ -111,7 +127,8 @@ export const getProductIncome = (state: GameState, factionId: string): { resourc
 /** Sprint (research_capabilities / research_safety): points added to a track this quarter. */
 export const getSprintGain = (state: GameState, factionId: string, track: ResearchTrack, effectBoost = 1, openness: 'open' | 'secret' = 'open', quarterOutput?: number): number => {
   const output = quarterOutput ?? getResearchOutput(state, factionId)[track];
-  const multiplier = OPENNESS_MULTIPLIERS[openness].research;
+  const faction = state.factions[factionId];
+  const multiplier = faction ? getOpennessResearchMultiplier(faction, openness) : OPENNESS_MULTIPLIERS[openness].research;
   return output * BALANCE.research.sprint.share * effectBoost * multiplier;
 };
 
@@ -123,7 +140,7 @@ export const getValidationGain = (faction: FactionState, safetyOutput: number): 
   if (faction.type !== 'lab') return 0;
   const V = BALANCE.research.validation;
   const gap = Math.max(0, 1 - faction.safetyScore / 100);
-  return Math.max(0, safetyOutput) * V.perOutput * gap / (1 + V.generationDrag * getGeneration(faction));
+  return Math.max(0, safetyOutput) * V.perOutput * gap * getResearchPerks(faction).validationSpeedMult / (1 + V.generationDrag * getGeneration(faction));
 };
 
 /* ---------------------------------------------------------------------------------------------

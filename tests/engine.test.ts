@@ -6,6 +6,7 @@ import { makeGenerationComplete } from './helpers/launch.js';
 import { ActionChoice, GameState } from '../src/core/types.js';
 import { ensureCampaignState } from '../src/core/campaign.js';
 import { getResearchPool, setResearchPool } from '../src/core/research.js';
+import { chooseResearch } from '../src/core/researchChoice.js';
 
 const seededRng = (seed: number) => {
   let s = seed;
@@ -499,12 +500,15 @@ describe('resolveTurn', () => {
       const rng = seededRng(42);
       const factionId = 'us_lab_a';
 
-      // Give enough research to unlock a tech
+      // Give enough research to unlock a tech, and choose it: nothing is bought for a faction that chose nothing.
       setResearchPool(state.factions[factionId], 'capability', 30);
+      resolveTurn(state, {}, seededRng(42));
+      expect(state.factions[factionId].unlockedTechs.size).toBe(0);
 
+      expect(chooseResearch(state, factionId, 'cap_foundation_model')).toEqual({ ok: true });
       resolveTurn(state, {}, rng);
 
-      expect(state.factions[factionId].unlockedTechs.size).toBeGreaterThan(0);
+      expect(state.factions[factionId].unlockedTechs.has('cap_foundation_model')).toBe(true);
     });
   });
 
@@ -522,6 +526,9 @@ describe('resolveTurn', () => {
       for (const faction of Object.values(state.factions)) {
         if (faction.type === 'lab') {
           makeGenerationComplete(state, faction.id, GOVERNMENT_VICTORY.allLabsSafeThreshold + 10);
+        } else {
+          // Nothing researches for a government that chose nothing, so its oversight score is set directly.
+          faction.safetyScore = 90;
         }
       }
 
