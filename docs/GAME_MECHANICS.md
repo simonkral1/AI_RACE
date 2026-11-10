@@ -82,7 +82,15 @@ Incidents can reduce capital, trust, and public opinion; a major incident can wi
 
 The AGI breakthrough technology sets `canDeployAgi`. A lab’s first Deploy AGI action announces a window and does not launch. The launch is scheduled two quarters later. A later Deploy AGI action after the window opens performs the actual launch. Announcing during a deployment pause is allowed; accelerating or actually launching during an active pause breaches it.
 
-Every terminal lab outcome requires an actual launch. The launch must meet faction safety 85 and global safety 75. Launching below either threshold causes catastrophe. This removes a gap between an unsafe launch and a safe victory.
+A lab's safety score is its Assurance: how well its current frontier system has been validated. Each time a lab unlocks a milestone technology (foundation model, reliable agent, AI researcher, AGI breakthrough) its assurance falls by 35% (5 points less per transfer technology owned, 10 points less for OpenBrain, never below 10%) and its public risk estimate is re-rolled.
+
+Every terminal lab outcome requires an actual launch, and every launch is a gamble. The true catastrophe probability is `0.02 + 0.012 * (90 - assurance) + 0.004 * (60 - global safety)` (each gap counted only when positive, result between 2% and 90%). Nobody sees that number. Players and agents see a band around it, `low` to `high`, whose half-width is 20% less 3 points per evaluation or monitoring technology (minimum 3%; DeepCent adds 5%), shifted by a hidden bias so the true value is inside the band but not always at its centre. A launch resolves as one of three outcomes:
+
+- Success: the lab wins, classified as safe AGI, dominant or public trust by the usual conditions, with no safety threshold.
+- Contained failure: the game continues. The lab loses 10 capability, 25 trust and 20 capital and cannot launch again for four quarters; every lab loses 10 public opinion; governments gain 10 influence and four quarters of regulatory coverage over domestic labs; global safety gains a persistent +3.
+- Catastrophe: the game ends and nobody wins.
+
+While any deployment window is open, three moves become legal: Share Safety Work (a lab gives another lab +8 assurance for 6 capital, needs bilateral trust 40, and hands the recipient inspection-grade intelligence on itself), Seek Injunction (a government with jurisdiction and 60 influence delays the launch two quarters for 10 influence) and Sabotage Launch (an espionage variant that delays the launch one quarter on success, and adds 25 tension and costs 10 trust if detected).
 
 ## Agreements and diplomacy
 
@@ -118,9 +126,9 @@ Non-deployment victories are checked after turn 8 and must be sustained for two 
 
 | Victory | Requirements |
 | --- | --- |
-| Safe AGI | A laboratory has the AGI capability, completes the two-quarter window, actually launches, and meets safety 85 / global safety 75. |
-| Dominant | A laboratory has capability at least 85, a lead of at least 20% over the strongest rival, the AGI capability, actually launches after its window, and meets safety 85 / global safety 75. |
-| Public trust | A laboratory has the AGI capability, capability at least 80, three operating products, access to two markets, trust at least 95, actually launches after its window, and meets safety 85 / global safety 75. |
+| Safe AGI | A laboratory has the AGI capability, completes the two-quarter window, actually launches, and the launch holds. |
+| Dominant | A laboratory has capability at least 85, a lead of at least 20% over the strongest rival, the AGI capability, actually launches after its window, and the launch holds. |
+| Public trust | A laboratory has the AGI capability, capability at least 80, three operating products, access to two markets, trust at least 95, actually launches after its window, and the launch holds. |
 | Alliance | A government has influence at least 85, at least three distinct partners with active agreements, and bilateral trust at least 50 with each. |
 | Control | A government has influence at least 90, hard power at least 60, and current regulatory coverage for every laboratory. |
 | Regulatory | At turn 32, a government has every laboratory at safety at least 70 and global safety at least 65. The government with the highest influence wins if the condition is met. |
@@ -129,7 +137,7 @@ The victory tracker shows each requirement separately. A missing deployment mile
 
 ## Loss conditions and recovery pressure
 
-An actual AGI launch below faction safety 85 or global safety 75 causes catastrophe and ends the campaign. Other named loss conditions describe recoverable pressure in the current campaign model:
+An AGI launch that resolves as a catastrophe (see launch risk above) ends the campaign with no winner; a contained failure does not. Other named loss conditions describe recoverable pressure in the current campaign model:
 
 - Public-confidence crisis: trust below 20. Funding and research are impaired until confidence recovers.
 - Competitive restructuring: a laboratory falls at least 50 capability points behind the strongest rival.

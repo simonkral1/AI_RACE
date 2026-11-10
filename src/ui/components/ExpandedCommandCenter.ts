@@ -4,7 +4,8 @@ import { renderInlineMarkdown } from '../utils/markdownLite.js';
 import { renderMiniVictoryBars } from './VictoryTracker.js';
 import { renderCampaignPanel } from './CampaignPanel.js';
 import { calculateVictoryProgress } from '../../core/victoryConditions.js';
-import { EARLIEST_DECISIVE_TURN, SAFETY_THRESHOLDS, VICTORY_SUSTAIN_TURNS } from '../../core/constants.js';
+import { EARLIEST_DECISIVE_TURN, VICTORY_SUSTAIN_TURNS } from '../../core/constants.js';
+import { formatBand, getLaunchRiskBand } from '../../core/risk.js';
 import { getObservedFaction } from '../../core/intelligence.js';
 import { getResearchMilestone } from '../../core/researchStrategy.js';
 import type {
@@ -283,21 +284,22 @@ function createAgiFrontierMap(state: GameState, playerFactionId: string): HTMLEl
     milestone.progress >= 1 ? 'ready' : milestone.progress >= 0.5 ? 'tracking' : 'lagging',
   ));
 
-  const safetyProgress = percentTowards(playerFaction.safetyScore, SAFETY_THRESHOLDS.faction);
-  readiness.appendChild(createReadinessItem(
-    `Safety >= ${SAFETY_THRESHOLDS.faction}`,
-    `${Math.round(playerFaction.safetyScore)}/${SAFETY_THRESHOLDS.faction}`,
-    safetyProgress,
-    getReadinessStatus(playerFaction.safetyScore, SAFETY_THRESHOLDS.faction),
-  ));
+  if (playerFaction.type === 'lab') {
+    const risk = getLaunchRiskBand(state, playerFaction.id);
+    readiness.appendChild(createReadinessItem(
+      'Assurance',
+      `${Math.round(risk.assurance)}/${risk.required}`,
+      percentTowards(risk.assurance, risk.required),
+      getReadinessStatus(risk.assurance, risk.required),
+    ));
 
-  const globalProgress = percentTowards(state.globalSafety, SAFETY_THRESHOLDS.global);
-  readiness.appendChild(createReadinessItem(
-    `Global >= ${SAFETY_THRESHOLDS.global}`,
-    `${Math.round(state.globalSafety)}/${SAFETY_THRESHOLDS.global}`,
-    globalProgress,
-    getReadinessStatus(state.globalSafety, SAFETY_THRESHOLDS.global),
-  ));
+    readiness.appendChild(createReadinessItem(
+      'Launch risk (catastrophe)',
+      formatBand(risk),
+      Math.max(0, 100 - risk.high * 100),
+      risk.high <= 0.15 ? 'ready' : risk.high <= 0.35 ? 'tracking' : 'lagging',
+    ));
+  }
   section.appendChild(readiness);
 
   return section;

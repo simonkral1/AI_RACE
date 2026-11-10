@@ -1,7 +1,8 @@
 import type { ActionChoice, FactionState, GameState } from './types.js';
 import { applyResourceDelta, applyScoreDelta } from './stats.js';
 import { clamp } from './utils.js';
-import { getResearchPerks } from './researchStrategy.js';
+import { getResearchMilestone, getResearchPerks } from './researchStrategy.js';
+import { BALANCE } from './constants.js';
 import { getObservedFaction, observedCapability } from './intelligence.js';
 
 export type AgreementKind = 'compute_access' | 'joint_evaluation' | 'deployment_pause';
@@ -53,6 +54,10 @@ export interface FactionCampaign {
   lastPublishedTurn: number;
   lastIncidentResponse: number;
   lastResearchPurchaseTurn?: number;
+  /** Hidden bias in how far the public launch-risk band sits from the true risk, -1..1. Re-rolled at each milestone unlock. */
+  riskBias: number;
+  /** Lab milestones already accounted for by assurance decay. */
+  assuranceGeneration: number;
 }
 export interface CampaignState {
   factions: Record<string, FactionCampaign>;
@@ -69,8 +74,8 @@ export const AGREEMENT_LABELS: Record<AgreementKind, string> = {
 };
 export const AGREEMENT_TERMS: Record<AgreementKind, string> = {
   compute_access: 'Government supplies 10 compute for 3 quarters. Lab pays 3 capital per quarter, grants inspections and pauses deployment for 2 quarters. Supplier contributes 2 capital per quarter.',
-  joint_evaluation: 'Both parties pay 2 capital per quarter for 3 quarters, gain 2 safety and exchange verified intelligence. Secret research breaks the agreement.',
-  deployment_pause: 'Both parties commit to a 2-quarter deployment pause, gain 2 safety each quarter and permit inspections. Accelerating development or launching AGI breaks the agreement.',
+  joint_evaluation: 'Both parties pay 2 capital per quarter for 3 quarters, gain 1 assurance per quarter and exchange verified intelligence. Secret research breaks the agreement.',
+  deployment_pause: 'Both parties commit to a 2-quarter deployment pause, gain 1 assurance each quarter and permit inspections. Accelerating development or launching AGI breaks the agreement.',
 };
 
 const ASSETS: StrategicAsset[] = [
@@ -83,6 +88,8 @@ const ASSETS: StrategicAsset[] = [
 export const homeGovernment = (id: string): string => id.startsWith('cn_') ? 'cn_gov' : 'us_gov';
 const pairKey = (a: string, b: string): string => [a, b].sort().join(':');
 
+const milestoneGeneration = (faction: FactionState): number => faction.type === 'lab' ? getResearchMilestone(faction).index : 0;
+
 export function ensureCampaignState(state: GameState): CampaignState {
   state.campaign ??= { factions: {}, agreements: [], intel: {}, bilateralTrust: {}, assets: ASSETS.map(a => ({ ...a })) };
   const campaign = state.campaign;
@@ -91,7 +98,11 @@ export function ensureCampaignState(state: GameState): CampaignState {
       projects: [], leases: [], products: 0, netIncome: 0, runway: null, cooldowns: {}, deployment: null,
       safety: { debt: 0, stage: 'stable', since: state.turn, lastIncidentTurn: -10 }, crisis: null,
       obligationUntil: -1, auditUntil: -1, regulatoryCoverage: {}, lastPublishedTurn: 0, lastIncidentResponse: -1,
+      riskBias: 0, assuranceGeneration: milestoneGeneration(state.factions[id]),
     };
+    // Saves written before the launch-risk model have neither field.
+    campaign.factions[id].riskBias ??= 0;
+    campaign.factions[id].assuranceGeneration ??= milestoneGeneration(state.factions[id]);
     campaign.intel[id] ??= {};
   }
   return campaign;
@@ -231,7 +242,7 @@ export function tickAgreements(state: GameState): void {
     if (insolvent) { endAgreement(state, agreement, 'breached', insolvent.id); continue; }
     participants.forEach((f, i) => {
       applyResourceDelta(f, { capital: -costs[i] });
-      applyScoreDelta(f, 'safetyScore', 2);
+      applyScoreDelta(f, 'safetyScore', BALANCE.risk.faucets.agreementAssurancePerQuarter);
       recordIntelligence(state, f.id, participants[1 - i].id, 'inspection');
     });
     changeBilateralTrust(state, agreement.proposerId, agreement.targetId, 2);
@@ -341,6 +352,10 @@ export function announceDeployment(state: GameState, factionId: string): boolean
   const faction = state.factions[factionId];
   if (!faction?.canDeployAgi || faction.type !== 'lab') return false;
   const f = ensureCampaignState(state).factions[factionId];
+  if ((f.cooldowns.deploy_agi ?? -1) > state.turn) {
+    state.log.push(`${faction.name} cannot announce a new launch before turn ${f.cooldowns.deploy_agi}.`);
+    return false;
+  }
   if (!f.deployment) {
     f.deployment = { announcedTurn: state.turn, launchTurn: state.turn + 2, status: 'preparing' };
     state.log.push(`${faction.name} announced a deployment window for turn ${state.turn + 2}. Rivals have two quarters to respond.`);

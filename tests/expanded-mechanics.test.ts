@@ -3,6 +3,7 @@ import { ACTIONS } from '../src/data/actions.js';
 import { createInitialState } from '../src/core/state.js';
 import { resolveTurn } from '../src/core/engine.js';
 import { ActionChoice } from '../src/core/types.js';
+import { makeGenerationComplete } from './helpers/launch.js';
 
 const seededRng = (seed: number) => {
   let s = seed;
@@ -228,6 +229,8 @@ describe('Expanded Actions', () => {
       const state = createInitialState();
       const rng = seededRng(42);
       const factionId = 'us_lab_a';
+      // Start at the final generation so this quarter's milestone unlock does not erode assurance.
+      makeGenerationComplete(state, factionId, 25);
       const initialSafety = state.factions[factionId].safetyScore;
 
       const choices: Record<string, ActionChoice[]> = {

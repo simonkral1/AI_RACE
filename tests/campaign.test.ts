@@ -8,6 +8,7 @@ import { computeGlobalSafety, computeResearchGain } from '../src/core/stats.js';
 import { serializeState, deserializeState } from '../src/core/persistence.js';
 import { selectCampaignEvent, resolveCampaignEvent } from '../src/core/campaignEvents.js';
 import { mulberry32 } from '../src/core/utils.js';
+import { makeGenerationComplete } from './helpers/launch.js';
 
 describe('campaign commitments', () => {
   it('requires consent before granting compute and revokes it after a verified breach', () => {
@@ -174,13 +175,14 @@ describe('campaign commitments', () => {
       for (const f of Object.values(s.factions)) {
         f.safetyScore = 100;
         if (f.type !== 'lab') continue;
-        f.canDeployAgi = true;
+        makeGenerationComplete(s, f.id, 100);
         s.campaign!.factions[f.id].deployment = { announcedTurn: -1, launchTurn: 1, status: 'preparing' };
         choices[f.id] = [{ actionId: 'deploy_agi', openness: 'open' }];
       }
       resolveTurn(s, choices, mulberry32(seed));
+      // A launch is a gamble: a seed where the first launcher fails catastrophically has no winner.
       expect(s.gameOver).toBe(true);
-      winners.add(s.winnerId!);
+      if (s.winnerId) winners.add(s.winnerId);
     }
     expect(winners).toEqual(new Set(['us_lab_a', 'us_lab_b', 'cn_lab']));
   });

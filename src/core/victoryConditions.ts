@@ -1,8 +1,9 @@
 /** Victory and loss predicates for the campaign. */
 
 import type { FactionState, GameState } from './types.js';
-import { MAX_TURN, SAFETY_THRESHOLDS, GOVERNMENT_VICTORY } from './constants.js';
+import { BALANCE, MAX_TURN, GOVERNMENT_VICTORY } from './constants.js';
 import { activeAgreements, bilateralTrust, ensureCampaignState, marketAccess } from './campaign.js';
+import { formatBand, getLaunchRiskBand } from './risk.js';
 
 export type VictoryType = 'safe_agi' | 'dominant' | 'public_trust' | 'regulatory' | 'alliance' | 'control';
 export type LossType = 'catastrophe' | 'obsolescence' | 'collapse' | 'coup';
@@ -10,13 +11,14 @@ export const MIN_VICTORY_TURN = 0;
 
 /** Backwards-compatible named thresholds sourced from the canonical constants. */
 export const VICTORY_THRESHOLDS = {
-  safeAgi: { factionSafety: SAFETY_THRESHOLDS.faction, globalSafety: SAFETY_THRESHOLDS.global },
-  dominant: { capabilityLeadPercent: 20, minCapability: 85, minSafety: SAFETY_THRESHOLDS.faction },
-  publicTrust: { minTrust: 95, minCapability: 80, minProducts: 3, minMarkets: 2, minSafety: SAFETY_THRESHOLDS.faction },
+  // Launching no longer needs a safety threshold: any launch that holds wins. `requiredAssurance` is the
+  // assurance at which launch risk reaches its floor, not a gate (see src/core/risk.ts).
+  safeAgi: { requiredAssurance: BALANCE.risk.required },
+  dominant: { capabilityLeadPercent: 20, minCapability: 85 },
+  publicTrust: { minTrust: 95, minCapability: 80, minProducts: 3, minMarkets: 2 },
   regulatory: { maxTurn: MAX_TURN, labSafetyMin: GOVERNMENT_VICTORY.allLabsSafeThreshold, globalSafetyMin: GOVERNMENT_VICTORY.globalSafetyThreshold },
   alliance: { minTrust: 50, minAllies: 3, minInfluence: 85 },
   control: { minInfluence: 90, minHardPower: 60 },
-  catastrophe: { safetyThreshold: SAFETY_THRESHOLDS.faction, globalSafetyThreshold: SAFETY_THRESHOLDS.global },
   obsolescence: { capabilityGap: 50 }, collapse: { minTrust: 20 }, coup: { minInfluence: 30, labCapabilityDanger: 70 },
 } as const;
 
@@ -33,15 +35,15 @@ export interface VictoryProgress {
   currentStatus: string;
 }
 export interface VictoryDistances {
-  safeAgi?: { safetyNeeded: number; globalSafetyNeeded: number; needsAgiCapability: boolean; needsDeploymentCountdown: boolean };
-  dominant?: { capabilityNeeded: number; currentLead: number; safetyNeeded: number; globalSafetyNeeded: number; needsAgiCapability: boolean; needsDeploymentCountdown: boolean };
-  publicTrust?: { trustNeeded: number; capabilityNeeded: number; productsNeeded: number; marketsNeeded: number; safetyNeeded: number; globalSafetyNeeded: number; needsAgiCapability: boolean; needsDeploymentCountdown: boolean };
+  safeAgi?: { launchRiskLow: number; launchRiskHigh: number; needsAgiCapability: boolean; needsDeploymentCountdown: boolean };
+  dominant?: { capabilityNeeded: number; currentLead: number; launchRiskLow: number; launchRiskHigh: number; needsAgiCapability: boolean; needsDeploymentCountdown: boolean };
+  publicTrust?: { trustNeeded: number; capabilityNeeded: number; productsNeeded: number; marketsNeeded: number; launchRiskLow: number; launchRiskHigh: number; needsAgiCapability: boolean; needsDeploymentCountdown: boolean };
   regulatory?: { labsCompliant: number; totalLabs: number; turnsRemaining: number };
   alliance?: { alliesNeeded: number; currentAllies: number; influenceNeeded: number };
   control?: { influenceNeeded: number; hardPowerNeeded: number; labsControlled: number; totalLabs: number };
   collapse?: { trustMargin: number };
   obsolescence?: { capabilityGap: number; gapToSafe: number };
-  catastrophe?: { safetyMargin: number };
+  catastrophe?: { launchRiskLow: number; launchRiskHigh: number };
 }
 
 type DeploymentState = { launchTurn: number; status?: string } | null | undefined;
@@ -91,9 +93,7 @@ function checkLabVictory(state: GameState, faction: FactionState, deploying: boo
     if (dominant.victory) return dominant;
     const publicTrust = checkPublicTrust(state, faction);
     if (publicTrust.victory) return publicTrust;
-    if (faction.safetyScore >= SAFETY_THRESHOLDS.faction && state.globalSafety >= SAFETY_THRESHOLDS.global) {
-      return { victory: true, type: 'safe_agi', winnerId: faction.id, message: `${faction.name} deployed safe AGI and wins the race!`, details: { factionSafety: faction.safetyScore, globalSafety: state.globalSafety } };
-    }
+    return { victory: true, type: 'safe_agi', winnerId: faction.id, message: `${faction.name}'s AGI launch held and ${faction.name} wins the race!`, details: { assurance: faction.safetyScore, globalSafety: state.globalSafety } };
   }
   const dominant = checkDominant(state, faction);
   if (dominant.victory) return dominant;
@@ -102,7 +102,7 @@ function checkLabVictory(state: GameState, faction: FactionState, deploying: boo
 
 function checkDominant(state: GameState, faction: FactionState): VictoryResult {
   const lead = leadPercent(state, faction);
-  if (faction.capabilityScore >= VICTORY_THRESHOLDS.dominant.minCapability && lead >= VICTORY_THRESHOLDS.dominant.capabilityLeadPercent && faction.canDeployAgi && deploymentReady(state, faction.id) && faction.safetyScore >= SAFETY_THRESHOLDS.faction && state.globalSafety >= SAFETY_THRESHOLDS.global) {
+  if (faction.capabilityScore >= VICTORY_THRESHOLDS.dominant.minCapability && lead >= VICTORY_THRESHOLDS.dominant.capabilityLeadPercent && faction.canDeployAgi && deploymentReady(state, faction.id)) {
     return { victory: true, type: 'dominant', winnerId: faction.id, message: `${faction.name} achieved technological dominance with a ${lead.toFixed(0)}% lead!`, details: { capability: faction.capabilityScore, secondPlace: maxOtherCapability(state, faction.id), leadPercent: lead } };
   }
   return { victory: false, message: 'Dominant victory conditions not met' };
@@ -112,7 +112,7 @@ function checkPublicTrust(state: GameState, faction: FactionState): VictoryResul
   const campaignFaction = ensureCampaignState(state).factions[faction.id];
   const products = campaignFaction?.products ?? 0;
   const markets = marketAccess(state, faction.id);
-  if (faction.canDeployAgi && faction.capabilityScore >= VICTORY_THRESHOLDS.publicTrust.minCapability && products >= VICTORY_THRESHOLDS.publicTrust.minProducts && markets >= VICTORY_THRESHOLDS.publicTrust.minMarkets && faction.resources.trust >= VICTORY_THRESHOLDS.publicTrust.minTrust && faction.safetyScore >= VICTORY_THRESHOLDS.publicTrust.minSafety && state.globalSafety >= SAFETY_THRESHOLDS.global && deploymentReady(state, faction.id)) {
+  if (faction.canDeployAgi && faction.capabilityScore >= VICTORY_THRESHOLDS.publicTrust.minCapability && products >= VICTORY_THRESHOLDS.publicTrust.minProducts && markets >= VICTORY_THRESHOLDS.publicTrust.minMarkets && faction.resources.trust >= VICTORY_THRESHOLDS.publicTrust.minTrust && deploymentReady(state, faction.id)) {
     return { victory: true, type: 'public_trust', winnerId: faction.id, message: `${faction.name} won through trusted public deployment!`, details: { trust: faction.resources.trust, products, markets, capability: faction.capabilityScore } };
   }
   return { victory: false, message: 'Soft-power victory conditions not met' };
@@ -144,10 +144,13 @@ function checkControl(state: GameState, faction: FactionState): VictoryResult {
   return { victory: false, message: 'Control conditions not met' };
 }
 
-export function checkLossConditions(state: GameState, factionId: string, deploying = false): LossResult {
+/**
+ * Slow-burn loss conditions. Catastrophe is not decided here any more: it is rolled by `resolveLaunch`
+ * (src/core/risk.ts) when a lab launches, so `deploying` is accepted only for call-site compatibility.
+ */
+export function checkLossConditions(state: GameState, factionId: string, _deploying = false): LossResult {
   const faction = state.factions[factionId];
   if (!faction) return { loss: false, message: 'Faction not found' };
-  if (deploying && faction.canDeployAgi && deploymentReady(state, faction.id) && (faction.safetyScore < SAFETY_THRESHOLDS.faction || state.globalSafety < SAFETY_THRESHOLDS.global)) return { loss: true, type: 'catastrophe', loserId: faction.id, message: `${faction.name} deployed unsafe AGI. Global catastrophe ensues.`, details: { factionSafety: faction.safetyScore, globalSafety: state.globalSafety } };
   if (faction.resources.trust < VICTORY_THRESHOLDS.collapse.minTrust) return { loss: true, type: 'collapse', loserId: faction.id, message: `${faction.name} entered a public-confidence crisis.`, details: { trust: faction.resources.trust } };
   if (faction.type === 'lab') {
     const gap = maxOtherCapability(state, faction.id) - faction.capabilityScore;
@@ -164,15 +167,21 @@ export function calculateVictoryProgress(state: GameState, factionId: string): V
   if (faction.type === 'lab') {
     const campaignFaction = ensureCampaignState(state).factions[faction.id];
     const deployment = deploymentReady(state, faction.id);
-    const safe = [faction.safetyScore >= SAFETY_THRESHOLDS.faction, state.globalSafety >= SAFETY_THRESHOLDS.global, faction.canDeployAgi, deployment];
-    progress.push({ type: 'safe_agi', label: 'Safe AGI Victory', progress: requirementProgress(safe, [faction.safetyScore / SAFETY_THRESHOLDS.faction, state.globalSafety / SAFETY_THRESHOLDS.global, faction.canDeployAgi ? 1 : 0, deployment ? 1 : 0]), requirements: [`Safety ≥ ${SAFETY_THRESHOLDS.faction}`, `Global safety ≥ ${SAFETY_THRESHOLDS.global}`, 'AGI capability unlocked', 'Complete countdown and launch AGI'], subRequirements: [{ text: `Your safety ≥ ${SAFETY_THRESHOLDS.faction} (now ${faction.safetyScore.toFixed(0)})`, met: safe[0] }, { text: `Global safety ≥ ${SAFETY_THRESHOLDS.global} (now ${state.globalSafety.toFixed(0)})`, met: safe[1] }, { text: 'AGI capability unlocked', met: safe[2] }, { text: 'Complete countdown and launch AGI', met: safe[3] }], currentStatus: `Safety ${faction.safetyScore.toFixed(0)}, global ${state.globalSafety.toFixed(0)}, AGI ${faction.canDeployAgi ? 'ready' : 'not ready'}, deployment ${deployment ? 'launched' : 'pending'}` });
+    const risk = getLaunchRiskBand(state, faction.id);
+    const band = formatBand(risk);
+    const validated = Math.max(0, Math.min(1, risk.assurance / risk.required));
+    // Launch risk is not a gate: any launch that holds wins. The line is informational and reads as met once launched.
+    const riskItem = (): VictoryRequirement => ({ text: `Launch risk ${band}: a launch that holds wins; a failure may be contained or catastrophic (assurance ${risk.assurance.toFixed(0)} of ${risk.required})`, met: deployment });
+    const riskText = `Launch risk ${band}`;
+    const safe = [faction.canDeployAgi, deployment];
+    progress.push({ type: 'safe_agi', label: 'Safe AGI Victory', progress: requirementProgress(safe, [validated, faction.canDeployAgi ? 1 : 0, deployment ? 1 : 0]), requirements: [riskText, 'AGI capability unlocked', 'Complete countdown and launch AGI'], subRequirements: [riskItem(), { text: 'AGI capability unlocked', met: safe[0] }, { text: 'Complete countdown and launch AGI', met: safe[1] }], currentStatus: `${riskText}, AGI ${faction.canDeployAgi ? 'ready' : 'not ready'}, deployment ${deployment ? 'launched' : 'pending'}` });
     const lead = leadPercent(state, faction);
-    const dominant = [faction.capabilityScore >= 85, lead >= 20, faction.canDeployAgi, deployment, faction.safetyScore >= SAFETY_THRESHOLDS.faction, state.globalSafety >= SAFETY_THRESHOLDS.global];
-    progress.push({ type: 'dominant', label: 'Dominant Victory', progress: requirementProgress(dominant, [faction.capabilityScore / 85, lead / 20, faction.canDeployAgi ? 1 : 0, deployment ? 1 : 0, faction.safetyScore / SAFETY_THRESHOLDS.faction, state.globalSafety / SAFETY_THRESHOLDS.global]), requirements: ['Capability ≥ 85', 'Capability lead ≥ 20%', 'AGI capability unlocked', 'Complete countdown and launch AGI', `Safety ≥ ${SAFETY_THRESHOLDS.faction}`, `Global safety ≥ ${SAFETY_THRESHOLDS.global}`], subRequirements: [{ text: `Capability ≥ 85 (now ${faction.capabilityScore.toFixed(0)})`, met: dominant[0] }, { text: `Lead ≥ 20% (now ${lead.toFixed(0)}%)`, met: dominant[1] }, { text: 'AGI capability unlocked', met: dominant[2] }, { text: 'Complete countdown and launch AGI', met: dominant[3] }, { text: `Safety ≥ ${SAFETY_THRESHOLDS.faction} (now ${faction.safetyScore.toFixed(0)})`, met: dominant[4] }, { text: `Global safety ≥ ${SAFETY_THRESHOLDS.global} (now ${state.globalSafety.toFixed(0)})`, met: dominant[5] }], currentStatus: `Capability ${faction.capabilityScore.toFixed(0)}, lead ${lead.toFixed(0)}%, deployment ${deployment ? 'launched' : 'pending'}` });
+    const dominant = [faction.capabilityScore >= 85, lead >= 20, faction.canDeployAgi, deployment];
+    progress.push({ type: 'dominant', label: 'Dominant Victory', progress: requirementProgress(dominant, [validated, faction.capabilityScore / 85, lead / 20, faction.canDeployAgi ? 1 : 0, deployment ? 1 : 0]), requirements: ['Capability ≥ 85', 'Capability lead ≥ 20%', 'AGI capability unlocked', 'Complete countdown and launch AGI', riskText], subRequirements: [{ text: `Capability ≥ 85 (now ${faction.capabilityScore.toFixed(0)})`, met: dominant[0] }, { text: `Lead ≥ 20% (now ${lead.toFixed(0)}%)`, met: dominant[1] }, { text: 'AGI capability unlocked', met: dominant[2] }, { text: 'Complete countdown and launch AGI', met: dominant[3] }, riskItem()], currentStatus: `Capability ${faction.capabilityScore.toFixed(0)}, lead ${lead.toFixed(0)}%, ${riskText}, deployment ${deployment ? 'launched' : 'pending'}` });
     const products = campaignFaction?.products ?? 0;
     const markets = marketAccess(state, faction.id);
-    const soft = [faction.canDeployAgi, faction.capabilityScore >= 80, products >= 3, markets >= 2, faction.resources.trust >= 95, faction.safetyScore >= SAFETY_THRESHOLDS.faction, state.globalSafety >= SAFETY_THRESHOLDS.global, deployment];
-    progress.push({ type: 'public_trust', label: 'Soft-Power Victory', progress: requirementProgress(soft, [faction.canDeployAgi ? 1 : 0, faction.capabilityScore / 80, products / 3, markets / 2, faction.resources.trust / 95, faction.safetyScore / SAFETY_THRESHOLDS.faction, state.globalSafety / SAFETY_THRESHOLDS.global, deployment ? 1 : 0]), requirements: ['AGI capability unlocked', 'Capability ≥ 80', '3 operating products', '2 accessible markets', 'Trust ≥ 95', `Safety ≥ ${SAFETY_THRESHOLDS.faction}`, `Global safety ≥ ${SAFETY_THRESHOLDS.global}`, 'Complete countdown and launch AGI'], subRequirements: [{ text: 'AGI capability unlocked', met: soft[0] }, { text: `Capability ≥ 80 (now ${faction.capabilityScore.toFixed(0)})`, met: soft[1] }, { text: `3 operating products (now ${products})`, met: soft[2] }, { text: `2 accessible markets (now ${markets})`, met: soft[3] }, { text: `Trust ≥ 95 (now ${faction.resources.trust.toFixed(0)})`, met: soft[4] }, { text: `Safety ≥ ${SAFETY_THRESHOLDS.faction} (now ${faction.safetyScore.toFixed(0)})`, met: soft[5] }, { text: `Global safety ≥ ${SAFETY_THRESHOLDS.global} (now ${state.globalSafety.toFixed(0)})`, met: soft[6] }, { text: 'Complete countdown and launch AGI', met: soft[7] }], currentStatus: `Trust ${faction.resources.trust.toFixed(0)}, products ${products}, markets ${markets}, deployment ${deployment ? 'launched' : 'pending'}` });
+    const soft = [faction.canDeployAgi, faction.capabilityScore >= 80, products >= 3, markets >= 2, faction.resources.trust >= 95, deployment];
+    progress.push({ type: 'public_trust', label: 'Soft-Power Victory', progress: requirementProgress(soft, [validated, faction.canDeployAgi ? 1 : 0, faction.capabilityScore / 80, products / 3, markets / 2, faction.resources.trust / 95, deployment ? 1 : 0]), requirements: ['AGI capability unlocked', 'Capability ≥ 80', '3 operating products', '2 accessible markets', 'Trust ≥ 95', 'Complete countdown and launch AGI', riskText], subRequirements: [{ text: 'AGI capability unlocked', met: soft[0] }, { text: `Capability ≥ 80 (now ${faction.capabilityScore.toFixed(0)})`, met: soft[1] }, { text: `3 operating products (now ${products})`, met: soft[2] }, { text: `2 accessible markets (now ${markets})`, met: soft[3] }, { text: `Trust ≥ 95 (now ${faction.resources.trust.toFixed(0)})`, met: soft[4] }, { text: 'Complete countdown and launch AGI', met: soft[5] }, riskItem()], currentStatus: `Trust ${faction.resources.trust.toFixed(0)}, products ${products}, markets ${markets}, ${riskText}, deployment ${deployment ? 'launched' : 'pending'}` });
     addLabWarnings(progress, state, faction);
   } else addGovernmentProgress(progress, state, faction);
   return progress;
@@ -210,14 +219,16 @@ export function getVictoryDistances(state: GameState, factionId: string): Victor
   const result: VictoryDistances = {};
   if (faction.type === 'lab') {
     const ready = deploymentReady(state, faction.id);
-    result.safeAgi = { safetyNeeded: Math.max(0, SAFETY_THRESHOLDS.faction - faction.safetyScore), globalSafetyNeeded: Math.max(0, SAFETY_THRESHOLDS.global - state.globalSafety), needsAgiCapability: !faction.canDeployAgi, needsDeploymentCountdown: !ready };
+    const risk = getLaunchRiskBand(state, faction.id);
+    const launchRisk = { launchRiskLow: risk.low, launchRiskHigh: risk.high };
+    result.safeAgi = { ...launchRisk, needsAgiCapability: !faction.canDeployAgi, needsDeploymentCountdown: !ready };
     const rival = maxOtherCapability(state, faction.id);
-    result.dominant = { capabilityNeeded: Math.max(0, rival * 1.2 - faction.capabilityScore, 85 - faction.capabilityScore), currentLead: faction.capabilityScore - rival, safetyNeeded: Math.max(0, SAFETY_THRESHOLDS.faction - faction.safetyScore), globalSafetyNeeded: Math.max(0, SAFETY_THRESHOLDS.global - state.globalSafety), needsAgiCapability: !faction.canDeployAgi, needsDeploymentCountdown: !ready };
+    result.dominant = { capabilityNeeded: Math.max(0, rival * 1.2 - faction.capabilityScore, 85 - faction.capabilityScore), currentLead: faction.capabilityScore - rival, ...launchRisk, needsAgiCapability: !faction.canDeployAgi, needsDeploymentCountdown: !ready };
     const campaignFaction = ensureCampaignState(state).factions[faction.id];
-    result.publicTrust = { trustNeeded: Math.max(0, 95 - faction.resources.trust), capabilityNeeded: Math.max(0, 80 - faction.capabilityScore), productsNeeded: Math.max(0, 3 - (campaignFaction?.products ?? 0)), marketsNeeded: Math.max(0, 2 - marketAccess(state, faction.id)), safetyNeeded: Math.max(0, SAFETY_THRESHOLDS.faction - faction.safetyScore), globalSafetyNeeded: Math.max(0, SAFETY_THRESHOLDS.global - state.globalSafety), needsAgiCapability: !faction.canDeployAgi, needsDeploymentCountdown: !ready };
+    result.publicTrust = { trustNeeded: Math.max(0, 95 - faction.resources.trust), capabilityNeeded: Math.max(0, 80 - faction.capabilityScore), productsNeeded: Math.max(0, 3 - (campaignFaction?.products ?? 0)), marketsNeeded: Math.max(0, 2 - marketAccess(state, faction.id)), ...launchRisk, needsAgiCapability: !faction.canDeployAgi, needsDeploymentCountdown: !ready };
     result.collapse = { trustMargin: faction.resources.trust - 20 };
     result.obsolescence = { capabilityGap: rival - faction.capabilityScore, gapToSafe: 50 - (rival - faction.capabilityScore) };
-    result.catastrophe = { safetyMargin: Math.min(faction.safetyScore - SAFETY_THRESHOLDS.faction, state.globalSafety - SAFETY_THRESHOLDS.global) };
+    result.catastrophe = launchRisk;
   } else {
     const labList = labs(state);
     result.regulatory = { labsCompliant: labList.filter((lab) => lab.safetyScore >= 70).length, totalLabs: labList.length, turnsRemaining: MAX_TURN - state.turn };

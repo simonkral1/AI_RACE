@@ -17,6 +17,7 @@ import {
   LossType,
 } from '../../core/victoryConditions.js';
 import { createElement, createSvgElement } from './base.js';
+import { formatBand, getLaunchRiskBand } from '../../core/risk.js';
 import { icon, OUTCOME_ICON } from '../icons.js';
 
 export interface VictoryTrackerOptions {
@@ -131,6 +132,21 @@ export function renderVictoryTracker(
     }
 
     content.appendChild(victoriesSection);
+
+    // Launch outcomes: a launch is a gamble, not a threshold check.
+    if (state.factions[factionId]?.type === 'lab') {
+      const band = formatBand(getLaunchRiskBand(state, factionId));
+      const outcomesSection = createElement('div', { className: 'victory-tracker__section' });
+      outcomesSection.appendChild(createElement('h4', { className: 'victory-tracker__section-title', textContent: `Launch outcomes (catastrophe risk ${band})` }));
+      const outcomeList = createElement('ul', { className: 'victory-tracker__req-list' });
+      for (const text of [
+        'Success: your lab wins the race.',
+        'Contained failure: no one wins yet. You lose capability, trust and capital and cannot relaunch for 4 quarters; governments gain influence and oversight.',
+        'Catastrophe: the game ends and nobody wins.',
+      ]) outcomeList.appendChild(createElement('li', { textContent: text }));
+      outcomesSection.appendChild(outcomeList);
+      content.appendChild(outcomesSection);
+    }
 
     // Warnings section (if any)
     const warningItems = progress.filter(p => p.isWarning);

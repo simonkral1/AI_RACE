@@ -1,4 +1,5 @@
 import { ActionDefinition } from '../core/types.js';
+import { BALANCE } from '../core/constants.js';
 
 export const ACTIONS: ActionDefinition[] = [
   {
@@ -273,5 +274,20 @@ export const ACTIONS: ActionDefinition[] = [
     id: 'contain_incident', name: 'Contain Incident', kind: 'contain_incident',
     allowedFor: ['lab'], baseResearch: {}, baseResourceDelta: { capital: -6, trust: 3 },
     exposure: 0, scoreEffects: { safetyDelta: 9, capabilityDelta: -2 },
+  },
+  // ============================================================
+  // DEPLOYMENT-WINDOW MOVES (legal only while a launch window is open)
+  // ============================================================
+  {
+    id: 'share_safety', name: 'Share Safety Work', kind: 'share_safety',
+    allowedFor: ['lab'], baseResearch: {}, baseResourceDelta: { capital: -BALANCE.risk.window.shareSafety.capitalCost }, exposure: 0,
+  },
+  {
+    id: 'injunction', name: 'Seek Injunction', kind: 'injunction',
+    allowedFor: ['government'], baseResearch: {}, baseResourceDelta: { influence: -BALANCE.risk.window.injunction.influenceCost }, exposure: 0,
+  },
+  {
+    id: 'sabotage', name: 'Sabotage Launch', kind: 'sabotage',
+    allowedFor: ['lab', 'government'], baseResearch: {}, baseResourceDelta: {}, exposure: 2,
   },
 ];

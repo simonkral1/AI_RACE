@@ -32,7 +32,7 @@ describe('campaign-backed victory requirements', () => {
     expect(result.type).toBe('control');
   });
 
-  it('has no deployment gap between safe victory and catastrophe', () => {
+  it('has no deployment gap: a completed launch is a win unless the launch roll fails', () => {
     const state = createInitialState();
     const lab = state.factions.us_lab_a;
     lab.canDeployAgi = true;
@@ -42,11 +42,11 @@ describe('campaign-backed victory requirements', () => {
 
     expect(checkVictoryConditions(state, lab.id, true).type).toBe('safe_agi');
 
-    lab.safetyScore = 84;
-    expect(checkVictoryConditions(state, lab.id, true).victory).toBe(false);
-    // The engine calls the loss predicate for the same actual deployment.
-    // The shared 85/75 thresholds make this an immediate catastrophe.
-    expect(checkLossConditions(state, lab.id, true).type).toBe('catastrophe');
+    // Premise changed from the 85/75 cliff: low assurance no longer flips classification or declares
+    // catastrophe here. The engine rolls resolveLaunch, so there is no band of inputs with no outcome.
+    lab.safetyScore = 20;
+    expect(checkVictoryConditions(state, lab.id, true).type).toBe('safe_agi');
+    expect(checkLossConditions(state, lab.id, true).loss).toBe(false);
   });
 
   it('does not award reputation-only soft-power victory', () => {

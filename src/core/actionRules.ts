@@ -1,12 +1,19 @@
 import type { ActionChoice, ActionDefinition, GameState } from './types.js';
 import { ACTIONS } from '../data/actions.js';
-import { activeAgreements, canRegulate, ensureCampaignState, homeGovernment } from './campaign.js';
+import { activeAgreements, bilateralTrust, canRegulate, ensureCampaignState, homeGovernment } from './campaign.js';
+import { formatBand, getLaunchRiskBand } from './risk.js';
 import { computeResearchGain } from './stats.js';
 import { getResearchPerks } from './researchStrategy.js';
-import { OPENNESS_MULTIPLIERS, SAFETY_THRESHOLDS } from './constants.js';
+import { BALANCE, OPENNESS_MULTIPLIERS } from './constants.js';
 
-const TARGETED = new Set(['espionage', 'subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'form_alliance']);
-const LAB_TARGETED = new Set(['subsidize', 'regulate', 'executive_order', 'strategic_initiative']);
+const TARGETED = new Set(['espionage', 'subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'form_alliance', 'share_safety', 'injunction', 'sabotage']);
+const LAB_TARGETED = new Set(['subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'share_safety', 'injunction', 'sabotage']);
+/** R5 moves: legal only while some lab has an announced, unlaunched deployment window. */
+const WINDOW_MOVES = new Set(['share_safety', 'injunction', 'sabotage']);
+
+/** Labs whose announced deployment window is open (announced and not yet launched). */
+export const labsWithOpenWindow = (state: GameState): string[] =>
+  Object.entries(ensureCampaignState(state).factions).filter(([id, f]) => f.deployment?.status === 'preparing' && state.factions[id]?.type === 'lab').map(([id]) => id);
 
 export function getActionIssue(state: GameState, factionId: string, choice: ActionChoice, turn = state.turn): string | null {
   const faction = state.factions[factionId];
@@ -18,6 +25,18 @@ export function getActionIssue(state: GameState, factionId: string, choice: Acti
   if (LAB_TARGETED.has(action.id) && target?.type !== 'lab') return 'This action requires a laboratory target.';
   if (['regulate', 'executive_order'].includes(action.id) && !canRegulate(state, factionId, target.id)) return 'Requires domestic jurisdiction, an inspection agreement, or enforceable chip export controls.';
   if (action.id === 'strategic_initiative' && homeGovernment(target.id) !== factionId && !activeAgreements(state, factionId).some(a => [a.proposerId, a.targetId].includes(target.id))) return 'Requires a domestic lab or an active agreement.';
+  if (WINDOW_MOVES.has(action.id)) {
+    const open = labsWithOpenWindow(state);
+    if (!open.length) return 'Requires an announced deployment window.';
+    const window = BALANCE.risk.window;
+    if (action.id === 'share_safety' && bilateralTrust(state, factionId, target.id) < window.shareSafety.minTrust) return `Requires bilateral trust of at least ${window.shareSafety.minTrust} with ${target.name}.`;
+    if (action.id === 'injunction') {
+      if (!open.includes(target.id)) return `${target.name} has no announced deployment window.`;
+      if (!canRegulate(state, factionId, target.id)) return 'Requires jurisdiction over the launching lab.';
+      if (faction.resources.influence < window.injunction.minInfluence) return `Requires influence of at least ${window.injunction.minInfluence}.`;
+    }
+    if (action.id === 'sabotage' && !open.includes(target.id)) return `${target.name} has no announced deployment window.`;
+  }
   const f = ensureCampaignState(state).factions[factionId];
   if ((f.cooldowns[action.id] ?? -1) > turn) return `Available again on turn ${f.cooldowns[action.id]}.`;
   if (action.id === 'deploy_agi' && !faction.canDeployAgi) return 'Unlock the AGI breakthrough first.';
@@ -45,6 +64,9 @@ export function describeActionPlan(state: GameState, factionId: string, choice: 
     hardware_partnership: '12 compute immediately for three quarters; 3 capital upkeep each quarter',
     deploy_products: 'One revenue product; recurring revenue and additional safety exposure',
     deploy_agi: 'Announce a two-quarter deployment window, or launch once your window opens',
+    share_safety: `Target lab gains ${BALANCE.risk.window.shareSafety.assurance} assurance and inspection-grade intelligence on you`,
+    injunction: `Delay the launch by ${BALANCE.risk.window.injunction.delayQuarters} quarters`,
+    sabotage: `On success, delay the launch by ${BALANCE.risk.window.sabotage.delayQuarters} quarter; if detected, tension rises and trust falls`,
     investigate_safety: 'Improve controls and investigate the current safety warning',
     contain_incident: 'Withdraw the launch window and stabilize the safety incident',
     state_resources: 'State infrastructure support creates three quarters of political obligations',
@@ -52,7 +74,11 @@ export function describeActionPlan(state: GameState, factionId: string, choice: 
     executive_order: 'Enforce a three-quarter inspection order within your jurisdiction',
   };
   let risk = choice.openness === 'secret' ? 'Secrecy erodes reputation and can breach inspection agreements.' : 'Public research can benefit rivals.';
-  if (action.id === 'deploy_agi') risk = `Launch requires safety ${SAFETY_THRESHOLDS.faction} and global safety ${SAFETY_THRESHOLDS.global}; launching below either causes catastrophe.`;
+  if (action.id === 'deploy_agi') {
+    const band = getLaunchRiskBand(state, factionId);
+    risk = `Launch risk ${formatBand(band)} (assurance ${Math.round(band.assurance)} of ${band.required}). A launch that holds wins; a failure may be contained or catastrophic.`;
+  }
+  if (action.id === 'sabotage') risk = 'Detection raises tension and costs trust.';
   if (['move_fast', 'accelerate_timeline'].includes(action.id)) risk = 'Raises safety deficit; breaks an active deployment pause.';
   return { name: action.name, cost, effect: specific[action.id] ?? (effects.filter(Boolean).join('; ') || 'Apply the selected policy.'), risk, issue: getActionIssue(state, factionId, choice, state.turn + 1) };
 }
