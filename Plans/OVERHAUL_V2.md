@@ -206,17 +206,17 @@ subscription). No OpenRouter. Tiers, each overridable by env (`AGENT_TIER_<NAME>
 | A1 | Agent tier router, retire OpenRouter, reply validation | `server/`, `src/ai/*Client.ts`, AI call sites | merged 4138ae0; SDK ^0.3.322; all three tiers answered live |
 | A2 | Balance harness and scripted policies | `src/cli.ts`, `src/sim/`, `tests/sim/` | merged 05ef407; baseline 3/10 targets |
 | A3 | Split `src/ui/main.ts` into `src/ui/app/` modules | `src/ui/main.ts`, `src/ui/app/` | merged c5a4396 |
-| A4 | Map panel: political styling, layout, living layers | `WorldMapCanvas.ts`, `src/ui/map/`, map CSS, map section of `index.html` | wave 0 |
+| A4 | Map panel: political styling, layout, console | `WorldMapCanvas.ts`, `src/ui/map/`, map CSS, map section of `index.html` | merged be0b819 |
 | E2 | Assurance, launch risk, launch resolution | `src/core/risk.ts`, safety/deploy parts of core, `src/ai/launchPolicy.ts` | merged 3319898; no catastrophes yet (AI rebuilds assurance to 100 for free) |
 | E1 | Posture and research tracks | research/tech/income parts of core, AI posture | running |
 | E3 | Training runs and scarcity | projects/economy parts of core | after E1 |
-| E4 | Governments: license, export controls, governed transition | agreements/victory parts of core | after E2 |
+| E4 | Governments: license, export controls, governed transition | agreements/victory parts of core | running |
 | E5 | Asymmetry and balance tuning to targets | `BALANCE`, policies | after E1–E4 |
-| U1 | Resource bar and race strip | new components | after A3 + E1 + E2 |
+| U1 | Resource bar and race strip | new components | running |
 | U2 | Command rail tabs, posture sliders, chips, quarter report | rail components | after A3 + E1 |
 | U3 | Tech tree full-screen two-lane | tech tree components | running (ETA seam swaps to E1 forecast later) |
 | W1 | Contested regions and region events | assets/events in core | after E4 |
-| U5a | Faction identity, faction select, intro | `factionIdentity.ts`, `IntroSequence.ts` | running |
+| U5a | Faction identity, faction select, intro | `factionIdentity.ts`, `IntroSequence.ts` | merged 1303b2d |
 | U5b | Endgame and onboarding | those components | after E2 + U2 |
 | U6 | Event modal, agreements and deployment-window board | those components | after E4 |
 | G1 | Agent experience: no silent substitutes, gm/adjudicate, personas, analyst, latency | agent wiring | after A1 + U2 |
@@ -252,3 +252,15 @@ Also: the `balanced` policy as US Executive wins by control 100% of the time —
   `gamemaster.ts` and `narrativeAI.ts` say "deploy safe AGI". Agents must be told launch is a gamble shown as
   a band, the three outcomes, and that `share_safety`, `injunction`, `sabotage` need an open window.
 - `purchaseTech` called directly from the UI bypasses the decay hook until the next quarter (`syncGeneration`).
+- Shared interface pieces now available: `src/ui/factionIdentity.ts` (`getFactionIdentity`, `factionSigil`,
+  `factionColor`, `factionStyleVars`, `FACTION_ORDER`); `#raceStripSlot` (84px, above the map, hides on mobile
+  while empty); map console tabs; `src/ui/map/` (geography, glyphs, labels, staticLayer); `--map-*` tokens in
+  `src/ui/styles/map.css`. `src/ui/styles.css` imports `./styles/index.css`.
+- Map follow-ups (M2): legend is large and open by default; the map shows asset alignment only once W1 adds
+  it; training-run pulses, chip flows and event pins are not drawn yet; at 1024px and below there is ocean
+  above and below the world.
+- Faction-select copy quotes R6/R7 numbers (40% build discount, 1.4x product income, +25% incidents, 70
+  capability for two quarters). Revisit if E4/E5 change them. "Enter Campaign" is `aria-disabled` until a
+  faction is picked. `.intro-card` in `tokens.css` is now dead (Z1).
+- Design decision: a lab's generation (milestones shipped) is public knowledge; progress within a generation
+  is not, unless the observer holds inspection or espionage intel.
