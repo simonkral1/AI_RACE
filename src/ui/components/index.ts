@@ -100,48 +100,6 @@ export {
   type DashboardState,
 } from './GlobalDashboard.js';
 
-// Tech tree components
-export {
-  createTechNode,
-  createTechNodeDetail,
-  createTechNodeEmptyDetail,
-  getTechNodeStatus,
-  type TechNodeStatus,
-  type TechNodeCallbacks,
-} from './TechNode.js';
-export {
-  createTechConnectors,
-  updateTechConnectorHighlights,
-  resizeTechConnectors,
-  type ConnectorOptions,
-} from './TechConnectors.js';
-export {
-  renderTechTree,
-  type TechTreeCallbacks,
-  type TechTreeState,
-} from './TechTree.js';
-
-// Tech Tree Tabs and Branch Screen
-export {
-  renderTechTreeTabs,
-  getTabInfo,
-  BRANCH_TABS,
-  type TabInfo,
-  type TechTreeTabsOptions,
-} from './TechTreeTabs.js';
-export {
-  renderBranchScreen,
-  getBranchProgress,
-  type BranchScreenCallbacks,
-  type BranchScreenState,
-} from './BranchScreen.js';
-export {
-  createTabbedTechTree,
-  renderTabbedTechTree,
-  type TabbedTechTreeCallbacks,
-  type TabbedTechTreeState,
-} from './TabbedTechTree.js';
-
 // Compact Actions Panel (new simplified right panel)
 export {
   renderCompactActionsPanel,
@@ -167,10 +125,8 @@ export {
 // Tech Tree Modal
 export {
   TechTreeModal,
-  renderTechTreeModal,
-  TECH_TREE_MODAL_STYLES,
   type TechTreeModalCallbacks,
-  type TechTreeModalState,
+  type TechTreeOpenOptions,
 } from './TechTreeModal.js';
 
 // Expanded Command Center
