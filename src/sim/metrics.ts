@@ -1,5 +1,6 @@
 /** Per-batch balance metrics computed from GameRecords. Developer tooling only. */
 import type { GameRecord } from './runGame.js';
+import { BALANCE } from '../core/constants.js';
 
 export const PINNED_THRESHOLD = 99.5;
 
@@ -35,6 +36,8 @@ export interface BatchMetrics {
   medianAgiUnlockTurn: Record<string, number | null>;
   /** Share of games in which each faction unlocked AGI. */
   agiUnlockRate: Record<string, number>;
+  /** Contested regions (R8): for each, how many games ended with it leaning to each bloc, plus its mean final alignment. */
+  regionControl: Record<string, { us: number; prc: number; neutral: number; meanAlignment: number }>;
   /** Mean capability and safety per faction at each turn (games that reached it). */
   series: SeriesPoint[];
 }
@@ -58,6 +61,23 @@ export const winnersOf = (record: Pick<GameRecord, 'winnerId' | 'coWinnerId'>): 
 
 export const isPinned = (resources: Record<string, number>): boolean =>
   Object.values(resources).some((value) => value >= PINNED_THRESHOLD);
+
+/** Which bloc a final alignment leans toward (15 or more either way), or neither. */
+export const regionSide = (alignment: number): 'us' | 'prc' | 'neutral' =>
+  alignment >= BALANCE.regions.lean ? 'us' : alignment <= -BALANCE.regions.lean ? 'prc' : 'neutral';
+
+export const summarizeRegions = (records: GameRecord[]): BatchMetrics['regionControl'] => {
+  const out: BatchMetrics['regionControl'] = {};
+  for (const record of records) {
+    for (const [id, alignment] of Object.entries(record.finalRegions ?? {})) {
+      out[id] ??= { us: 0, prc: 0, neutral: 0, meanAlignment: 0 };
+      out[id][regionSide(alignment)] += 1;
+      out[id].meanAlignment += alignment;
+    }
+  }
+  for (const entry of Object.values(out)) entry.meanAlignment = Math.round(entry.meanAlignment / Math.max(1, records.length) * 10) / 10;
+  return out;
+};
 
 export const summarizeBatch = (records: GameRecord[], factionIds?: string[]): BatchMetrics => {
   const ids = factionIds ?? (records[0] ? Object.keys(records[0].finalResources) : []);
@@ -111,6 +131,7 @@ export const summarizeBatch = (records: GameRecord[], factionIds?: string[]): Ba
       ids.map((id) => [id, median(records.flatMap((r) => (r.agiUnlockTurns[id] === undefined ? [] : [r.agiUnlockTurns[id]])))]),
     ),
     agiUnlockRate: Object.fromEntries(ids.map((id) => [id, games ? records.filter((r) => r.agiUnlockTurns[id] !== undefined).length / games : 0])),
+    regionControl: summarizeRegions(records),
     series,
   };
 };

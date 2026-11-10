@@ -63,6 +63,21 @@ export type EventEffect =
       delta: number;
     }
   | {
+      kind: 'region';
+      /** Strategic asset id of the contested region (see regions.ts). */
+      assetId: string;
+      /** Points to move it: toward the acting faction's bloc ('faction', default), or toward 'us' / 'prc'. Negative moves it away. */
+      delta: number;
+      bias?: 'faction' | 'us' | 'prc';
+    }
+  | {
+      kind: 'regionGate';
+      assetId: string;
+      /** Until `quarters` quarters from now, the faction's access to this market needs at least this assurance. */
+      minAssurance: number;
+      quarters: number;
+    }
+  | {
       kind: 'exposure';
       target: 'faction';
       delta: number;
@@ -85,6 +100,8 @@ export type ExpandedEventDefinition = {
   /** Optional explicit audience. Category defaults are applied by the selector. */
   allowedFactionTypes?: FactionType[];
   conditions?: EventCondition[];
+  /** Contested region this event is about (asset id), so the map can pin it. */
+  assetId?: string;
   choices: EventChoice[];
 };
 
@@ -818,55 +835,6 @@ const GEOPOLITICAL_EVENTS: ExpandedEventDefinition[] = [
         effects: [
           { kind: 'research', target: 'faction', branch: 'ops', delta: 15 },
           { kind: 'score', target: 'faction', key: 'capabilityScore', delta: 3 },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'taiwan_tension',
-    title: 'Taiwan Strait Crisis',
-    description:
-      'Military tensions in the Taiwan Strait threaten global semiconductor supply. TSMC fabrication is at risk.',
-    category: 'geopolitical',
-    weight: 0.8,
-    cooldown: 10,
-    conditions: [{ kind: 'minTurn', turn: 6 }],
-    choices: [
-      {
-        id: 'emergency_orders',
-        label: 'Emergency chip orders',
-        description: 'Place massive orders while supply lines are open.',
-        effects: [
-          { kind: 'resource', target: 'faction', key: 'capital', delta: -15 },
-          { kind: 'resource', target: 'faction', key: 'compute', delta: 12 },
-        ],
-      },
-      {
-        id: 'alternative_suppliers',
-        label: 'Alternative suppliers',
-        description: 'Diversify to Samsung, Intel, and others.',
-        effects: [
-          { kind: 'resource', target: 'faction', key: 'capital', delta: -8 },
-          { kind: 'resource', target: 'faction', key: 'compute', delta: 5 },
-          { kind: 'stat', target: 'faction', key: 'opsec', delta: 2 },
-        ],
-      },
-      {
-        id: 'pause_expansion',
-        label: 'Pause expansion',
-        description: 'Wait for the situation to stabilize.',
-        effects: [
-          { kind: 'resource', target: 'faction', key: 'capital', delta: 5 },
-          { kind: 'score', target: 'faction', key: 'capabilityScore', delta: -4 },
-        ],
-      },
-      {
-        id: 'call_for_peace',
-        label: 'Call for de-escalation',
-        description: 'Use your platform to advocate for peace.',
-        effects: [
-          { kind: 'resource', target: 'faction', key: 'trust', delta: 5 },
-          { kind: 'resource', target: 'faction', key: 'influence', delta: 4 },
         ],
       },
     ],
@@ -1745,12 +1713,201 @@ const LAB_DRAMA_EVENTS: ExpandedEventDefinition[] = [
 // COMBINED EVENT LIST
 // ============================================================================
 
+// ============================================================================
+// REGION EVENTS (R8) - each is about one contested region (`assetId`) and moves its alignment
+// ============================================================================
+
+const REGION_EVENTS: ExpandedEventDefinition[] = [
+  {
+    id: 'region_taiwan_strait',
+    title: 'Taiwan Strait: Chip Supply Shock',
+    assetId: 'taiwan_fabs',
+    description:
+      'A blockade drill closes the shipping lanes around Taiwan. Foundry output stalls and every lab\'s compute orders slip. How you respond decides which bloc Taiwan trusts.',
+    category: 'geopolitical',
+    allowedFactionTypes: ['government'],
+    weight: 1.0,
+    cooldown: 12,
+    conditions: [{ kind: 'minTurn', turn: 6 }],
+    choices: [
+      {
+        id: 'escort_convoys',
+        label: 'Escort the shipping lanes',
+        description: 'Spend influence and capital to keep the fabs supplied. Taiwan moves toward your bloc; labs still lose a little compute.',
+        effects: [
+          { kind: 'resource', target: 'faction', key: 'influence', delta: -8 },
+          { kind: 'resource', target: 'faction', key: 'capital', delta: -6 },
+          { kind: 'region', assetId: 'taiwan_fabs', delta: 12 },
+          { kind: 'resource', target: 'all_labs', key: 'compute', delta: -3 },
+        ],
+      },
+      {
+        id: 'broker_talks',
+        label: 'Broker de-escalation talks',
+        description: 'Earn trust as a mediator. Taiwan moves slightly toward you, but supply stays disrupted for longer.',
+        effects: [
+          { kind: 'resource', target: 'faction', key: 'trust', delta: 4 },
+          { kind: 'resource', target: 'faction', key: 'influence', delta: 3 },
+          { kind: 'region', assetId: 'taiwan_fabs', delta: 4 },
+          { kind: 'resource', target: 'all_labs', key: 'compute', delta: -5 },
+        ],
+      },
+      {
+        id: 'fund_other_fabs',
+        label: 'Fund fabs elsewhere',
+        description: 'Spend capital on fabs outside the strait. Taiwan reads it as abandonment and drifts away from your bloc.',
+        effects: [
+          { kind: 'resource', target: 'faction', key: 'capital', delta: -12 },
+          { kind: 'region', assetId: 'taiwan_fabs', delta: -6 },
+          { kind: 'resource', target: 'all_labs', key: 'compute', delta: -2 },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'region_eu_ai_act',
+    title: 'EU AI Act Enforcement Begins',
+    assetId: 'eu_market',
+    description:
+      'Brussels starts enforcing its AI Act on frontier models. Access to the EU market now depends on the assurance you can show, and the choice you make shapes how Europe sees your bloc.',
+    category: 'economic',
+    allowedFactionTypes: ['lab'],
+    weight: 1.0,
+    cooldown: 14,
+    conditions: [{ kind: 'minTurn', turn: 5 }],
+    choices: [
+      {
+        id: 'certify',
+        label: 'Submit to conformity assessment',
+        description: 'Assurance 60 or more keeps your EU access for six quarters. It costs capital but moves the EU toward your bloc.',
+        effects: [
+          { kind: 'resource', target: 'faction', key: 'capital', delta: -8 },
+          { kind: 'score', target: 'faction', key: 'safetyScore', delta: 3 },
+          { kind: 'resource', target: 'faction', key: 'trust', delta: 3 },
+          { kind: 'region', assetId: 'eu_market', delta: 10 },
+          { kind: 'regionGate', assetId: 'eu_market', minAssurance: 60, quarters: 6 },
+        ],
+      },
+      {
+        id: 'lobby_exemption',
+        label: 'Lobby for a lighter standard',
+        description: 'Assurance 45 is enough, but Brussels resents the pressure and trust falls.',
+        effects: [
+          { kind: 'resource', target: 'faction', key: 'influence', delta: -6 },
+          { kind: 'resource', target: 'faction', key: 'trust', delta: -3 },
+          { kind: 'region', assetId: 'eu_market', delta: -4 },
+          { kind: 'regionGate', assetId: 'eu_market', minAssurance: 45, quarters: 6 },
+        ],
+      },
+      {
+        id: 'withdraw_from_eu',
+        label: 'Withdraw from the EU market',
+        description: 'Save the compliance cost, lose EU market access for four quarters, and watch the EU turn toward the other bloc.',
+        effects: [
+          { kind: 'resource', target: 'faction', key: 'capital', delta: 6 },
+          { kind: 'region', assetId: 'eu_market', delta: -8 },
+          { kind: 'regionGate', assetId: 'eu_market', minAssurance: 101, quarters: 4 },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'region_gulf_compute_deal',
+    title: 'Gulf Sovereign Compute Deal',
+    assetId: 'gulf_compute',
+    description:
+      'A Gulf sovereign fund offers capacity in its new data centres to whoever commits first. The terms you accept tell the region which bloc to build with.',
+    category: 'economic',
+    weight: 1.0,
+    cooldown: 12,
+    conditions: [{ kind: 'minTurn', turn: 4 }],
+    choices: [
+      {
+        id: 'exclusive_partnership',
+        label: 'Sign an exclusive partnership',
+        description: 'Lock in capacity and bring the Gulf firmly toward your bloc, at a price and with some criticism at home.',
+        effects: [
+          { kind: 'resource', target: 'faction', key: 'capital', delta: -10 },
+          { kind: 'resource', target: 'faction', key: 'compute', delta: 10 },
+          { kind: 'resource', target: 'faction', key: 'trust', delta: -3 },
+          { kind: 'region', assetId: 'gulf_compute', delta: 14 },
+        ],
+      },
+      {
+        id: 'open_tender',
+        label: 'Join an open tender',
+        description: 'Take a smaller share on open terms. The Gulf moves modestly toward you and trust rises.',
+        effects: [
+          { kind: 'resource', target: 'faction', key: 'capital', delta: -6 },
+          { kind: 'resource', target: 'faction', key: 'compute', delta: 6 },
+          { kind: 'resource', target: 'faction', key: 'trust', delta: 2 },
+          { kind: 'region', assetId: 'gulf_compute', delta: 6 },
+        ],
+      },
+      {
+        id: 'decline_deal',
+        label: 'Decline on security grounds',
+        description: 'Keep your technology at home. Trust rises, and the Gulf turns toward the other bloc.',
+        effects: [
+          { kind: 'resource', target: 'faction', key: 'trust', delta: 3 },
+          { kind: 'region', assetId: 'gulf_compute', delta: -8 },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'region_india_data_law',
+    title: 'India Passes a Data-Localisation Law',
+    assetId: 'india_market',
+    description:
+      'New Delhi requires AI services to store and process Indian data inside the country. The law decides who gets to serve the fastest-growing market.',
+    category: 'economic',
+    weight: 1.0,
+    cooldown: 12,
+    conditions: [{ kind: 'minTurn', turn: 5 }],
+    choices: [
+      {
+        id: 'localise_data',
+        label: 'Build local data centres',
+        description: 'Pay to comply in full. India moves toward your bloc and your standing there improves.',
+        effects: [
+          { kind: 'resource', target: 'faction', key: 'capital', delta: -10 },
+          { kind: 'resource', target: 'faction', key: 'trust', delta: 2 },
+          { kind: 'region', assetId: 'india_market', delta: 10 },
+        ],
+      },
+      {
+        id: 'negotiate_carve_out',
+        label: 'Negotiate a carve-out',
+        description: 'Spend influence for partial compliance. India moves a little toward you.',
+        effects: [
+          { kind: 'resource', target: 'faction', key: 'influence', delta: -6 },
+          { kind: 'resource', target: 'faction', key: 'capital', delta: -3 },
+          { kind: 'region', assetId: 'india_market', delta: 5 },
+        ],
+      },
+      {
+        id: 'exit_india',
+        label: 'Refuse and exit the market',
+        description: 'Save the cost, lose Indian market access for four quarters, and India leans toward the other bloc.',
+        effects: [
+          { kind: 'resource', target: 'faction', key: 'capital', delta: 4 },
+          { kind: 'resource', target: 'faction', key: 'trust', delta: -4 },
+          { kind: 'region', assetId: 'india_market', delta: -8 },
+          { kind: 'regionGate', assetId: 'india_market', minAssurance: 101, quarters: 4 },
+        ],
+      },
+    ],
+  },
+];
+
 export const EXPANDED_EVENTS: ExpandedEventDefinition[] = [
   ...CAPABILITY_EVENTS,
   ...SAFETY_EVENTS,
   ...GEOPOLITICAL_EVENTS,
   ...ECONOMIC_EVENTS,
   ...LAB_DRAMA_EVENTS,
+  ...REGION_EVENTS,
 ];
 
 /**

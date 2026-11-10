@@ -5,6 +5,7 @@
  */
 
 import type { EventEffect } from '../data/events.js';
+import { regionLabel } from './regions.js';
 
 // ---------------------------------------------------------------------------
 // Human-readable label map
@@ -78,6 +79,12 @@ export function formatSingleEffect(effect: EventEffect): string {
       return `${signedDelta(effect.delta)} ${humanLabel('globalSafety')}`;
     case 'exposure':
       return `${signedDelta(effect.delta)} ${humanLabel('exposure')}`;
+    case 'region': {
+      const toward = effect.bias === 'us' ? 'US bloc' : effect.bias === 'prc' ? 'PRC bloc' : 'your bloc';
+      return `${regionLabel(effect.assetId)} ${signedDelta(effect.delta)} toward ${toward}`;
+    }
+    case 'regionGate':
+      return `${regionLabel(effect.assetId)} market needs ${effect.minAssurance} assurance for ${effect.quarters} quarters`;
     default:
       return '';
   }

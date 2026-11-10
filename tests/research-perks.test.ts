@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { createInitialState } from '../src/core/state.js';
+import { createInitialState as createBaseState } from '../src/core/state.js';
+import { neutralRegions } from './helpers/regions.js';
+// Region yields have their own tests (tests/regions.test.ts); here every region is non-aligned so yields are exactly 1.
+const createInitialState = () => neutralRegions(createBaseState());
 import { resolveSabotage, resolveTurn } from '../src/core/engine.js';
 import { BALANCE } from '../src/core/constants.js';
 import {

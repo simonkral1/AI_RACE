@@ -12,6 +12,7 @@ import { chooseAiResearch } from '../ai/researchPolicy.js';
 import { ACTION_POINTS_PER_TURN } from '../core/constants.js';
 import { ensureCampaignState, homeGovernment } from '../core/campaign.js';
 import { getActionIssue } from '../core/actionRules.js';
+import { REGION_ACTIONS, REGION_ASSET_IDS } from '../core/regions.js';
 import { observedCapability } from '../core/intelligence.js';
 import { bandMidpoint, getGeneration, getLaunchRiskBand } from '../core/risk.js';
 import type { ActionChoice, FactionState, GameState, Openness, Posture } from '../core/types.js';
@@ -52,6 +53,14 @@ export const enumerateLegalActions = (state: GameState, factionId: string): Acti
   for (const def of ACTIONS) {
     if (!def.allowedFor.includes(faction.type)) continue;
     const candidates = TARGETED.has(def.id) ? targets : [undefined];
+    if (REGION_ACTIONS.has(def.id)) {
+      // Region moves are always public and name a region rather than a faction.
+      for (const assetId of REGION_ASSET_IDS) {
+        const choice: ActionChoice = { actionId: def.id, openness: 'open', targetRegionId: assetId };
+        if (issueOf(state, factionId, choice) === null) out.push(choice);
+      }
+      continue;
+    }
     for (const openness of ['open', 'secret'] as const) {
       for (const target of candidates) {
         const choice = act(def.id, openness, target);

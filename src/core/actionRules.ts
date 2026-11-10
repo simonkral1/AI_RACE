@@ -5,6 +5,7 @@ import { formatBand, getLaunchRiskBand } from './risk.js';
 import { computeResearchGain } from './stats.js';
 import { getResearchPerks } from './researchStrategy.js';
 import { BALANCE } from './constants.js';
+import { REGION_ACTIONS, REGION_MOVE_EFFECT, getRegionActionIssue, regionActionCost } from './regions.js';
 import { getOpennessResearchMultiplier, getResearchMultiplier, getSprintGain } from './research.js';
 
 const TARGETED = new Set(['espionage', 'subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'form_alliance', 'share_safety', 'injunction', 'sabotage', 'export_controls']);
@@ -45,6 +46,10 @@ export function getActionIssue(state: GameState, factionId: string, choice: Acti
     }
     if (action.id === 'sabotage' && !open.includes(target.id)) return `${target.name} has no announced deployment window.`;
   }
+  if (REGION_ACTIONS.has(action.id)) {
+    const regionIssue = getRegionActionIssue(state, factionId, choice, turn);
+    if (regionIssue) return regionIssue;
+  }
   const f = ensureCampaignState(state).factions[factionId];
   if ((f.cooldowns[action.id] ?? -1) > turn) return `Available again on turn ${f.cooldowns[action.id]}.`;
   if (action.id === 'deploy_agi' && !faction.canDeployAgi) return 'Unlock the AGI breakthrough first.';
@@ -61,7 +66,7 @@ export function describeActionPlan(state: GameState, factionId: string, choice: 
   const action = ACTIONS.find(a => a.id === choice.actionId)!;
   const faction = state.factions[factionId];
   if (!action || !faction) return { name: 'Unavailable action', cost: '', effect: '', risk: '', issue: 'Choose an action.' };
-  const cost = Object.entries(action.baseResourceDelta).filter(([, d]) => d! < 0).map(([k, d]) => `${-d!} ${k}`).join(', ') || 'One action slot';
+  const cost = REGION_ACTIONS.has(action.id) ? Object.entries(regionActionCost(faction, action.id)).map(([k, d]) => `${-d!} ${k}`).join(', ') || 'Capital or influence' : Object.entries(action.baseResourceDelta).filter(([, d]) => d! < 0).map(([k, d]) => `${-d!} ${k}`).join(', ') || 'One action slot';
   const research = Object.entries(action.baseResearch).reduce((n, [b, base]) => n + computeResearchGain(faction, b as keyof ActionDefinition['baseResearch'], base! > 0 ? base! * effectBoost : base!) * getOpennessResearchMultiplier(faction, choice.openness) * (base! > 0 ? getResearchMultiplier(state, faction) : 1), 0);
   const effects: string[] = [research ? `About ${Math.round(research)} RP toward your research plan` : '', ...Object.entries(action.baseResourceDelta).filter(([, d]) => d! > 0).map(([k, d]) => `+${d} ${k}`)];
   if (action.kind === 'research_capabilities' || action.kind === 'research_safety') {
@@ -85,6 +90,8 @@ export function describeActionPlan(state: GameState, factionId: string, choice: 
     regulate: 'Inspection coverage for three quarters; reduce capability growth and improve safety',
     executive_order: 'Enforce a three-quarter inspection order within your jurisdiction',
     export_controls: `Target foreign lab's compute builds and leases yield half for ${BALANCE.government.exportControls.quarters} quarters; +${BALANCE.government.exportControls.tension} tension`,
+    court_region: REGION_MOVE_EFFECT.court_region,
+    pressure_region: REGION_MOVE_EFFECT.pressure_region,
     state_mobilization: `DeepCent gains ${BALANCE.government.mobilization.compute} compute now and must hold at least ${BALANCE.government.mobilization.minCapability} capability posture for ${BALANCE.government.mobilization.quarters} quarters; your public opinion ${BALANCE.government.mobilization.publicOpinion}`,
   };
   const sprintEffect = effects.find((e) => e.startsWith('Sprint:'));
@@ -109,6 +116,7 @@ export function validateActionPlan(state: GameState, factionId: string, choices:
     for (const [key, delta] of Object.entries(action.baseResourceDelta)) {
       if (delta! < 0) faction.resources[key as keyof typeof faction.resources] += delta!;
     }
+    if (action.id === 'court_region') for (const [key, delta] of Object.entries(regionActionCost(faction, action.id))) faction.resources[key as keyof typeof faction.resources] += delta!;
     const commitments = ensureCampaignState(projected).factions[factionId];
     if (action.id === 'build_compute') commitments.projects.push({ readyTurn: state.turn + 3, compute: 12 });
     if (action.id === 'hardware_partnership') commitments.leases.push({ endTurn: state.turn + 3, compute: 12, upkeep: 3 });

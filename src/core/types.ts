@@ -144,7 +144,10 @@ export type ActionKind =
   | 'sabotage'
   // Government moves (R6)
   | 'export_controls'
-  | 'state_mobilization';
+  | 'state_mobilization'
+  // Contested-region moves (R8)
+  | 'court_region'
+  | 'pressure_region';
 
 export interface ActionDefinition {
   id: string;
@@ -169,6 +172,8 @@ export interface ActionChoice {
   actionId: string;
   openness: Openness;
   targetFactionId?: string;
+  /** Contested-region moves: the asset id of the region (`taiwan_fabs`, `gulf_compute`, ...). A region name is also accepted. */
+  targetRegionId?: string;
 }
 
 export interface TurnContext {

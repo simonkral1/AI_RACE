@@ -10,6 +10,7 @@ import type { GameState } from './types.js';
 import { applyResourceDelta, applyScoreDelta, applyStatDelta, computeGlobalSafety } from './stats.js';
 import { addResearch, branchTrack } from './research.js';
 import { clamp } from './utils.js';
+import { applyRegionEffect, applyRegionGate } from './regions.js';
 
 type GlobalSafetyState = GameState & { globalSafetyModifier?: number };
 
@@ -87,6 +88,12 @@ export function applyEventEffects(
         }
         break;
       }
+      case 'region':
+        applyRegionEffect(state, factionId, effect.assetId, effect.delta, effect.bias);
+        break;
+      case 'regionGate':
+        applyRegionGate(state, factionId, effect.assetId, effect.minAssurance, effect.quarters);
+        break;
       case 'exposure': {
         const faction = state.factions[factionId];
         if (!faction) break;

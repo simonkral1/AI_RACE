@@ -4,6 +4,7 @@ import { ACTION_POINTS_PER_TURN, SAFETY_THRESHOLDS } from '../core/constants.js'
 import { chooseWindowMove, decideLaunch } from './launchPolicy.js';
 import { activeLicense, ensureCampaignState, homeGovernment } from '../core/campaign.js';
 import { getActionIssue } from '../core/actionRules.js';
+import { chooseRegionMove } from '../core/regions.js';
 import { observedCapability } from '../core/intelligence.js';
 import { explainPosture } from './posturePolicy.js';
 import { chooseAiResearch } from './researchPolicy.js';
@@ -254,6 +255,12 @@ const chooseGovernmentActions = (state: GameState, faction: FactionState, rng: (
   if (faction.id === 'cn_gov' && local.length > 0 && faction.resources.capital >= 10 && rng() < 0.3) {
     choices[1] = action('strategic_initiative', 'open', local[0].id);
   }
+  // R8: a bounded region move (pressure or courting) every few quarters, in the free slot or in place of a plain policy move.
+  const regionMove = chooseRegionMove(state, faction.id, rng);
+  if (regionMove) {
+    const slot = !special && choices[1]?.actionId !== 'strategic_initiative' ? 1 : ['policy', 'subsidize'].includes(choices[0].actionId) ? 0 : -1;
+    if (slot >= 0) choices[slot] = regionMove;
+  }
   return choices;
 };
 
@@ -268,6 +275,11 @@ export const decideActionsHeuristic = (state: GameState, factionId: string, rng:
   const raw = faction.type === 'lab'
     ? [labPrimary ?? chooseLabSecondary(state, faction, strategy, rng), labPrimary ? chooseLabSecondary(state, faction, strategy, rng) : action('policy', 'open')]
     : chooseGovernmentActions(state, faction, rng);
+  // R8: scripted labs court a region now and then when they have capital to spare.
+  if (faction.type === 'lab' && raw[0]?.actionId !== 'deploy_agi') {
+    const regionMove = chooseRegionMove(state, factionId, rng);
+    if (regionMove) raw[1] = regionMove;
+  }
   // Deployment-window moves (R5) take the secondary slot, or the first slot for governments.
   const windowMove = chooseWindowMove(state, factionId);
   if (windowMove) raw[faction.type === 'lab' ? 1 : 0] = windowMove;
