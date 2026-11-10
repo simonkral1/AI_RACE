@@ -26,8 +26,9 @@ export const newAgentGame = (): string => {
   const previous = currentGameId;
   currentGameId = `game-${Math.random().toString(36).slice(2, 10)}`;
   setGmGameId(currentGameId); // the analyst session belongs to the same game
-  // Stop the previous game's warm processes, then start this game's ahead of the first call.
-  void resetFactionAgents(previous).then(() => warmAgents(currentGameId));
+  // Stop the previous game's warm processes, then start this game's analyst and reflex lanes. The faction agents
+  // are warmed when the campaign starts (`warmAgents(gameId, aiFactionIds)`), once the player's faction is known.
+  void resetFactionAgents(previous).then(() => warmAgents(currentGameId, []));
   return currentGameId;
 };
 
@@ -60,6 +61,30 @@ export const resetFactionAgents = async (gameId: string): Promise<void> => {
     await postAgent('agents/reset', { gameId }, 'agents', 5_000);
   } catch {
     // Reset is best effort.
+  }
+};
+
+export type AgentServerCheck = { ok: true } | { ok: false; reason: string };
+
+/**
+ * Connection check before a campaign starts: GET /api/agents/health. Resolves ok under `?no_llm=1` (nothing to
+ * reach). Never throws.
+ */
+export const checkAgentServer = async (timeoutMs = 6_000): Promise<AgentServerCheck> => {
+  if (isAgentLlmDisabled()) return { ok: true };
+  if (typeof fetch !== 'function') return { ok: false, reason: 'fetch is unavailable' };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch('/api/agents/health', { signal: controller.signal });
+    if (!response.ok) return { ok: false, reason: `the agent server answered HTTP ${response.status}` };
+    const body = (await response.json().catch(() => null)) as { ok?: unknown } | null;
+    if (body && body.ok === false) return { ok: false, reason: 'the agent server reported a problem' };
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, reason: controller.signal.aborted ? 'the agent server did not answer in time' : ((error as Error).message || 'the agent server could not be reached') };
+  } finally {
+    clearTimeout(timer);
   }
 };
 

@@ -4,7 +4,7 @@ import { ACTIONS } from '../data/actions.js';
 import { FACTION_TEMPLATES } from '../data/factions.js';
 import { agentDecide, agentLaunchDecision } from './agentClient.js';
 import { requestWithRepair, type RepairValidation } from './agentRepair.js';
-import { AgentInvalidReplyError, AgentUnavailableError, recordAgentFailure } from './agentStatus.js';
+import { AgentInvalidReplyError, AgentUnavailableError, getAgentStatus, recordAgentFailure } from './agentStatus.js';
 import { setPosture } from '../core/posture.js';
 import { getObservedFaction } from '../core/intelligence.js';
 import { activeAgreements, ensureCampaignState } from '../core/campaign.js';
@@ -21,6 +21,8 @@ import {
   windowSection,
 } from './agentContext.js';
 import { buildLaunchPrompt, launchQuestion } from './launchPrompt.js';
+import { AgentStepFailure } from './agentRetry.js';
+import { applyResearchChoices, researchChoicesSection, validateResearchReply, type ResearchReply } from './researchChoices.js';
 
 export type DecisionOutcome = {
   /** A valid compute posture the agent chose for this quarter (three integers summing to 100). Not yet clamped by inertia. */
@@ -30,12 +32,20 @@ export type DecisionOutcome = {
    * covers a failed call (after one retry): the lab does not launch this quarter.
    */
   launch?: { launch: boolean; reasoning: string; failed?: boolean };
+  /** Bets the agent chose to start on idle tracks (validated; applied with `applyDecisionOutcome`). A track it left out stays idle. */
+  research?: ResearchReply;
 };
 
 export type DecisionContext = {
   playerCommsContext?: string;
   /** Filled in by `decideActionsWithLlm`; the caller reads the posture and launch result from it. */
   outcome?: DecisionOutcome;
+  /**
+   * Player build: the agent is the only source. A failed call (after the one repair round-trip), a launch
+   * question that could not be answered or no reply at all throws `AgentStepFailure` instead of returning
+   * null, so the turn flow can pause and offer Retry rather than substitute scripted behaviour.
+   */
+  strict?: boolean;
 };
 
 const getFactionStrategy = (factionId: string) => {
@@ -44,13 +54,6 @@ const getFactionStrategy = (factionId: string) => {
 };
 
 const formatNumber = (value: number): number => Math.round(value * 10) / 10;
-
-/**
- * RESEARCH CHOICES: the research-bets package (spec section 12) adds the faction's pending research choices
- * here (which project to start on each track) and the matching optional field in the reply format. Until
- * then this contributes nothing to the prompt.
- */
-const researchChoicesSection = (_state: GameState, _factionId: string): Record<string, unknown> => ({});
 
 /** Actions the decide reply may use. Launching is a separate strategic question (see `askLaunchDecision`). */
 const allowedActionsFor = (state: GameState, factionId: string): ActionDefinition[] => {
@@ -99,13 +102,14 @@ export const buildDecisionPrompt = (
   const payload = {
     objective,
     outputFormat:
-      'Return JSON only: {"actions":[{"actionId":"...","openness":"open|secret","targetFactionId":"...?"}],"posture":{"capability":N,"safety":N,"products":N}?} with no extra text. "posture" is optional.',
+      'Return JSON only: {"actions":[{"actionId":"...","openness":"open|secret","targetFactionId":"...?"}],"posture":{"capability":N,"safety":N,"products":N}?,"research":{"capability":"<betId>"?,"safety":"<betId>"?}?} with no extra text. "posture" and "research" are optional.',
     constraints: {
       maxActions: ACTION_POINTS_PER_TURN,
       targetRequiredFor: Array.from(TARGET_REQUIRED),
       targetMustBeLabFor: Array.from(TARGET_LAB_ONLY),
       launchRule: 'Do not choose deploy_agi here: announcing and launching AGI is decided in a separate question when you are able to.',
       windowMoveRule: 'share_safety, injunction and sabotage may only be chosen from deploymentWindow.legalWindowMoves; there are none when no window is open.',
+      researchRule: 'Optional. For an idle track listed under researchChoices.idleTracks, name the bet id (from researchChoices.choices) to start on it. Leave a track out to keep it idle this quarter. A fork option closes its siblings for the campaign and is public.',
       postureRule: `Optional. Three integers that sum to 100. At most ${BALANCE.posture.inertia} points may move from ranLastQuarter; a larger change is cut back. Omit "posture" to keep defaultThisQuarter.`,
     },
     actionReference: available.map((action) => ({
@@ -154,7 +158,7 @@ export const buildDecisionPrompt = (
     activeAgreements: activeAgreements(state, factionId),
     playerCommsContext: context?.playerCommsContext ?? null,
     roleBoundary:
-      'You are the faction decision engine, not the Gamemaster. Produce action decisions and an optional posture only.',
+      'You are the faction decision engine, not the Gamemaster. Produce action decisions, an optional posture and optional research choices only.',
   };
 
   return `You are a strategy game AI.\n\n${JSON.stringify(payload)}`;
@@ -288,9 +292,10 @@ export const validatePostureReply = (raw: unknown): RepairValidation<Posture | n
   return { ok: true, value: { capability: p.capability as number, safety: p.safety as number, products: p.products as number } };
 };
 
-/** Apply what the agent chose besides actions: its compute posture (clamped to the inertia limit by `setPosture`). */
+/** Apply what the agent chose besides actions: its compute posture (clamped to the inertia limit by `setPosture`) and its research bets (`chooseResearch`). */
 export const applyDecisionOutcome = (state: GameState, factionId: string, outcome: DecisionOutcome): void => {
   if (outcome.posture && state.factions[factionId]) setPosture(state, factionId, outcome.posture);
+  if (outcome.research) applyResearchChoices(state, factionId, outcome.research);
 };
 
 const LAUNCH_ATTEMPTS = 2;
@@ -333,6 +338,9 @@ export const decideActionsWithLlm = async (
   // A lab that can announce or launch is asked first, as its own strategic question (not inside the decide reply).
   const launch = await askLaunchDecision(state, factionId);
   if (launch && context?.outcome) context.outcome.launch = launch;
+  if (context?.strict && launch?.failed) {
+    throw new AgentStepFailure(`The launch decision could not be obtained (${getAgentStatus().strategic.lastFailureReason ?? 'no reply'}).`);
+  }
 
   const allowed = allowedActionsFor(state, factionId);
   const allowedSet = new Set(allowed.map((action) => action.id));
@@ -343,6 +351,7 @@ export const decideActionsWithLlm = async (
   // salvage rather than discard the turn; if the agent is unavailable the caller falls back (null).
   let lastRaw: { actions?: unknown } | null = null;
   let posture: Posture | null = null;
+  let research: ResearchReply | null = null;
   const repaired = await requestWithRepair(
     async (repairPrompt) => {
       lastRaw = await agentDecide(factionId, repairPrompt ?? prompt);
@@ -351,11 +360,16 @@ export const decideActionsWithLlm = async (
     (raw) => {
       const actions = validateDecisionReply(raw, allowedSet, factionId, state);
       const postureCheck = validatePostureReply(raw);
-      if (actions.ok && postureCheck.ok) {
+      const researchCheck = validateResearchReply(raw, state, factionId);
+      if (actions.ok && postureCheck.ok && researchCheck.ok) {
         posture = postureCheck.value;
+        research = researchCheck.value;
         return actions;
       }
-      return { ok: false, message: [!actions.ok ? actions.message : '', !postureCheck.ok ? postureCheck.message : ''].filter(Boolean).join('\n') };
+      return {
+        ok: false,
+        message: [!actions.ok ? actions.message : '', !postureCheck.ok ? postureCheck.message : '', !researchCheck.ok ? researchCheck.message : ''].filter(Boolean).join('\n'),
+      };
     },
     { tier: 'operational', endpoint: 'agents/decide' },
   );
@@ -366,8 +380,16 @@ export const decideActionsWithLlm = async (
     // A posture that stayed invalid after repair is dropped: the scripted posture applies.
     const salvagedPosture = validatePostureReply(lastRaw);
     posture = salvagedPosture.ok ? salvagedPosture.value : null;
+    // Research that stayed invalid after repair is dropped: those tracks stay idle this quarter.
+    const salvagedResearch = validateResearchReply(lastRaw, state, factionId);
+    research = salvagedResearch.ok ? salvagedResearch.value : null;
   }
   if (posture && context?.outcome) context.outcome.posture = posture;
+  if (research && context?.outcome) context.outcome.research = research;
+  if (!choices && context?.strict) {
+    const status = getAgentStatus().operational;
+    throw new AgentStepFailure(`${state.factions[factionId]?.name ?? factionId} did not deliver a usable decision (${status.lastFailureReason ?? 'no reply'}).`);
+  }
 
   if (launch?.launch) {
     // Announce or launch: deploy_agi goes last, as the engine stops reading a plan after it.

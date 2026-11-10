@@ -5,7 +5,10 @@ import { ensureCampaignState } from '../../core/campaign.js';
 import { installTutorialReplay, maybeStartTutorial } from '../tutorial.js';
 import { loadFromLocalStorage } from '../../core/persistence.js';
 import { mulberry32 } from '../../core/utils.js';
-import { newAgentGame } from '../../ai/agentClient.js';
+import { checkAgentServer, getAgentGameId, newAgentGame, warmAgents } from '../../ai/agentClient.js';
+import { agentsEnabled } from '../../ai/agentRetry.js';
+import '../styles/agents.css';
+import { clearAgentWaits } from '../components/AgentWait.js';
 import { recordGameStart } from '../statistics.js';
 import { resetWorldMapView } from '../components/WorldMapCanvas.js';
 import { grantPlayerStartingResearch, normalizeResearchForAllFactions } from './playerSetup.js';
@@ -14,8 +17,8 @@ import { app, autoStart, endgameOverlay, factionChatHistory, gamemaster, hooks, 
 import { hideEndgameOverlay } from './endgame.js';
 import { ensureSelectedChatFaction, updateFactionChatModalState } from './factionComms.js';
 import { resetRailState } from '../rail/railState.js';
-import { setTurnAdvanceLoading, withRequestTimeout } from './asyncUi.js';
-import { renderGamemasterPanelUI } from './gamemasterPanel.js';
+import { setTurnAdvanceLoading } from './asyncUi.js';
+import { renderGamemasterPanelUI, requestAnalystText } from './gamemasterPanel.js';
 import { initEventModal, updateGamemasterModalState } from './modals.js';
 import { bindGearMenu, handleKeyboardShortcuts } from './shortcuts.js';
 import { initTheme, installDebugHooks } from './debugHooks.js';
@@ -64,6 +67,9 @@ export const reset = (): void => {
   app.gamemasterChatHistory = [];
   app.gamemasterNarrative = '';
   app.gamemasterLoading = false;
+  app.analystFailed = false;
+  app.analystRetries.clear();
+  clearAgentWaits();
   app.gamemasterPanelElement = null;
   gamemaster.clearHistory();
   app.activeBranch = 'capabilities';
@@ -93,6 +99,55 @@ export const bindPlayerFactionHandler = () => {
   });
 };
 
+const CONNECT_NOTICE_ID = 'agentConnectNotice';
+
+const removeConnectNotice = (): void => {
+  document.getElementById(CONNECT_NOTICE_ID)?.remove();
+};
+
+/**
+ * Connection check before a campaign starts (new or resumed). Every faction other than yours is a Claude agent
+ * on the agent server, so a game cannot be played without it. Returns true when it is reachable. Otherwise the
+ * start screen says so and offers Retry, which runs `onReady` once the server answers. Skipped under
+ * `?no_llm=1` and `?autostart=1` (test tooling).
+ */
+export const ensureAgentsReachable = async (onReady: () => void): Promise<boolean> => {
+  if (!agentsEnabled() || autoStart) return true;
+  const result = await checkAgentServer();
+  if (result.ok) {
+    removeConnectNotice();
+    return true;
+  }
+  removeConnectNotice();
+  const notice = document.createElement('div');
+  notice.id = CONNECT_NOTICE_ID;
+  notice.className = 'agent-connect';
+  notice.setAttribute('role', 'alertdialog');
+  notice.setAttribute('aria-label', 'Agent server unreachable');
+  notice.innerHTML = `
+    <div class="agent-connect__card">
+      <h2 class="agent-connect__title">The agent server is not reachable</h2>
+      <p class="agent-connect__text">Every rival in AGI Race is played by a Claude agent, so the campaign cannot start without it (${result.reason}). Start the agent server with <code>npm run agent-server</code>, then retry.</p>
+      <button type="button" class="agent-connect__btn" id="agentConnectRetry">Retry</button>
+    </div>
+  `;
+  document.body.appendChild(notice);
+  startOverlay?.classList.add('is-hidden');
+  const retry = notice.querySelector('#agentConnectRetry') as HTMLButtonElement;
+  retry.addEventListener('click', () => {
+    retry.disabled = true;
+    retry.textContent = 'Checking...';
+    void ensureAgentsReachable(onReady).then((ok) => { if (ok) onReady(); });
+  });
+  retry.focus();
+  return false;
+};
+
+/** Start the AI factions' warm processes (the player's own faction has no agent). */
+const warmOpponents = (): void => {
+  void warmAgents(getAgentGameId(), Object.keys(app.state.factions).filter((id) => id !== app.playerFactionId));
+};
+
 export const startCampaign = async (): Promise<void> => {
   // Starting a fresh campaign — discard any stale autosave so it cannot
   // surface on the next boot as a "Continue campaign" prompt.
@@ -117,29 +172,19 @@ export const startCampaign = async (): Promise<void> => {
   // First-run tutorial: starts now, runs beside the game, and never waits for the analyst.
   maybeStartTutorial();
 
-  // Generate opening briefing from the analyst
-  app.gamemasterLoading = true;
-  renderGamemasterPanelUI();
-  updateGamemasterModalState();
-  try {
-    const openingNarration = await withRequestTimeout(
-      gamemaster.generateOpeningNarration(app.state, app.playerFactionId),
-    );
-    app.gamemasterNarrative = openingNarration;
-    app.gamemasterChatHistory = [
-      ...app.gamemasterChatHistory,
-      { role: 'assistant' as const, content: openingNarration, timestamp: Date.now() },
-    ];
-  } catch {
-    app.gamemasterNarrative = `The year is ${app.state.year}. The race for AGI has begun. Choose your path wisely.`;
-    app.gamemasterChatHistory = [
-      ...app.gamemasterChatHistory,
-      { role: 'assistant' as const, content: app.gamemasterNarrative, timestamp: Date.now() },
-    ];
-  }
-  app.gamemasterLoading = false;
-  renderGamemasterPanelUI();
-  updateGamemasterModalState();
+  warmOpponents();
+  // Opening briefing from the analyst. If it does not arrive the Brief says so and offers Retry.
+  await requestAnalystText(
+    'opening',
+    () => gamemaster.generateOpeningNarration(app.state, app.playerFactionId),
+    (openingNarration) => {
+      app.gamemasterNarrative = openingNarration;
+      app.gamemasterChatHistory = [
+        ...app.gamemasterChatHistory,
+        { role: 'assistant' as const, content: openingNarration, timestamp: Date.now() },
+      ];
+    },
+  );
 };
 
 /**
@@ -193,28 +238,18 @@ export const resumeCampaign = async (): Promise<void> => {
 
   recordGameStart(app.playerFactionId);
 
-  app.gamemasterLoading = true;
-  renderGamemasterPanelUI();
-  updateGamemasterModalState();
-  try {
-    const resumeNarration = await withRequestTimeout(
-      gamemaster.generateOpeningNarration(app.state, app.playerFactionId),
-    );
-    app.gamemasterNarrative = resumeNarration;
-    app.gamemasterChatHistory = [
-      ...app.gamemasterChatHistory,
-      { role: 'assistant' as const, content: resumeNarration, timestamp: Date.now() },
-    ];
-  } catch {
-    app.gamemasterNarrative = `Welcome back. The year is ${app.state.year} Q${app.state.quarter}. The race continues.`;
-    app.gamemasterChatHistory = [
-      ...app.gamemasterChatHistory,
-      { role: 'assistant' as const, content: app.gamemasterNarrative, timestamp: Date.now() },
-    ];
-  }
-  app.gamemasterLoading = false;
-  renderGamemasterPanelUI();
-  updateGamemasterModalState();
+  warmOpponents();
+  await requestAnalystText(
+    'opening',
+    () => gamemaster.generateOpeningNarration(app.state, app.playerFactionId),
+    (resumeNarration) => {
+      app.gamemasterNarrative = resumeNarration;
+      app.gamemasterChatHistory = [
+        ...app.gamemasterChatHistory,
+        { role: 'assistant' as const, content: resumeNarration, timestamp: Date.now() },
+      ];
+    },
+  );
 };
 
 export const renderStartOverlay = () => {
@@ -235,7 +270,8 @@ export const renderStartOverlay = () => {
       onComplete: (selectedFactionId: string) => {
         app.playerFactionId = selectedFactionId;
         app.focusFactionId = selectedFactionId;
-        void startCampaign();
+        const begin = (): void => { void startCampaign(); };
+        void ensureAgentsReachable(begin).then((ok) => { if (ok) begin(); });
       },
       onSkip: () => {},
     });
@@ -268,8 +304,12 @@ export const renderStartOverlay = () => {
     startOverlay.prepend(continueEl);
 
     startOverlay.querySelector('#continueResumeBtn')?.addEventListener('click', () => {
-      continueEl.remove();
-      void resumeCampaign();
+      const resume = (): void => { void resumeCampaign(); };
+      void ensureAgentsReachable(resume).then((ok) => {
+        if (!ok) return;
+        continueEl.remove();
+        resume();
+      });
     });
 
     startOverlay.querySelector('#continueNewBtn')?.addEventListener('click', () => {

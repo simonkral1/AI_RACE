@@ -25,6 +25,7 @@ vi.mock('../../src/ai/gmClient.js', () => ({
 // Import after mocking
 import {
   createGamemaster,
+  GM_UNAVAILABLE_TEXT,
   type Gamemaster,
   type GamemasterConfig,
   type DirectiveResponse,
@@ -437,7 +438,8 @@ describe('Gamemaster AI', () => {
 
       expect(result.source).toBe('error');
       expect(result.orders).toHaveLength(0);
-      expect(result.note).toContain('[AI Error]');
+      expect(result.note).toContain('Unable to interpret the directive');
+      expect(result.note).not.toContain('[AI Error]');
     });
   });
 
@@ -597,7 +599,7 @@ describe('Gamemaster AI', () => {
       );
 
       const answer = await gamemaster.askQuestion('What should I do?', state);
-      expect(answer).toContain('[AI Error]');
+      expect(answer).toBe(GM_UNAVAILABLE_TEXT);
     });
 
     it('falls back when response contains rewrite-draft meta leakage', async () => {
@@ -606,7 +608,7 @@ describe('Gamemaster AI', () => {
       );
 
       const answer = await gamemaster.askQuestion('hi', state);
-      expect(answer).toContain('[AI Error]');
+      expect(answer).toBe(GM_UNAVAILABLE_TEXT);
     });
 
     it('routes off-topic question through GM path', async () => {
@@ -645,7 +647,7 @@ describe('Gamemaster AI', () => {
       );
 
       const answer = await gamemaster.askQuestion('What is the current situation?', state);
-      expect(answer).toContain('[AI Error]');
+      expect(answer).toBe(GM_UNAVAILABLE_TEXT);
     });
   });
 });

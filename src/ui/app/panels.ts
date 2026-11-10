@@ -7,7 +7,7 @@ import { round1 } from '../../core/utils.js';
 import { app, eventPanel, factionList, focusCard, headerElement, hooks, recentActions, victoryTrackerContainer, worldMapContainer } from './appState.js';
 import { initEventModal } from './modals.js';
 import { focusDirective } from './directives.js';
-import { openFactionChatModal } from './factionComms.js';
+import { offerAgreementFromMap, openFactionChatModal } from './factionComms.js';
 import { MAX_TURN } from '../../core/constants.js';
 import { renderResourceBar } from '../components/ResourceBar.js';
 import { renderRaceStrip } from '../components/RaceStrip.js';
@@ -254,7 +254,8 @@ export const renderWorldMapPanel = (): void => {
         app.selectedChatFactionId = factionId;
         openFactionChatModal();
       },
-      // No direct-offer handler here: the offer is seeded as a directive so the player's order flow decides.
+      // An offer from the inspector opens the faction's thread in Talk as a pending card; their agent answers it.
+      onOfferAgreement: offerAgreementFromMap,
       onSeedDirective: seedDirective,
     },
   );

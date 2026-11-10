@@ -16,6 +16,8 @@ export interface RailFailure {
   message: string;
   /** The player message that was not answered; Retry sends it again. */
   text: string;
+  /** Set when the unanswered thing is an agreement offer: Retry asks the faction's agent again. */
+  offerId?: string;
 }
 
 export interface RailState {

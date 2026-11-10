@@ -21,6 +21,8 @@ import {
   gmActionReview,
 } from './gmClient.js';
 import { extractJsonSnippet } from './llmParsing.js';
+import { AgentStepFailure } from './agentRetry.js';
+import { isAgentLlmDisabled } from './agentStatus.js';
 import { requestWithRepair, type RepairValidation } from './agentRepair.js';
 import { validateActionPlan } from '../core/actionRules.js';
 import { BALANCE } from '../core/constants.js';
@@ -150,6 +152,12 @@ export type ActionReviewRequest = {
 export type GamemasterConfig = {
   personality?: Partial<PersonalityConfig>;
   maxHistorySize?: number;
+  /**
+   * Player build: the analyst agent is the only source. A call that fails or returns nothing usable throws
+   * `AgentStepFailure` instead of returning scripted text, so the interface can show the failure with Retry.
+   * Has no effect under `?no_llm=1`, where the scripted text stays (test tooling).
+   */
+  agentsOnly?: boolean;
 };
 
 export interface Gamemaster {
@@ -227,8 +235,11 @@ type SanitizeOptions = {
 };
 
 const DIRECTIVE_FALLBACK_NARRATIVE = 'Directive acknowledged, but no additional effects were applied.';
-const UNAVAILABLE_RESPONSE = '[AI Error] LLM response failed — check proxy connection and model config.';
-const DIRECTIVE_ACTION_ERROR_NOTE = '[AI Error] Unable to interpret directive. Check LLM connection and retry.';
+/** Returned (never thrown) only when the analyst is not in agents-only mode; callers treat it as "no answer". */
+export const GM_UNAVAILABLE_TEXT = 'The analyst could not answer. Check that the agent server is running, then retry.';
+export const isGmUnavailableText = (text: string | null | undefined): boolean => !text || text === GM_UNAVAILABLE_TEXT;
+const UNAVAILABLE_RESPONSE = GM_UNAVAILABLE_TEXT;
+const DIRECTIVE_ACTION_ERROR_NOTE = 'Unable to interpret the directive. Check the agent connection and retry.';
 const TARGET_REQUIRED_ACTIONS = TARGET_REQUIRED;
 const SECRET_DIRECTIVE_HINTS = [
   'secret',
@@ -771,6 +782,7 @@ const validateEffect = (effect: unknown, state: GameState): GmEffect | null => {
 export const createGamemaster = (config?: GamemasterConfig): Gamemaster => {
   const maxHistorySize = config?.maxHistorySize ?? MAX_HISTORY_SIZE;
   const history: GameEvent[] = [];
+  const agentsOnly = (): boolean => Boolean(config?.agentsOnly) && !isAgentLlmDisabled();
 
   /**
    * Call a GM endpoint, run the result through sanitization, and fall back to
@@ -789,13 +801,19 @@ export const createGamemaster = (config?: GamemasterConfig): Gamemaster => {
         DEFAULT_GAMEMASTER_TIMEOUT_MS,
         null,
       );
-      if (!raw) return fallback;
+      if (!raw) {
+        if (agentsOnly()) throw new AgentStepFailure('The analyst did not answer.');
+        return fallback;
+      }
 
       const sanitized = sanitizePlayerFacingText(raw, outputConfig);
       if (sanitized && !LEAK_PATTERNS.some((p) => p.test(raw))) return sanitized;
       if (sanitized) return sanitized;
+      if (agentsOnly()) throw new AgentStepFailure('The analyst reply was unusable.');
       return fallback;
-    } catch {
+    } catch (error) {
+      if (error instanceof AgentStepFailure) throw error;
+      if (agentsOnly()) throw new AgentStepFailure('The analyst did not answer.');
       return fallback;
     }
   };
@@ -894,7 +912,7 @@ Rules:
   ): Promise<DirectiveActionInterpretation> => {
     const trimmedDirective = directive.trim();
     if (!trimmedDirective) {
-      return { orders: [], source: 'error', note: '[AI Error] Directive is empty.' };
+      return { orders: [], source: 'error', note: 'Directive is empty.' };
     }
     if (!allowedActions.length) {
       return { orders: [], source: 'error', note: 'No actions are available for the selected faction.' };

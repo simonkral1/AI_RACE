@@ -33,7 +33,14 @@ const openTab = async (page: any, tab: 'orders' | 'talk' | 'brief' | 'standing')
 
 async function mockInterpreter(page: any, orders: Array<Record<string, string>>): Promise<void> {
   await page.route('**/api/**', async (route: any) => {
-    const content = route.request().url().includes('/gm/interpret-directive') ? JSON.stringify({ orders }) : null;
+    const url = route.request().url();
+    const content = url.includes('/gm/interpret-directive') ? JSON.stringify({ orders }) : null;
+    // Agents are the only source of every rival's behaviour, so a quarter needs them to answer.
+    if (url.includes('/agents/decide')) return route.fulfill({ json: { output: { actions: [{ actionId: 'policy', openness: 'open' }] } } });
+    if (url.includes('/agents/negotiate')) {
+      const body = route.request().postDataJSON() as { factionId: string };
+      return route.fulfill({ json: { output: { to: body.factionId === 'us_lab_a' ? 'us_lab_b' : 'us_lab_a', intent: 'probe', message: 'We are watching.' } } });
+    }
     await route.fulfill({ json: { content, output: null } });
   });
 }

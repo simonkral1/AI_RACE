@@ -57,13 +57,15 @@ test.describe('Map interaction', () => {
     expect(kinds).toEqual(['joint_evaluation', 'deployment_pause']);
   });
 
-  test('offering an agreement seeds a directive; it never acts on its own', async ({ page }) => {
+  test('offering an agreement opens Talk with a pending offer card; the faction decides, never the map', async ({ page }) => {
     await openMap(page);
     await core(page, 'cn_lab').click();
     await page.locator('[data-agreement-kind="joint_evaluation"]').click();
-    await expect(page.locator('.command-center__directive-input')).toHaveValue(/joint safety evaluation/i);
+    await expect(page.locator('[data-rail-panel="talk"]')).toBeVisible();
+    await expect(page.locator('.rail-offer--outgoing')).toContainText('Joint safety evaluation');
     const payload = await page.evaluate(() => JSON.parse((window as any).render_game_to_text?.() || '{}'));
-    expect(payload.campaign.agreements).toEqual([]);
+    expect(payload.campaign.agreements).toHaveLength(1);
+    expect(payload.campaign.agreements[0]).toMatchObject({ kind: 'joint_evaluation', proposerId: 'us_lab_a', targetId: 'cn_lab' });
   });
 
   test('own faction shows a short summary instead of actions', async ({ page }) => {

@@ -13,6 +13,8 @@ import {
   respondToAgreement,
   shouldAcceptAgreement,
 } from '../../core/campaign.js';
+import { requestAgreementConsent } from '../../ai/offerConsent.js';
+import { agentsEnabled } from '../../ai/agentRetry.js';
 import { labsWithOpenWindow } from '../../core/actionRules.js';
 import { autosave } from '../saveManager.js';
 import { getFactionChatReply } from '../../ai/factionComms.js';
@@ -26,8 +28,32 @@ import { askAdvisor, getAdvisorThread } from './gamemasterPanel.js';
 
 export type FactionChatTarget = { id: string; name: string; type: 'lab' | 'government' };
 
-/** How long a faction takes to answer an offer, so the exchange reads as a conversation. */
+/** `?no_llm=1` only: how long the scripted rule takes to answer an offer, so the exchange still reads as a conversation. */
 const OFFER_REPLY_DELAY_MS = 1400;
+
+/** Agent answers to offers that are still in flight; advancing the quarter waits for them. */
+const pendingOfferReplies = new Set<Promise<void>>();
+
+export const awaitPendingOfferReplies = async (): Promise<void> => {
+  while (pendingOfferReplies.size) await Promise.all([...pendingOfferReplies]);
+};
+
+/**
+ * Offers the player made that no agent answered (the call failed and the player moved on): they are withdrawn
+ * before the quarter resolves, so the engine's scripted diplomacy never decides them. Returns how many.
+ */
+export const withdrawUnansweredOffers = (): number => {
+  let withdrawn = 0;
+  for (const offer of ensureCampaignState(app.state).agreements) {
+    if (offer.status !== 'offered' || offer.proposerId !== app.playerFactionId) continue;
+    offer.status = 'expired';
+    withdrawn += 1;
+    const name = app.state.factions[offer.targetId]?.name ?? offer.targetId;
+    app.state.log.push(`Your ${AGREEMENT_LABELS[offer.kind].toLowerCase()} offer to ${name} was withdrawn unanswered.`);
+    rail.failures.delete(offer.targetId);
+  }
+  return withdrawn;
+};
 
 export const getFactionChatTargets = (): FactionChatTarget[] => {
   const factions = Object.values(app.state.factions).filter((faction) => faction.id !== app.playerFactionId);
@@ -279,6 +305,11 @@ const offerInConversation = (contactId: string, kind: AgreementKind): void => {
     appendFactionChatMessage(contactId, { role: 'assistant', content: `Written terms are below. Accept to put them in force, or decline.`, timestamp: Date.now() });
     return;
   }
+  if (agentsEnabled()) {
+    trackOfferReply(offer.id, contactId);
+    return;
+  }
+  // ?no_llm=1 (test tooling): the scripted rule answers after a short delay.
   rail.thinkingOffers.add(offer.id);
   rail.typing.add(contactId);
   const turnAtOffer = app.state.turn;
@@ -299,6 +330,51 @@ const offerInConversation = (contactId: string, kind: AgreementKind): void => {
     save();
     hooks.render(app.state);
   }, OFFER_REPLY_DELAY_MS);
+};
+
+/** The faction's agent decides the written terms; the agreement forms only on accept. A failure is shown inline with Retry. */
+const answerOffer = async (offerId: string, contactId: string): Promise<void> => {
+  const offer = ensureCampaignState(app.state).agreements.find((a) => a.id === offerId && a.status === 'offered');
+  if (!offer) return;
+  const name = app.state.factions[contactId]?.name ?? 'They';
+  const turnAtOffer = app.state.turn;
+  rail.failures.delete(contactId);
+  rail.thinkingOffers.add(offerId);
+  rail.typing.add(contactId);
+  rerender();
+  try {
+    const consent = await requestAgreementConsent(app.state, offer, getChatHistoryForFaction(contactId));
+    if (app.state.turn !== turnAtOffer || !ensureCampaignState(app.state).agreements.some((a) => a.id === offerId && a.status === 'offered')) return;
+    respondToAgreement(app.state, offerId, contactId, consent.accept);
+    appendFactionChatMessage(contactId, { role: 'assistant', content: consent.reply, timestamp: Date.now() });
+    app.commsFeed = [...app.commsFeed, { factionId: contactId, speaker: name, text: consent.reply }].slice(-40);
+    save();
+  } catch {
+    rail.failures.set(contactId, { message: `${name} has not answered your offer. The agent connection dropped or timed out. Retry, or advance and the offer is withdrawn.`, text: '', offerId });
+  } finally {
+    rail.thinkingOffers.delete(offerId);
+    rail.typing.delete(contactId);
+    renderCommsPanel();
+    hooks.render(app.state);
+  }
+};
+
+const trackOfferReply = (offerId: string, contactId: string): void => {
+  const pending: Promise<void> = answerOffer(offerId, contactId).finally(() => { pendingOfferReplies.delete(pending); });
+  pendingOfferReplies.add(pending);
+};
+
+/**
+ * The map inspector's "Offer ..." buttons: open the thread, state the proposal in it and put the written terms
+ * in front of the faction's agent, exactly as an offer written in Talk does.
+ */
+export const offerAgreementFromMap = (kind: AgreementKind, targetFactionId: string): void => {
+  if (app.isAdvancing || app.state.gameOver || !app.state.factions[targetFactionId] || targetFactionId === app.playerFactionId) return;
+  openTalk(targetFactionId);
+  appendFactionChatMessage(targetFactionId, { role: 'user', content: `We propose a ${AGREEMENT_LABELS[kind].toLowerCase()}.`, timestamp: Date.now() });
+  offerInConversation(targetFactionId, kind);
+  save();
+  rerender();
 };
 
 export const sendTalkMessage = (contactId: string, raw: string): void => {
@@ -326,6 +402,10 @@ export const retryTalk = (contactId: string): void => {
   const failure = rail.failures.get(contactId);
   if (!failure || app.isAdvancing) return;
   rail.failures.delete(contactId);
+  if (failure.offerId) {
+    trackOfferReply(failure.offerId, contactId);
+    return;
+  }
   if (contactId === ADVISOR_ID) {
     void askAdvisor(failure.text, true);
     return;

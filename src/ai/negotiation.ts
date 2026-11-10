@@ -4,6 +4,8 @@ import { activeAgreements, bilateralTrust } from '../core/campaign.js';
 import { FACTION_TEMPLATES } from '../data/factions.js';
 import { agentNegotiate, agentRespond } from './agentClient.js';
 import { ownRiskSection, windowSection } from './agentContext.js';
+import { getAgentStatus } from './agentStatus.js';
+import { AgentStepFailure } from './agentRetry.js';
 
 /**
  * Negotiation phase: each turn, before factions decide actions, every AI
@@ -168,18 +170,25 @@ const coerceExchange = (
   };
 };
 
-const negotiateForFaction = async (
+/**
+ * One faction's diplomatic message. Strict (player build): a missing or unusable reply throws
+ * `AgentStepFailure` so the turn flow can pause and offer Retry. Not strict (`?no_llm=1`, tests): the
+ * deterministic exchange keeps the phase moving.
+ */
+export const negotiateForFaction = async (
   state: GameState,
   factionId: string,
+  strict = false,
 ): Promise<NegotiationExchange | null> => {
-  // The faction's persistent Claude agent (operational tier) is the only source; if it is
-  // unavailable or answers unusably, the deterministic exchange keeps the phase moving.
   const agentOutput = await agentNegotiate(factionId, buildNegotiationPrompt(state, factionId));
   if (agentOutput) {
     const exchange = coerceExchange(agentOutput, state, factionId);
     if (exchange) return exchange;
   }
-
+  if (strict) {
+    const reason = agentOutput ? 'the reply named no valid recipient or message' : (getAgentStatus().operational.lastFailureReason ?? 'no reply');
+    throw new AgentStepFailure(`${state.factions[factionId]?.name ?? factionId} sent no diplomatic message (${reason}).`);
+  }
   return fallbackExchange(state, factionId);
 };
 
@@ -188,14 +197,23 @@ const negotiateForFaction = async (
  * The player faction does not auto-send; the player speaks through
  * directives and the faction chat instead.
  */
+export type NegotiationOptions = {
+  /** Player build: failures throw instead of using the deterministic exchange. */
+  strict?: boolean;
+  /** Wraps one faction's call (retry / pause). When it returns null the faction sends nothing this quarter. */
+  runFaction?: (factionId: string, attempt: () => Promise<NegotiationExchange | null>) => Promise<NegotiationExchange | null>;
+};
+
 export const runNegotiationPhase = async (
   state: GameState,
   playerFactionId: string,
   onExchange?: (exchange: NegotiationExchange) => void,
+  options: NegotiationOptions = {},
 ): Promise<NegotiationExchange[]> => {
   const aiFactionIds = Object.keys(state.factions).filter((id) => id !== playerFactionId);
   const results = await Promise.all(aiFactionIds.map(async (id) => {
-    const exchange = await negotiateForFaction(state, id);
+    const attempt = () => negotiateForFaction(state, id, options.strict);
+    const exchange = await (options.runFaction ? options.runFaction(id, attempt) : attempt());
     if (exchange && onExchange) onExchange(exchange);
     return exchange;
   }));
@@ -221,6 +239,7 @@ export const requestAllianceConsent = async (
   proposerId: string,
   targetId: string,
   proposalMessage: string,
+  strict = false,
 ): Promise<AllianceConsent> => {
   const proposer = state.factions[proposerId];
   const target = state.factions[targetId];
@@ -257,7 +276,11 @@ export const requestAllianceConsent = async (
   const output = await agentRespond(targetId, prompt);
   if (output && typeof output.accept === 'boolean') {
     const reply = String(output.reply ?? '').replace(/\s+/g, ' ').trim();
+    if (strict && !reply) throw new AgentStepFailure(`${target.name} answered the alliance proposal without a reply.`);
     return { accept: output.accept, reply: reply || fallback.reply };
+  }
+  if (strict) {
+    throw new AgentStepFailure(`${target.name} did not answer the alliance proposal (${getAgentStatus().operational.lastFailureReason ?? 'no reply'}).`);
   }
   return fallback;
 };
