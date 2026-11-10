@@ -18,6 +18,7 @@ import {
 } from '../../core/campaign.js';
 import { getObservedFaction } from '../../core/intelligence.js';
 import { getObservedTrainingRun } from '../../core/trainingRuns.js';
+import { getRegionEffects, type RegionEffects } from '../../core/regions.js';
 import { formatBand, getGeneration, getObservedLaunchRisk } from '../../core/risk.js';
 import {
   CONTESTED_REGIONS,
@@ -348,7 +349,11 @@ export const assetCard = (state: GameState, playerId: string, asset: AssetLike):
       orders.push(mine ? `Protect ${target}` : `Secure access to ${target}`);
       if (!mine) orders.push(`Lobby ${owner} over ${target}`);
   }
-  if (alignment !== null && regionLabel && orders.length < 2) orders.push(`Strengthen our ties with ${regionLabel}`);
+  // Contested assets: the orders are the region moves the engine understands (court_region, pressure_region).
+  if (alignment !== null && regionLabel) {
+    orders.length = 0;
+    orders.push(...regionOrders(state, playerId, regionLabel));
+  }
 
   const control = alignment !== null && regionLabel
     ? `${owner}. ${regionLabel}: ${alignmentLabel(alignment).toLowerCase()}`
@@ -362,10 +367,29 @@ export const assetCard = (state: GameState, playerId: string, asset: AssetLike):
     ownerId: asset.ownerId,
     control,
     gives: ASSET_GIVES[asset.kind] ?? asset.description,
-    note: ASSET_GIVES[asset.kind] ? asset.description : null,
+    note: [ASSET_GIVES[asset.kind] ? asset.description : null, alignment !== null ? regionEffectNote(state, playerId, asset.id) : null].filter(Boolean).join(' ') || null,
     alignment,
     orders: orders.slice(0, 2),
   };
+};
+
+/** Two suggested orders on a tracked region: the region moves, in words the player can edit. */
+const regionOrders = (state: GameState, playerId: string, label: string): string[] =>
+  state.factions[playerId]?.type === 'government'
+    ? [`Pressure ${label} to move toward our bloc`, `Court ${label} in public`]
+    : [`Court ${label} to bring it toward our bloc`, `Offer ${label} a partnership on our terms`];
+
+/** What this region does for the player right now, in one or two plain sentences. */
+const regionEffectNote = (state: GameState, playerId: string, assetId: string): string | null => {
+  if (!state.factions[playerId]) return null;
+  const fx: RegionEffects = getRegionEffects(state, playerId);
+  const here = fx.regions.find((r) => r.assetId === assetId);
+  if (!here) return null;
+  const lean = here.towardYou >= 0 ? `${Math.round(here.towardYou)} toward you` : `${Math.round(-here.towardYou)} toward the other bloc`;
+  if (assetId === 'taiwan_fabs' || assetId === 'netherlands_litho') return `Now ${lean}. Your compute builds and leases yield ×${fx.computeYield.toFixed(2)} (Taiwan and the Netherlands averaged).`;
+  if (assetId === 'gulf_compute') return `Now ${lean}. ${fx.gulfLeaseDiscount ? `Your compute leases cost ${fx.gulfLeaseDiscount} less per quarter.` : 'At 20 toward you, your compute leases cost 2 less per quarter.'}`;
+  const market = fx.markets.find((m) => m.assetId === assetId);
+  return market ? `Now ${lean}. ${market.counts ? 'It counts toward your market access.' : `${market.reason}.`}` : null;
 };
 
 const REGION_INFO: Record<ContestedRegionId, { gives: string; orders: string[] }> = {
@@ -391,7 +415,7 @@ const REGION_INFO: Record<ContestedRegionId, { gives: string; orders: string[] }
   },
 };
 
-export const regionCard = (state: GameState, _playerId: string, id: ContestedRegionId): MapCard | null => {
+export const regionCard = (state: GameState, playerId: string, id: ContestedRegionId): MapCard | null => {
   const region = CONTESTED_REGIONS.find((r) => r.id === id);
   if (!region) return null;
   const assets = ensureCampaignState(state).assets as unknown as AssetLike[];
@@ -412,8 +436,8 @@ export const regionCard = (state: GameState, _playerId: string, id: ContestedReg
     ownerId: inRegion[0]?.ownerId ?? null,
     control,
     gives: info.gives,
-    note: inRegion.length ? `Assets here: ${inRegion.map((a) => a.name).join(', ')}.` : null,
+    note: [inRegion.length ? `Assets here: ${inRegion.map((a) => a.name).join(', ')}.` : null, alignment !== null && inRegion[0] ? regionEffectNote(state, playerId, inRegion[0].id) : null].filter(Boolean).join(' ') || null,
     alignment,
-    orders: info.orders,
+    orders: alignment !== null ? regionOrders(state, playerId, region.label) : info.orders,
   };
 };

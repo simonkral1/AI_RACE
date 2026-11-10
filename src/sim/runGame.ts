@@ -12,6 +12,7 @@ import type { EventChoice, EventDefinition } from '../data/events.js';
 import { ensureCampaignState } from '../core/campaign.js';
 import { resolveTurn } from '../core/engine.js';
 import { createInitialState } from '../core/state.js';
+import { contestedAssets } from '../core/regions.js';
 import { mulberry32 } from '../core/utils.js';
 import type { ActionChoice, GameState } from '../core/types.js';
 import { setPosture } from '../core/posture.js';
@@ -49,6 +50,8 @@ export interface GameRecord {
   finalResources: Record<string, Record<string, number>>;
   /** Final capability and safety scores per faction. */
   finalScores: Record<string, { capability: number; safety: number }>;
+  /** Final alignment (-100 PRC ... +100 US) of each contested region, by asset id. */
+  finalRegions?: Record<string, number>;
   /** Final state; omitted when `keepState: false` (large batches). */
   state?: GameState;
 }
@@ -67,6 +70,7 @@ export interface RunGameOptions {
 
 const effectValue = (effect: EventChoice['effects'][number], faction: GameState['factions'][string]): number => {
   if (effect.kind === 'globalSafety') return effect.delta;
+  if (effect.kind === 'region') return effect.delta * (effect.bias === undefined || effect.bias === 'faction' ? 0.5 : 0);
   if (effect.kind === 'resource' || effect.kind === 'score' || effect.kind === 'stat') {
     if (effect.target === 'faction') return effect.delta;
     if (effect.target === 'all_labs' && faction.type === 'lab') return effect.delta;
@@ -89,6 +93,7 @@ export const chooseEvent = (event: EventDefinition, state: GameState, factionId:
           else if (effect.kind === 'score' && effect.key === 'capabilityScore') score += value * (safetyNeed ? 0.5 : 1.2);
           else if (effect.kind === 'resource' && effect.key === 'capital') score += value * (faction.resources.capital < 20 ? 1.5 : 0.5);
           else if (effect.kind === 'resource' && effect.key === 'trust') score += value * (faction.resources.trust < 45 ? 1.5 : 0.75);
+          else if (effect.kind === 'region') score += value * 2;
           else if (effect.kind === 'globalSafety') score += value * (state.globalSafety < 75 ? 1.4 : 0.5);
           else score += value * 0.2;
         }
@@ -206,6 +211,7 @@ export const runGame = async (options: RunGameOptions): Promise<GameRecord> => {
     series,
     finalResources: Object.fromEntries(Object.values(state.factions).map((f) => [f.id, { ...f.resources }])),
     finalScores: Object.fromEntries(Object.values(state.factions).map((f) => [f.id, { capability: f.capabilityScore, safety: f.safetyScore }])),
+    finalRegions: Object.fromEntries(contestedAssets(state).map((a) => [a.id, a.alignment ?? 0])),
     ...(keepState ? { state } : {}),
   };
 };

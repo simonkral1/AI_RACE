@@ -6,6 +6,7 @@
 import { BALANCE } from './constants.js';
 import { getEconomyBreakdown } from './campaign.js';
 import { getFreeCompute } from './compute.js';
+import { getRegionEffects, type RegionEffects } from './regions.js';
 import { RESEARCH_TRACKS, getResearchOutput, getResearchPool, getProductIncome, techTrack } from './research.js';
 import { getNextStep, getResearchPath, getResearchTarget } from './tech.js';
 import { getRunStatus } from './trainingRuns.js';
@@ -46,6 +47,8 @@ export interface EconomyForecast {
   computeFree: number;
   /** Quarterly yield of the products share: capital for labs, influence for governments. */
   productIncome: number;
+  /** What the contested regions do for this faction right now: compute yield, Gulf lease discount, market access (spec R8). */
+  regionEffects: RegionEffects | null;
 }
 
 const emptyForecast = (track: ResearchTrack): TrackForecast => ({
@@ -97,7 +100,7 @@ const quartersToFinish = (costs: number[], pool: number, income: number): number
 
 export const getEconomyForecast = (state: GameState, factionId: string): EconomyForecast => {
   const faction = state.factions[factionId];
-  if (!faction) return { capital: 0, netIncome: 0, runway: null, computeTotal: 0, computeLocked: 0, computeFree: 0, productIncome: 0 };
+  if (!faction) return { capital: 0, netIncome: 0, runway: null, computeTotal: 0, computeLocked: 0, computeFree: 0, productIncome: 0, regionEffects: null };
   // Next quarter's view: leases that end this turn have lapsed by then.
   const breakdown = getEconomyBreakdown(state, faction, state.turn + 1);
   const netIncome = Math.round(breakdown.net * 10) / 10;
@@ -112,5 +115,6 @@ export const getEconomyForecast = (state: GameState, factionId: string): Economy
     computeLocked: Math.max(0, computeTotal - computeFree),
     computeFree,
     productIncome: getProductIncome(state, factionId).amount,
+    regionEffects: getRegionEffects(state, factionId),
   };
 };

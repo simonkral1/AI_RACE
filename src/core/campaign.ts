@@ -8,6 +8,7 @@ import { getFreeCompute } from './compute.js';
 import { getProductYield } from './posture.js';
 import { bandMidpoint, getLaunchRiskBand } from './risk.js';
 import type { TrainingRun } from './trainingRuns.js';
+import { contestedMarketAccess, gulfLeaseDiscount, migrateRegions, newRegionState, regionComputeYield, type RegionState } from './regions.js';
 
 export type AgreementKind = 'compute_access' | 'joint_evaluation' | 'deployment_pause' | 'license';
 export interface Agreement {
@@ -41,12 +42,16 @@ export interface IntelReport {
 export interface StrategicAsset {
   id: string;
   name: string;
-  kind: 'compute' | 'chips' | 'market';
+  kind: 'compute' | 'chips' | 'market' | 'fab' | 'lithography';
+  /** For contested assets, the bloc government it currently leans toward (shown on the map); otherwise its owner. */
   ownerId: string;
-  region: 'US' | 'CN';
+  region: string;
   longitude: number;
   latitude: number;
   description: string;
+  /** R8: -100 (PRC bloc) to +100 (US bloc). Present on contested assets. */
+  alignment?: number;
+  contested?: boolean;
 }
 export interface FactionCampaign {
   projects: Array<{ readyTurn: number; compute: number }>;
@@ -92,6 +97,8 @@ export interface CampaignState {
   injunctions: InjunctionRecord[];
   /** R6: government id -> consecutive quarters in which it controlled every lab. */
   controlStreak: Record<string, number>;
+  /** R8: contested-region bookkeeping (lean levels, public failures this quarter, move cooldowns, market gates). See regions.ts. */
+  regions: RegionState;
 }
 
 export const AGREEMENT_LABELS: Record<AgreementKind, string> = {
@@ -113,6 +120,12 @@ const ASSETS: StrategicAsset[] = [
   { id: 'chip_supply', name: 'Advanced chip supply', kind: 'chips', ownerId: 'us_gov', region: 'US', longitude: -122, latitude: 45, description: 'Export controls give the US leverage over foreign labs when influence and hard power support enforcement.' },
   { id: 'us_market', name: 'US deployment market', kind: 'market', ownerId: 'us_gov', region: 'US', longitude: -74, latitude: 41, description: 'Products earn revenue with domestic access or a verified safety agreement.' },
   { id: 'cn_market', name: 'China deployment market', kind: 'market', ownerId: 'cn_gov', region: 'CN', longitude: 116, latitude: 40, description: 'Domestic products have access; foreign labs need a verified safety agreement.' },
+  // R8 contested regions: alignment decides who benefits (see regions.ts). `ownerId` follows the lean.
+  { id: 'taiwan_fabs', name: 'Taiwan chip fabs', kind: 'fab', ownerId: 'us_gov', region: 'TW', longitude: 121, latitude: 24, description: 'The most advanced chip fabrication in the world. The bloc Taiwan leans toward gets more compute out of every build and lease.', contested: true, alignment: BALANCE.regions.start.taiwan_fabs },
+  { id: 'netherlands_litho', name: 'Dutch lithography', kind: 'lithography', ownerId: 'us_gov', region: 'NL', longitude: 5, latitude: 52, description: 'The only machines that print leading-edge chips. Their export rules set how fast each bloc can build compute.', contested: true, alignment: BALANCE.regions.start.netherlands_litho },
+  { id: 'gulf_compute', name: 'Gulf sovereign compute', kind: 'compute', ownerId: 'us_gov', region: 'AE', longitude: 54, latitude: 24, description: 'Sovereign data centres with spare capacity. The bloc the Gulf leans toward leases it for 2 less capital per quarter.', contested: true, alignment: BALANCE.regions.start.gulf_compute },
+  { id: 'eu_market', name: 'EU market', kind: 'market', ownerId: 'us_gov', region: 'EU', longitude: 10, latitude: 50, description: 'A large regulated market. Labs from the bloc it leans toward, or licensed labs, earn deployment revenue here.', contested: true, alignment: BALANCE.regions.start.eu_market },
+  { id: 'india_market', name: 'Indian market', kind: 'market', ownerId: 'cn_gov', region: 'IN', longitude: 78, latitude: 21, description: 'The fastest-growing user base. It counts as a market for the bloc it leans toward, or for licensed labs.', contested: true, alignment: BALANCE.regions.start.india_market },
 ];
 export const homeGovernment = (id: string): string => id.startsWith('cn_') ? 'cn_gov' : 'us_gov';
 const pairKey = (a: string, b: string): string => [a, b].sort().join(':');
@@ -139,13 +152,15 @@ export function stagedReleaseLive(state: GameState, factionId: string): boolean 
 }
 
 export function ensureCampaignState(state: GameState): CampaignState {
-  state.campaign ??= { factions: {}, agreements: [], intel: {}, bilateralTrust: {}, assets: ASSETS.map(a => ({ ...a })), exportControls: {}, mobilization: null, injunctions: [], controlStreak: {} };
+  state.campaign ??= { factions: {}, agreements: [], intel: {}, bilateralTrust: {}, assets: ASSETS.map(a => ({ ...a })), exportControls: {}, mobilization: null, injunctions: [], controlStreak: {}, regions: newRegionState() };
   const campaign = state.campaign;
   // Saves written before the government package lack these.
   campaign.exportControls ??= {};
   campaign.mobilization ??= null;
   campaign.injunctions ??= [];
   campaign.controlStreak ??= {};
+  // Saves written before the contested regions lack their assets and bookkeeping.
+  if (!campaign.regions) migrateRegions(campaign, ASSETS);
   for (const id of Object.keys(state.factions)) {
     campaign.factions[id] ??= {
       projects: [], leases: [], products: 0, netIncome: 0, runway: null, cooldowns: {}, deployment: null,
@@ -396,8 +411,9 @@ export function marketAccess(state: GameState, factionId: string): number {
   const campaign = ensureCampaignState(state);
   // A foreign market counts only for a lab that has earned foreign-market eligibility (Evaluations I) and has a joint evaluation with its owner.
   const foreignOk = !!state.factions[factionId] && getResearchPerks(state.factions[factionId]).foreignMarketEligible;
-  const markets = campaign.assets.filter(a => a.kind === 'market' && (a.ownerId === homeGovernment(factionId) || (foreignOk && activeAgreements(state, factionId).some(g => g.kind === 'joint_evaluation' && [g.proposerId, g.targetId].includes(a.ownerId))))).length;
-  return markets + (activeLicense(state, factionId) ? BALANCE.government.license.marketAccess : 0);
+  const markets = campaign.assets.filter(a => a.kind === 'market' && !a.contested && (a.ownerId === homeGovernment(factionId) || (foreignOk && activeAgreements(state, factionId).some(g => g.kind === 'joint_evaluation' && [g.proposerId, g.targetId].includes(a.ownerId))))).length;
+  // Contested markets (EU, India) count when aligned to the lab's bloc or under a licence (regions.ts).
+  return markets + contestedMarketAccess(state, factionId) + (activeLicense(state, factionId) ? BALANCE.government.license.marketAccess : 0);
 }
 
 export function canRegulate(state: GameState, governmentId: string, labId: string): boolean {
@@ -428,7 +444,7 @@ export function getEconomyBreakdown(state: GameState, faction: FactionState, atT
   // Owned compute costs more per unit the more of it a lab runs (R4): locked compute still has to be paid for.
   const computeUpkeep = Math.pow(Math.max(0, faction.resources.compute), E.computeUpkeepExponent) * E.computeUpkeepCoefficient * perks.computeUpkeepMult;
   const upkeep = (faction.type === 'lab'
-    ? computeUpkeep + faction.resources.cybersecurity * E.cybersecurityUpkeep + f.products * E.productUpkeep + leases.reduce((n, l) => n + l.upkeep, 0) + (f.obligationUntil >= atTurn ? 2 : 0)
+    ? computeUpkeep + faction.resources.cybersecurity * E.cybersecurityUpkeep + f.products * E.productUpkeep + leases.reduce((n, l) => n + Math.max(0, l.upkeep - gulfLeaseDiscount(state, faction.id)), 0) + (f.obligationUntil >= atTurn ? 2 : 0)
     : faction.hardPower * E.hardPowerUpkeep) + perks.upkeepPerQuarter;
   const agreementUpkeep = activeAgreements(state, faction.id).reduce((sum, a) => sum + agreementCostFor(state, a, faction.id), 0);
   return { income, upkeep, agreementUpkeep, net: income - upkeep - agreementUpkeep, product };
@@ -443,9 +459,9 @@ function stagedReleaseIncomeActive(state: GameState, factionId: string, atTurn: 
 export function tickEconomy(state: GameState, faction: FactionState): void {
   const f = ensureCampaignState(state).factions[faction.id];
   for (const project of f.projects.filter(p => p.readyTurn <= state.turn)) {
-    const yielded = project.compute * exportControlYield(state, faction.id) * getResearchPerks(faction).computeBuildYieldMult;
+    const yielded = Math.round(project.compute * exportControlYield(state, faction.id) * regionComputeYield(state, faction.id) * getResearchPerks(faction).computeBuildYieldMult * 10) / 10;
     applyResourceDelta(faction, { compute: yielded });
-    state.log.push(`${faction.name} completed ${yielded} owned compute capacity${yielded < project.compute ? ' (halved by export controls)' : ''}.`);
+    state.log.push(`${faction.name} completed ${yielded} owned compute capacity${exportControlYield(state, faction.id) < 1 ? ' (halved by export controls)' : yielded < project.compute ? ' (reduced by chip-supply alignment)' : ''}.`);
   }
   f.projects = f.projects.filter(p => p.readyTurn > state.turn);
   for (const lease of f.leases.filter(l => l.endTurn < state.turn)) applyResourceDelta(faction, { compute: -lease.compute });

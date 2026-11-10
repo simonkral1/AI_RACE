@@ -1,7 +1,7 @@
 import { decideActions } from './ai/decideActions.js';
 import { choosePosture } from './ai/posturePolicy.js';
 import { round1 } from './core/utils.js';
-import { mean, median, winnersOf } from './sim/metrics.js';
+import { mean, median, summarizeRegions, winnersOf } from './sim/metrics.js';
 import { runGame, type GameRecord } from './sim/runGame.js';
 import type { Policy } from './sim/policies.js';
 
@@ -81,6 +81,10 @@ const run = async (): Promise<void> => {
   console.log(`Median AGI unlock turn by faction: ${JSON.stringify(medianUnlocks)}`);
   console.log(`Median deployment launch turn by faction: ${JSON.stringify(medianLaunches)}`);
   console.log(`Mean ending resources: ${JSON.stringify(endingResources)}`);
+  const control = summarizeRegions(results);
+  for (const [id, c] of Object.entries(control)) {
+    console.log(`Region ${id}: US ${c.us}, PRC ${c.prc}, non-aligned ${c.neutral} of ${runs} games (mean alignment ${c.meanAlignment})`);
+  }
   const rejected = results.reduce((sum, result) => sum + result.rejectedActions, 0);
   const planned = results.reduce((sum, result) => sum + result.plannedActions, 0);
   console.log(`Rejected planned actions: ${rejected}/${planned} (${round1(rejected / Math.max(1, planned) * 100)}%)`);

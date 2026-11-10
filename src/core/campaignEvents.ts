@@ -77,6 +77,7 @@ const toEventDefinition = (event: ExpandedEventDefinition): EventDefinition => (
   category: event.category,
   cooldown: event.cooldown,
   conditions: event.conditions,
+  ...(event.assetId ? { assetId: event.assetId } : {}),
   choices: event.choices,
 });
 

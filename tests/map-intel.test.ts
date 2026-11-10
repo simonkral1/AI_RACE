@@ -126,6 +126,9 @@ describe('map intel: assets, regions and the living layer', () => {
 
   it('feature-detects region alignment', () => {
     const s = createInitialState();
+    // The engine now ships the contested regions with an alignment; a state without the asset still reads as untracked.
+    expect(regionCard(s, 'us_lab_a', 'gulf')!.alignment).toBe(5);
+    ensureCampaignState(s).assets = ensureCampaignState(s).assets.filter((a) => a.id !== 'gulf_compute');
     const bare = regionCard(s, 'us_lab_a', 'gulf')!;
     expect(bare.alignment).toBeNull();
     expect(bare.orders).toContain('Lease compute from the Gulf cluster');

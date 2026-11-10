@@ -9,6 +9,7 @@ import { getResearchPerks } from './researchStrategy.js';
 import { getBet } from './researchBets.js';
 import { getActionIssue } from './actionRules.js';
 import { activateMobilization, announceDeployment, applyExportControls, breachLicenseOnLaunch, changeBilateralTrust, checkAgreementAction, enforcePostureDirectives, ensureCampaignState, exportControlYield, recordInjunction, recordIntelligence, runCampaignDiplomacy, tickAgreements, tickEconomy, updateControlStreaks, updateInstitutionalCrisis, updateSafetyPressure, withdrawDeployment } from './campaign.js';
+import { REGION_ACTIONS, choiceRegionId, courtRegion, noteRegionShock, pressureRegion, regionComputeYield, tickRegions } from './regions.js';
 import { clamp } from './utils.js';
 import { applyContainedFailure, bandMidpoint, describeLaunch, getObservedLaunchRisk, resolveLaunch, syncGeneration } from './risk.js';
 import { ActionChoice, ActionDefinition, ActionKind, BranchId, FactionState, GameState, Openness, ResearchTrack } from './types.js';
@@ -212,6 +213,7 @@ const resolveEspionage = (
     // Public opinion hit for the attacker
     attacker.publicOpinion = clamp(attacker.publicOpinion - 8, 0, 100);
     log.push(`${attacker.name} was caught spying on ${target.name}! Tensions rise.`);
+    noteRegionShock(state, attacker.id, 'espionage');
   }
 };
 
@@ -249,6 +251,7 @@ export const resolveSabotage = (attacker: FactionState, target: FactionState | u
     changeBilateralTrust(state, attacker.id, target.id, -w.trustLoss);
     raiseDetectedTension(state, attacker);
     state.log.push(`${attacker.name} was caught sabotaging ${target.name}'s launch! Tensions rise.`);
+    noteRegionShock(state, attacker.id, 'espionage');
   }
 };
 
@@ -351,6 +354,8 @@ const resolveAction = (
     state.actionResults?.push({ factionId: faction.id, actionId: choice.actionId, executed: false, reason: issue, deltas: {} });
     return;
   }
+  // Region moves are always public.
+  if (REGION_ACTIONS.has(choice.actionId)) choice = { ...choice, openness: 'open' };
   const actionLogStart = state.log.length;
   const before = { ...faction.resources, capability: faction.capabilityScore, safety: faction.safetyScore, research: getTotalResearch(faction) };
   const action = getAction(choice.actionId);
@@ -510,11 +515,11 @@ const resolveAction = (
       break;
 
     case 'hardware_partnership': {
-      const yielded = 12 * exportControlYield(state, faction.id);
+      const yielded = Math.round(12 * exportControlYield(state, faction.id) * regionComputeYield(state, faction.id) * 10) / 10;
       const granted = Math.min(yielded, 100 - faction.resources.compute);
       campaign.leases.push({ endTurn: state.turn + 3, compute: granted, upkeep: 3 });
       applyResourceDelta(faction, { compute: granted });
-      state.log.push(`${faction.name} leased ${granted} compute for three quarters at 3 capital per quarter${yielded < 12 ? ' (halved by export controls)' : ''}.`);
+      state.log.push(`${faction.name} leased ${granted} compute for three quarters at 3 capital per quarter${exportControlYield(state, faction.id) < 1 ? ' (halved by export controls)' : yielded < 12 ? ' (reduced by chip-supply alignment)' : ''}.`);
     }
       break;
 
@@ -630,6 +635,12 @@ const resolveAction = (
       if (target && target.type === 'lab') applyExportControls(state, faction.id, target.id);
       break;
     }
+    case 'court_region':
+      courtRegion(state, faction, choiceRegionId(choice)!);
+      break;
+    case 'pressure_region':
+      pressureRegion(state, faction, choiceRegionId(choice)!);
+      break;
     case 'state_mobilization':
       campaign.cooldowns[action.id] = state.turn + BALANCE.government.mobilization.cooldown;
       activateMobilization(state, faction.id, 'cn_lab');
@@ -670,6 +681,7 @@ const resolveDetection = (faction: FactionState, state: GameState, rng: () => nu
     applyResourceDelta(faction, { trust: -8, influence: -5 });
     applyScoreDelta(faction, 'safetyScore', -5);
     state.log.push(`${faction.name} was exposed for secret activity.`);
+    noteRegionShock(state, faction.id, 'exposure');
     faction.exposure = 0;
   }
 };
@@ -802,6 +814,7 @@ export const resolveTurn = (
     updateInstitutionalCrisis(state, faction);
   }
   decayTensions(state);
+  tickRegions(state, rng);
 
   state.globalSafety = computeGlobalSafety(state);
 

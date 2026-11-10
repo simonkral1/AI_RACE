@@ -306,4 +306,16 @@ export const ACTIONS: ActionDefinition[] = [
     allowedFor: ['government'], factionSpecific: 'cn_gov', baseResearch: {},
     baseResourceDelta: { capital: -BALANCE.government.mobilization.capitalCost }, exposure: 0,
   },
+  // ============================================================
+  // CONTESTED-REGION MOVES (R8). The target is a region (`targetRegionId`), not a faction.
+  // court_region costs 6 capital or 6 influence: the payer is chosen at resolution (see regions.ts).
+  // ============================================================
+  {
+    id: 'court_region', name: 'Court a Region', kind: 'court_region',
+    allowedFor: ['lab', 'government'], baseResearch: {}, baseResourceDelta: {}, exposure: 0,
+  },
+  {
+    id: 'pressure_region', name: 'Pressure a Region', kind: 'pressure_region',
+    allowedFor: ['government'], baseResearch: {}, baseResourceDelta: { influence: -BALANCE.regions.pressure.influenceCost }, exposure: 0,
+  },
 ];

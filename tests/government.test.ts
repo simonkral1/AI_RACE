@@ -12,6 +12,7 @@ import { bandMidpoint, getLaunchRiskBand } from '../src/core/risk.js';
 import { checkVictoryConditions, calculateVictoryProgress } from '../src/core/victoryConditions.js';
 import { deserializeState, serializeState } from '../src/core/persistence.js';
 import { chooseWindowMove } from '../src/ai/launchPolicy.js';
+import { neutralRegions } from './helpers/regions.js';
 import { decideActionsHeuristic } from '../src/ai/decideActions.js';
 import { recordIntelligence } from '../src/core/campaign.js';
 import { makeGenerationComplete, openLaunchWindow } from './helpers/launch.js';
@@ -19,7 +20,8 @@ import type { ActionChoice, GameState } from '../src/core/types.js';
 
 /** Licences need an eligible lab (Evaluations I), so these tests start with every lab eligible. Eligibility itself is tested below. */
 const createInitialState = (): GameState => {
-  const state = createBaseState();
+  // Region yields have their own tests (tests/regions.test.ts); here every region is non-aligned so yields are exactly 1.
+  const state = neutralRegions(createBaseState());
   for (const lab of Object.values(state.factions)) if (lab.type === 'lab') lab.unlockedTechs.add('safe_evals_1');
   return state;
 };

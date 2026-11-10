@@ -288,4 +288,40 @@ export const BALANCE = {
     /** Scripted injunctions: only against a clearly dangerous visible band, once per target window, never against a lab under 0.10 holding the government's own license. */
     injunction: { aiMinMidpoint: 0.25, exemptMidpoint: 0.10 },
   },
+  /** R8: contested regions (package W1). Alignment runs -100 (PRC) to +100 (US). */
+  regions: {
+    /** Starting alignment per contested asset. */
+    start: { taiwan_fabs: 35, netherlands_litho: 45, gulf_compute: 5, eu_market: 25, india_market: -5 } as Record<string, number>,
+    /** The quarterly tick never moves a region by more than this (moves and events come on top). */
+    maxDriftPerQuarter: 6,
+    /** Pull toward the bloc with more influence and trust: points per point of strength gap; strength is a weighted mean per faction. */
+    pull: { perPoint: 0.1, influenceWeight: 0.5, trustWeight: 0.5, governmentWeight: 1.5 },
+    /** Seeded random movement per region per quarter, plus or minus this many points (before the cap). */
+    noise: 2.5,
+    /** Drift further from neutral is slowed by this share at |alignment| 100, so regions rarely pin. */
+    resistance: 0.5,
+    /** Points a region moves away from an offender's bloc per public failure that quarter, and the most one bloc can cause. */
+    shock: { incident: 2, exposure: 2, espionage: 3, cap: 6 },
+    /** Points per quarter toward its bloc from each lab holding the Open weights bet (`regionDriftTowardBloc`). */
+    openWeightsPull: 2,
+    /** Alignment toward a bloc at which a region "leans" and is "firmly aligned". */
+    lean: 15,
+    firm: 55,
+    effects: {
+      /** Compute build and lease yield multiplier at alignment -100 and +100 toward the lab's bloc (fab and lithography averaged). */
+      yieldMin: 0.7,
+      yieldMax: 1.2,
+      /** A market counts toward market access at this alignment toward the lab's bloc, or when it leans (`lean`) toward the bloc of a government licensing the lab. */
+      marketAlignment: 30,
+      /** Gulf compute leases cost this much less per quarter at this alignment toward the lab's bloc. */
+      gulfLeaseDiscount: 2,
+      gulfLeaseAlignment: 20,
+    },
+    /** court_region: any faction pays capital or influence and moves a region toward its own bloc. */
+    court: { cost: 6, shift: 8, midTrust: 50, midTrustBonus: 2, highTrust: 70, highTrustBonus: 4, cooldown: 2, maxAlignment: 90 },
+    /** pressure_region: governments only; larger shift, raises tension with the other bloc's government. */
+    pressure: { influenceCost: 8, shift: 12, tension: 10, cooldown: 2, maxAlignment: 90 },
+    /** Scripted use: a government acts at most once every `governmentEvery` quarters; labs every `labEvery` quarters times the number of labs in their bloc (so blocs get equal numbers of moves). */
+    ai: { fromTurn: 3, governmentEvery: 4, labEvery: 4, labMinCapital: 45, pressureMinInfluence: 45, minAlignment: -60, maxAlignment: 45, targetAlignment: 20, secondChoice: 0.35 },
+  },
 };

@@ -37,6 +37,21 @@ export type EventEffect =
       delta: number;
     }
   | {
+      kind: 'region';
+      /** Strategic asset id of the contested region (see regions.ts). */
+      assetId: string;
+      /** Points to move it: toward the acting faction's bloc ('faction', default), or toward 'us' / 'prc'. Negative moves it away. */
+      delta: number;
+      bias?: 'faction' | 'us' | 'prc';
+    }
+  | {
+      kind: 'regionGate';
+      assetId: string;
+      /** Until `quarters` quarters from now, the faction's access to this market needs at least this assurance. */
+      minAssurance: number;
+      quarters: number;
+    }
+  | {
       kind: 'exposure';
       target: 'faction';
       delta: number;
@@ -59,6 +74,8 @@ export type EventDefinition = {
   category?: EventCategory;
   cooldown?: number;
   conditions?: EventCondition[];
+  /** Contested region this event is about (asset id), so the map can pin it. */
+  assetId?: string;
   choices: EventChoice[];
 };
 
