@@ -23,8 +23,13 @@ async function openCampaign(page: any): Promise<void> {
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.goto('/?autostart=1&no_llm=1');
-  await expect(page.locator('.campaign-panel')).toBeVisible({ timeout: 10000 });
+  await expect(page.locator('.command-center')).toBeVisible({ timeout: 10000 });
 }
+
+const openTab = async (page: any, tab: 'orders' | 'talk' | 'brief' | 'standing'): Promise<void> => {
+  await page.locator(`[data-rail-tab="${tab}"]`).click();
+  await expect(page.locator(`[data-rail-panel="${tab}"]`)).toBeVisible();
+};
 
 async function mockInterpreter(page: any, orders: Array<Record<string, string>>): Promise<void> {
   await page.route('**/api/**', async (route: any) => {
@@ -37,8 +42,8 @@ test.describe('Campaign command center', () => {
   test('offers open-ended directives without action menus or default orders', async ({ page }) => {
     await openCampaign(page);
     await expect(page.locator('textarea.command-center__directive-input')).toBeVisible();
-    await expect(page.locator('.campaign-panel__orders select')).toHaveCount(0);
-    await expect(page.locator('.campaign-panel__order-card')).toHaveCount(0);
+    await expect(page.locator('[data-rail-panel="orders"] select')).toHaveCount(0);
+    await expect(page.locator('.rail-move')).toHaveCount(0);
     expect((await gameText(page)).playerOrders).toEqual([]);
     await page.locator('.command-center__advance-btn').click();
     await expect.poll(async () => (await gameText(page)).turn).toBe(1);
@@ -48,9 +53,9 @@ test.describe('Campaign command center', () => {
 
   test('preserves an explicit research goal independently of a directive', async ({ page }) => {
     await openCampaign(page);
-    const researchSelect = page.locator('.campaign-panel__research-select');
-    await page.locator('.campaign-panel__secondary').filter({ has: researchSelect }).locator('summary').click();
-    await researchSelect.selectOption('cap_agi_breakthrough');
+    await openTab(page, 'standing');
+    await expect(page.locator('#researchStatusSlot')).toHaveCount(1);
+    await page.locator('.campaign-panel__research-select').selectOption('cap_agi_breakthrough');
     await expect.poll(async () => (await gameText(page)).campaign?.researchTarget).toBe('cap_agi_breakthrough');
     const autosave = await page.evaluate(() => localStorage.getItem('agi_race_save_autosave') || '');
     expect(autosave).toContain('cap_agi_breakthrough');
@@ -82,7 +87,7 @@ test.describe('Campaign command center', () => {
     expect(text.researchTargets.capability).toBeTruthy();
     expect(text.researchTargets.safety).toBeTruthy();
     expect(text.forecast.research.safety.incomePerQuarter).toBeGreaterThan(0);
-    await page.locator('.campaign-panel__secondary').filter({ has: page.locator('.campaign-panel__research-select') }).locator('summary').click();
+    await openTab(page, 'standing');
     await page.locator('.campaign-panel__research-select--safety').selectOption('safe_scalable_oversight');
     await expect.poll(async () => (await gameText(page) as any).researchTargets?.safety).toBe('safe_scalable_oversight');
   });
@@ -93,9 +98,9 @@ test.describe('Campaign command center', () => {
     await page.locator('.command-center__directive-input').fill('Build one owned compute facility. Keep the rest of the budget uncommitted.');
     await page.locator('.command-center__directive-submit').click();
     await expect.poll(async () => (await gameText(page)).playerOrders?.length).toBe(1);
-    await page.locator('.campaign-panel__resolution-preview > summary').click();
-    await expect(page.locator('.campaign-panel__order-card')).toContainText('Build Owned Compute');
-    await expect(page.locator('.campaign-panel__order-card select')).toHaveCount(0);
+    await expect(page.locator('.rail-move')).toContainText('Build Owned Compute');
+    await expect(page.locator('.rail-move')).toContainText('Open');
+    await expect(page.locator('.rail-move select')).toHaveCount(0);
     expect((await gameText(page)).turn).toBe(0);
     await page.screenshot({ path: 'output/playwright/campaign-ui/directive-preview.png' });
     await page.locator('.command-center__advance-btn').click();
@@ -111,9 +116,17 @@ test.describe('Campaign command center', () => {
     await openCampaign(page);
     const draft = 'Expand carefully.\nKeep deployments private until external review.';
     await page.locator('.command-center__directive-input').fill(draft);
-    const research = page.locator('.campaign-panel__research-select');
-    await page.locator('.campaign-panel__secondary').filter({ has: research }).locator('summary').click();
-    await research.selectOption('cap_agi_breakthrough');
+    // A posture change redraws the rail while the draft is on screen; the draft and focus must survive.
+    await page.locator('.posture__slider[data-key="safety"]').evaluate((node: HTMLInputElement) => {
+      node.value = '45';
+      node.dispatchEvent(new Event('input', { bubbles: true }));
+      node.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await expect(page.locator('.command-center__directive-input')).toHaveValue(draft);
+    // Changing a research goal on another tab and coming back keeps it as well.
+    await openTab(page, 'standing');
+    await page.locator('.campaign-panel__research-select').selectOption('cap_agi_breakthrough');
+    await openTab(page, 'orders');
     await expect(page.locator('.command-center__directive-input')).toHaveValue(draft);
   });
 
@@ -129,32 +142,37 @@ test.describe('Campaign command center', () => {
     await expect.poll(async () => (await gameText(page)).playerOrders?.length).toBe(1);
     expect((await gameText(page)).turn).toBe(0);
 
-    await page.locator('.command-center__directive-locked-btn', { hasText: 'Change' }).click();
+    await page.locator('.rail-orders__edit').click();
     await expect(page.locator('.command-center__directive-input')).toHaveValue('Improve safety through open research.');
     expect((await gameText(page)).playerOrders).toEqual([]);
     fail = true;
     await page.locator('.command-center__directive-input').press('Control+Enter');
-    await expect(page.locator('.campaign-panel__orders')).toContainText('Needs revision');
+    await expect(page.locator('.rail-orders__failed')).toContainText('Could not prepare');
+    expect((await page.evaluate(() => (window as any).render_game_to_text())).includes('[AI Error]')).toBe(false);
     expect((await gameText(page)).turn).toBe(0);
     fail = false;
-    await page.locator('.campaign-panel__retry').click();
+    await page.locator('.rail-orders__retry').click();
     await expect.poll(async () => (await gameText(page)).playerOrders?.length).toBe(1);
     expect((await gameText(page)).turn).toBe(0);
   });
 
-  test('shows typed agreement terms and consent controls', async ({ page }) => {
+  test('shows typed agreement terms and consent controls inline in Talk', async ({ page }) => {
     await openCampaign(page);
-    const agreements = page.locator('.campaign-panel__agreements');
-    await page.locator('.campaign-panel__secondary').filter({ has: agreements }).locator('summary').click();
-    await expect(agreements).toContainText('Terms and expiry');
-    await expect(agreements).toContainText('Offer agreement');
-
-    const kindSelect = agreements.locator('select').nth(1);
-    await kindSelect.selectOption('joint_evaluation');
-    await agreements.getByRole('button', { name: 'Offer agreement' }).click();
-    await expect(agreements).toContainText('Joint safety evaluation');
-    await expect(agreements).toContainText(/Both parties pay 2 capital per quarter/);
-    await expect(agreements).toContainText(/Expires after turn|Awaiting response/);
+    await openTab(page, 'talk');
+    await page.locator('.rail-contact[data-contact-id="us_lab_b"]').click();
+    await page.locator('.rail-talk__input').fill('I propose a joint safety evaluation between our labs.');
+    await page.locator('.rail-talk__send').click();
+    const offer = page.locator('.rail-offer[data-offer-kind="joint_evaluation"]');
+    await expect(offer).toBeVisible();
+    await expect(offer).toContainText('Joint safety evaluation');
+    await expect(offer).toContainText(/Both parties pay 2 capital per quarter/);
+    await expect(offer).toContainText(/Awaiting reply|In force/);
+    await expect.poll(async () => (await gameText(page)).campaign?.agreements?.map((a) => a.kind)).toContain('joint_evaluation');
+    // Standing lists what is in force, with time remaining, once they answer.
+    await expect(offer).toContainText('In force', { timeout: 6000 });
+    await openTab(page, 'standing');
+    await expect(page.locator('.rail-agreements')).toContainText('Joint safety evaluation');
+    await expect(page.locator('.rail-agreements')).toContainText(/quarters? left/);
   });
 
   test('keeps rival research intelligence unknown at campaign opening', async ({ page }) => {
@@ -174,7 +192,7 @@ test.describe('Campaign command center', () => {
     await page.evaluate(() => document.fonts?.ready);
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.screenshot({ path: 'output/playwright/campaign-ui/desktop-initial.png' });
-    await page.locator('.campaign-panel__orders').scrollIntoViewIfNeeded();
+    await page.locator('.rail-posture').scrollIntoViewIfNeeded();
     await page.screenshot({ path: 'output/playwright/campaign-ui/desktop-scrolled-plan.png' });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: 'output/playwright/campaign-ui/mobile.png' });

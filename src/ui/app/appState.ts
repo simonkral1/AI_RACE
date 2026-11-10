@@ -4,7 +4,7 @@ import { type ChatMessage } from '../GamemasterPanel.js';
 import { type DialogueLine } from '../../ai/dialogueAI.js';
 import { type EventDefinition } from '../../data/events.js';
 import { EventModal } from '../components/EventModal.js';
-import { type FactionChatMessage } from '../components/FactionChatModal.js';
+import { type FactionChatMessage } from '../rail/types.js';
 import { type Gamemaster, createGamemaster } from '../../ai/gamemaster.js';
 import { IntroSequence } from '../components/IntroSequence.js';
 import { type NegotiationExchange } from '../../ai/negotiation.js';
@@ -38,7 +38,7 @@ export const factionChatHistory = new Map<string, FactionChatMessage[]>();
 export const lastInboundTurnByFaction = new Map<string, number>();
 export const ANALYST_TIMEOUT_MS = 60_000;
 export const ACTION_REVIEW_TIMEOUT_MS = 50_000;
-export const ACTION_REVIEW_AI_ERROR = '[AI Error] Analyst action review unavailable for this action.';
+export const ACTION_REVIEW_AI_ERROR = 'The analyst could not review this action. The facts above are still accurate.';
 
 export interface AppState {
   /** Resource-bar baseline: last quarter's values, for quarter-over-quarter deltas. UI only. */
@@ -74,7 +74,7 @@ export interface AppState {
   gamemasterLoading: boolean;
   gamemasterPanelElement: HTMLElement | null;
   eventModalInstance: EventModal | null;
-  gamemasterModalOverlay: HTMLElement | null;
+  /** Retained for the turn flow; Talk lives in the command rail now, so this is always null. */
   factionChatModalOverlay: HTMLElement | null;
   techTreeModalInstance: TechTreeModal | null;
   introSequenceInstance: IntroSequence | null;
@@ -128,7 +128,6 @@ export const app: AppState = {
   gamemasterLoading: false,
   gamemasterPanelElement: null,
   eventModalInstance: null,
-  gamemasterModalOverlay: null,
   factionChatModalOverlay: null,
   techTreeModalInstance: null,
   introSequenceInstance: null,

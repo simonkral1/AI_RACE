@@ -143,9 +143,9 @@ test.describe('AGI Race Game Flow', () => {
     const dossier = page.locator('.world-map__dossier');
     await expect(dossier).toBeVisible();
 
-    // Faction stats panel should remain visible alongside the dossier
-    const factionStats = page.locator('.command-center__faction-stats');
-    await expect(factionStats).toBeVisible();
+    // The command rail and the resource bar (which replaced the old faction-stats block) stay visible alongside the dossier
+    await expect(page.locator('.command-center')).toBeVisible();
+    await expect(page.locator('.hud-tile[data-metric="capital"]')).toBeVisible();
   });
 
   test('tech modal opens from command center', async ({ page }) => {
@@ -179,17 +179,18 @@ test.describe('AGI Race Game Flow', () => {
     await expect(directiveInput).toHaveValue('');
     const payload = await page.evaluate(() => JSON.parse((window as any).render_game_to_text?.() || '{}'));
     expect(payload.lockedDirectives).toContain('First locked directive');
-    await expect(page.locator('.command-center__directive-locked-tag').first()).toHaveText('LOCKED IN');
+    // The directive now reads as your message in the orders conversation.
+    await expect(page.locator('.rail-orders__thread .rail-bubble--you').first()).toHaveText('First locked directive');
   });
 
-  test('locked directive can be changed from locker panel', async ({ page }) => {
+  test('a sent directive can be edited back into the composer from the reply card', async ({ page }) => {
     await page.goto('/?autostart=1&no_llm=1');
     await page.waitForTimeout(300);
 
     const directiveInput = page.locator('.command-center__directive-input');
     await directiveInput.fill('Change me directive');
     await page.locator('.command-center__directive-submit').click();
-    await page.locator('.command-center__directive-locked-btn', { hasText: 'Change' }).first().click();
+    await page.locator('.rail-orders__edit').first().click();
 
     await expect(directiveInput).toHaveValue('Change me directive');
     const payload = await page.evaluate(() => JSON.parse((window as any).render_game_to_text?.() || '{}'));
@@ -197,12 +198,13 @@ test.describe('AGI Race Game Flow', () => {
     expect(payload.directiveDraft).toBe('Change me directive');
   });
 
-  test('directive locker on main panel removes interpreted-plan section', async ({ page }) => {
+  test('orders conversation replaces the locker and has no interpreted-plan section', async ({ page }) => {
     await page.goto('/?autostart=1&no_llm=1');
     await page.waitForTimeout(300);
 
-    await expect(page.locator('.command-center__directive-locker')).toBeVisible();
-    await expect(page.locator('.command-center__directive-locker')).not.toContainText('Current Interpreted Actions');
+    await expect(page.locator('.rail-orders__thread')).toBeVisible();
+    await expect(page.locator('.rail-orders__thread')).not.toContainText('Current Interpreted Actions');
+    await expect(page.locator('.command-center__directive-locker')).toHaveCount(0);
   });
 
   test('locks the directive and surfaces interpretation failure before commitment', async ({ page }) => {
@@ -216,7 +218,11 @@ test.describe('AGI Race Game Flow', () => {
     })).toBe('error');
     const payload = await page.evaluate(() => JSON.parse((window as any).render_game_to_text?.() || '{}'));
     expect(payload.lockedDirectives).toContain(directive);
-    expect(payload.directiveInterpretation.note).toContain('[AI Error]');
+    // The failure is explained in plain words, shown with Retry, and never as a raw error marker.
+    expect(payload.directiveInterpretation.note.length).toBeGreaterThan(20);
+    expect(payload.directiveInterpretation.note).not.toContain('[AI Error]');
+    await expect(page.locator('.rail-orders__failed')).toBeVisible();
+    await expect(page.locator('.rail-orders__retry')).toBeVisible();
     expect(payload.turn).toBe(0);
   });
 
@@ -230,8 +236,8 @@ test.describe('AGI Race Game Flow', () => {
     await page.locator('.command-center__advance-btn').click();
     await page.waitForFunction(() => {
       const payload = JSON.parse((window as any).render_game_to_text?.() || '{}');
-      return typeof payload.directiveInterpretation?.note === 'string'
-        && payload.directiveInterpretation.note.includes('[AI Error]');
+      return payload.directiveInterpretation?.source === 'error'
+        && !payload.directiveInterpretation.pending;
     });
 
     const payload = await page.evaluate(() => JSON.parse((window as any).render_game_to_text?.() || '{}'));
@@ -254,22 +260,22 @@ test.describe('AGI Race Game Flow', () => {
     await expect(page.locator('#actionReviewOverlay')).toHaveCount(0);
   });
 
-  test('turn review appears on main panel with full log access after advancing', async ({ page }) => {
+  test('the Brief opens after a quarter and shows what you did, what rivals did and what needs you', async ({ page }) => {
     await page.goto('/?autostart=1&no_llm=1');
     await page.waitForTimeout(500);
 
     await page.locator('.command-center__advance-btn').click();
-    await page.waitForTimeout(1200);
+    await expect.poll(async () => page.evaluate(() => JSON.parse((window as any).render_game_to_text?.() || '{}').railTab), { timeout: 15000 }).toBe('brief');
 
-    await expect(page.locator('.command-center__turn-review')).toBeVisible();
-    await expect(page.locator('.command-center__turn-review')).toContainText('Your Actions');
-    await expect(page.locator('.command-center__turn-review')).toContainText('Key External Events');
+    const brief = page.locator('.rail-brief');
+    await expect(brief).toBeVisible();
+    await expect(brief).toContainText('What you did');
+    await expect(brief).toContainText('What rivals did');
+    await expect(brief).toContainText('Needs a decision');
 
-    await page.evaluate(() => {
-      const details = document.querySelector('.command-center__review-log-details') as HTMLDetailsElement | null;
-      if (details) details.open = true;
-    });
-    await expect(page.locator('.command-center__review-log-full')).toBeVisible();
+    // A quarter event may be covering the rail, so open the log without a pointer click.
+    await page.locator('.rail-brief__log').evaluate((node: HTMLDetailsElement) => { node.open = true; });
+    await expect(page.locator('.rail-brief__log .command-center__log-list')).toBeVisible();
   });
 
   test('game state accessible via render_game_to_text', async ({ page }) => {
@@ -370,6 +376,7 @@ test.describe('Comms and Log', () => {
   test('comms log element is present', async ({ page }) => {
     await page.goto('/?autostart=1&no_llm=1');
     await page.waitForTimeout(500);
+    await page.locator('[data-rail-tab="brief"]').click();
 
     const commsLog = page.locator('.intel-card--comms, .command-center__log');
     await expect(commsLog.first()).toBeVisible();
@@ -378,6 +385,8 @@ test.describe('Comms and Log', () => {
   test('recent actions log element is present', async ({ page }) => {
     await page.goto('/?autostart=1&no_llm=1');
     await page.waitForTimeout(500);
+    await page.locator('[data-rail-tab="brief"]').click();
+    await page.locator('.rail-brief__log > summary').click();
 
     const recentActions = page.locator('.command-center__log .command-center__log-list').first();
     await expect(recentActions).toBeVisible();

@@ -4456,17 +4456,6 @@ button:focus-visible,
 .animate-fade-in {
   animation: fade-in 0.3s var(--ease-out);
 }
-/* In the three-column (map-central) layout the command center is a narrow
-   right rail: stack its internal two-column grid into one column. */
-.layout--three-col .command-center__main {
-  grid-template-columns: 1fr;
-}
-
-.layout--three-col .command-center__right-col {
-  border-left: none;
-  border-top: 1px solid var(--line);
-}
-
 /* ── Continue campaign overlay (autosave resume) ───────────────────────────── */
 .continue-overlay {
   position: fixed;
@@ -4585,49 +4574,6 @@ button:focus-visible,
   overflow: hidden;
 }
 
-/* --- Primary action buttons: pill + gradient --- */
-.command-center__advance-btn {
-  border-radius: var(--radius-full);
-  background: linear-gradient(135deg, #2f8f5e, #237a4e);
-  box-shadow: 0 2px 12px rgba(47, 143, 94, 0.35);
-  font-family: var(--display);
-  letter-spacing: 0.1em;
-}
-
-.command-center__advance-btn:hover:not(:disabled) {
-  background: linear-gradient(135deg, #37a56d, #2a8a59);
-  box-shadow: 0 4px 18px rgba(47, 143, 94, 0.5);
-}
-
-.command-center__directive-submit {
-  border-radius: var(--radius-full);
-}
-
-/* Directive input: frosted pill */
-.command-center__directive-input {
-  border-radius: var(--radius-full) !important;
-  background: var(--surface-inset) !important;
-  border: 1px solid var(--glass-border) !important;
-  color: var(--ink) !important;
-}
-
-.command-center__directive-input:focus {
-  border-color: var(--accent-bright) !important;
-  box-shadow: 0 0 0 3px rgba(58, 154, 106, 0.18) !important;
-}
-
-/* Action bar buttons: quiet ghost buttons with stroke icons */
-.command-center__action-btn {
-  border-radius: var(--radius-md);
-}
-
-.command-center__action-icon .ic,
-.command-center__action-btn .ic {
-  width: 15px;
-  height: 15px;
-  opacity: 0.85;
-}
-
 /* Victory list icons */
 .victory-mini-bars__icon .ic,
 .victory-mini-bars__icon svg,
@@ -4640,23 +4586,19 @@ button:focus-visible,
 }
 
 /* Modal close buttons */
-.event-modal__close,
-.gm-modal-close,
-.fchat-modal__close {
+.event-modal__close {
   border-radius: var(--radius-full);
 }
 
 /* Headings adopt the display face */
 .overlay__title,
 .event-modal__title,
-.command-center__turn-date,
 .endgame-analysis__title {
   font-family: var(--display);
   letter-spacing: -0.01em;
 }
 
 /* GM/chat quick buttons: pills */
-.gm-modal-quick-btn,
 .gm-quick-btn {
   border-radius: var(--radius-full);
 }

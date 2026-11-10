@@ -188,10 +188,10 @@ export class ActionReviewModal {
     const narrativeLabel = span({
       className: `action-review-narrative-label ${narrativeLabelClass}`,
       text: item.source === 'llm'
-        ? 'LLM NARRATIVE BRIEF'
+        ? 'Analyst brief'
         : item.source === 'deterministic'
-          ? 'MECHANICS BRIEF'
-          : 'AI ERROR',
+          ? 'Mechanics brief'
+          : 'Analyst unavailable',
     });
 
     const effectsWrap = div({ className: 'action-review-effects' });

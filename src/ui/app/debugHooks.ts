@@ -4,7 +4,9 @@ import { getResearchPool } from '../../core/research.js';
 import { getEconomyForecast, getResearchForecast } from '../../core/forecast.js';
 import { round1 } from '../../core/utils.js';
 import { readPlayerOrders } from './directives.js';
+import { ADVISOR_ID, rail } from '../rail/railState.js';
 import { getChatHistoryForFaction } from './factionComms.js';
+import { getAdvisorThread } from './gamemasterPanel.js';
 import { app, hooks } from './appState.js';
 
 // Theme initialization - default to dark shell (cinematic command-center)
@@ -79,11 +81,13 @@ export const renderGameToText = (): string => {
       lastCount: app.latestActionReviewItems.length,
       open: app.actionReviewModalInstance?.isOpen() ?? false,
     },
+    railTab: rail.tab,
     commsCount: app.commsFeed.length,
     factionChat: {
-      open: Boolean(app.factionChatModalOverlay),
-      selectedTargetId: app.selectedChatFactionId || null,
-      threadCount: app.selectedChatFactionId ? getChatHistoryForFaction(app.selectedChatFactionId).length : 0,
+      open: rail.tab === 'talk',
+      selectedTargetId: rail.contact === ADVISOR_ID ? (app.selectedChatFactionId || null) : rail.contact,
+      contact: rail.contact,
+      threadCount: rail.contact === ADVISOR_ID ? getAdvisorThread().length : getChatHistoryForFaction(rail.contact).length,
     },
     coordSystem: 'origin top-left, +x right, +y down',
     factions: Object.values(app.state.factions).map((faction) => ({

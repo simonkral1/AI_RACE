@@ -4,7 +4,7 @@ import { loadFromLocalStorage, saveToLocalStorage } from '../../core/persistence
 import { playLoad, playSave, toggleAudio } from '../audio.js';
 import { showSaveManager } from '../saveManager.js';
 import { showStatistics } from '../statistics.js';
-import { closeFactionChatModal, openFactionChatModal } from './factionComms.js';
+import { openFactionChatModal } from './factionComms.js';
 import { closeTechTreeModal, toggleTechTreeModal } from './modals.js';
 import { advance } from './turnFlow.js';
 import { normalizeResearchForAllFactions } from './playerSetup.js';
@@ -76,10 +76,6 @@ export const handleKeyboardShortcuts = (event: KeyboardEvent): void => {
   // Escape to close overlays
   if (key === 'escape') {
     event.preventDefault();
-    if (app.factionChatModalOverlay) {
-      closeFactionChatModal();
-      return;
-    }
     // Close tech tree modal first if open
     if (app.techTreeModalInstance?.isOpen()) {
       closeTechTreeModal();
