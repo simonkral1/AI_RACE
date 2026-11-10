@@ -153,7 +153,7 @@ test.describe('AGI Race Game Flow', () => {
     await page.waitForTimeout(500);
 
     await page.locator('.command-center__action-btn--tech').click();
-    await expect(page.locator('.tech-tree-modal')).toBeVisible();
+    await expect(page.locator('.techtree')).toBeVisible();
   });
 
   test('directive input is functional', async ({ page }) => {

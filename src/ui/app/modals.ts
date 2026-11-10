@@ -4,26 +4,23 @@ import { EXPANDED_COMMAND_CENTER_STYLES } from '../components/ExpandedCommandCen
 import { EventModal } from '../components/EventModal.js';
 import { type ChatMessage as GMChatMessage, type QuickActionType as GMQuickActionType, hideGamemasterModal, showGamemasterModal, updateGamemasterModal } from '../components/GamemasterModal.js';
 import { TECH_TREE } from '../../data/techTree.js';
-import { TECH_TREE_MODAL_STYLES, TechTreeModal } from '../components/TechTreeModal.js';
+import { TechTreeModal } from '../components/TechTreeModal.js';
 import { autosave } from '../saveManager.js';
 import { computeGlobalSafety } from '../../core/stats.js';
 import { ensureCampaignState } from '../../core/campaign.js';
-import { purchaseTech, setResearchTarget } from '../../core/tech.js';
+import { setResearchTarget } from '../../core/tech.js';
 import { withRequestTimeout } from './asyncUi.js';
 import { app, gamemaster, hooks } from './appState.js';
 
-export const handleTechResearch = (techId: string): void => {
+/** Set the player's research goal from the tech tree; the quarterly turn funds the route to it. */
+export const handleResearchGoal = (techId: string): void => {
   if (app.isAdvancing || app.state.gameOver || app.pendingEvent) return;
   const faction = app.state.factions[app.playerFactionId];
   if (!faction) return;
   const tech = TECH_TREE.find(entry => entry.id === techId);
   if (!tech) return;
-  const campaign = ensureCampaignState(app.state).factions[app.playerFactionId];
-  if (campaign.lastResearchPurchaseTurn !== app.state.turn && purchaseTech(faction, techId)) {
-    campaign.lastResearchPurchaseTurn = app.state.turn;
-    app.state.log.push(`${faction.name} unlocked ${tech.name}.`);
-  } else if (setResearchTarget(faction, techId)) {
-    app.state.log.push(`${faction.name} committed research to ${tech.name}; prerequisites and cost will be funded across quarters.`);
+  if (setResearchTarget(faction, techId)) {
+    app.state.log.push(`${faction.name} set ${tech.name} as the research goal; prerequisites and cost will be funded across quarters.`);
   } else {
     app.state.log.push('This technology is already owned or unavailable to your faction.');
   }
@@ -173,14 +170,12 @@ export const openTechTreeModal = (): void => {
   if (!app.techTreeModalInstance) {
     app.techTreeModalInstance = new TechTreeModal({
       onClose: closeTechTreeModal,
-      onResearch: handleTechResearch,
+      onSetGoal: handleResearchGoal,
+      getState: () => app.state,
     });
   }
 
-  app.techTreeModalInstance.open(faction, {
-    activeBranch: (app.activeBranch === 'all' ? 'capabilities' : app.activeBranch) as BranchId,
-    selectedTechId: app.selectedTechId,
-  });
+  app.techTreeModalInstance.open(faction, { selectedTechId: app.selectedTechId });
 };
 
 // Close the Tech Tree modal
@@ -201,14 +196,6 @@ export const toggleTechTreeModal = (): void => {
 
 // Inject Command Center and Tech Tree Modal styles
 export const injectCommandCenterStyles = (): void => {
-  // Inject Tech Tree Modal styles
-  if (!document.getElementById('tech-tree-modal-styles')) {
-    const techTreeStyle = document.createElement('style');
-    techTreeStyle.id = 'tech-tree-modal-styles';
-    techTreeStyle.textContent = TECH_TREE_MODAL_STYLES;
-    document.head.appendChild(techTreeStyle);
-  }
-
   // Inject Expanded Command Center styles
   if (!document.getElementById('expanded-command-center-styles')) {
     const commandCenterStyle = document.createElement('style');
