@@ -208,11 +208,11 @@ subscription). No OpenRouter. Tiers, each overridable by env (`AGENT_TIER_<NAME>
 | A3 | Split `src/ui/main.ts` into `src/ui/app/` modules | `src/ui/main.ts`, `src/ui/app/` | merged c5a4396 |
 | A4 | Map panel: political styling, layout, console | `WorldMapCanvas.ts`, `src/ui/map/`, map CSS, map section of `index.html` | merged be0b819 |
 | E2 | Assurance, launch risk, launch resolution | `src/core/risk.ts`, safety/deploy parts of core, `src/ai/launchPolicy.ts` | merged 3319898; no catastrophes yet (AI rebuilds assurance to 100 for free) |
-| E1 | Posture and research tracks | research/tech/income parts of core, AI posture | running |
+| E1 | Posture and research tracks | research/tech/income parts of core, AI posture | merged 968e2e8 |
 | E3 | Training runs and scarcity | projects/economy parts of core | after E1 |
-| E4 | Governments: license, export controls, governed transition | agreements/victory parts of core | running |
+| E4 | Governments: license, export controls, governed transition | agreements/victory parts of core | merged 63f5be7 |
 | E5 | Asymmetry and balance tuning to targets | `BALANCE`, policies | after E1–E4 |
-| U1 | Resource bar and race strip | new components | running |
+| U1 | Resource bar and race strip | new components | merged 5bb7d75 |
 | U2 | Command rail tabs, posture sliders, chips, quarter report | rail components | after A3 + E1 |
 | U3 | Tech tree full-screen two-lane | tech tree components | merged 543ae3b (ETA seam `src/ui/techtree/forecastAdapter.ts` still on the old pool) |
 | W1 | Contested regions and region events | assets/events in core | after E4 |
@@ -304,9 +304,11 @@ Design response (supersedes section 5 where they differ):
 |---|---|---|---|
 | M2 | Map interaction | `WorldMapCanvas.ts`, `src/ui/map/`, map CSS | running |
 | T1 | First-run tutorial | `src/ui/tutorial.ts`, tutorial CSS | running |
-| R1a | Research bets: compact tree, exclusive forks, perks, choose-research flow, AI choices | `src/data/techTree.ts`, research parts of core, AI | after E1 |
-| R1b | Research board and decision prompt | research screen components | after R1a |
-| U2 | Command rail: Orders, Talk, Brief, Standing | rail components, chat | after E1 |
+| R1d | Research bets data and pure rules (not wired) | `src/data/researchBets.ts`, `src/core/researchBets.ts` | merged |
+| R1a | Research bets engine wiring: replaces the old tree in play, choose-research flow, perks, AI choices | research parts of core, AI, sim | running |
+| R1b | Research board and decision prompt | research screen components | running |
+| U2 | Command rail: Orders, Talk, Brief, Standing | rail components, chat | running |
+| G1a | Agent speed and rules alignment: warm sessions, prompts for posture/launch risk/licences, launch decisions on the strategic tier | `server/`, `src/ai/` | running |
 
 Also found in the director's live playtest: a page reload before the first quarter resolves loses the new
 campaign (no autosave yet at turn 0).
@@ -384,3 +386,45 @@ in `BALANCE`; E5 tunes them. Keep the eight existing milestone ids.
   owned ids as inert history and get the nearest new equivalents for milestones only.
 - The full-screen graph from U3 renders the new tree as the "board": with 30-odd nodes per faction it fits
   on one screen without panning.
+
+## 13. State after the evening merges (2026-11-10)
+
+On `overhaul-v2`: A1, A2, A3, A4, E1, E2, E4, U1, U3, U5a, R1d. 590 unit tests, 66 browser tests.
+
+### Live play findings (director's playtest with real agents, machine under heavy load)
+- Every directive failed at 17s with "[AI Error]": the reflex limit was 15s and each call spawns an agent
+  process, which alone takes 15–20s when the machine is busy. Fixed for now by raising reflex limits to 45s
+  (client 48s) and gamemaster/analyst waits to 60s. The real fix is G1a: keep agent sessions warm so a call
+  does not pay process start-up.
+- A quarter fired about 25 agent calls, 13 of them per-action review narrations. Now only the player's own
+  actions are narrated by an agent; rivals keep factual review text.
+- `/api/agents/decide` hit its 90s limit for all four factions at once in one quarter and fell back to the
+  scripted planner silently. G1b must surface that instead.
+- A page reload before the first quarter resolves loses a new campaign (no autosave at turn 0).
+- The map updates about 500 DOM attributes per second while idle (marker overlays every frame).
+
+### Balance after E1 + E2 + E4 at spec values (50 seeds): 4 of 10 targets
+Passive seat 19% (fail: a passive government co-wins through scripted licences that run for every government
+inside `runCampaignDiplomacy`). DeepCent 58%, OpenBrain 0% (never unlocks AGI). Governments 68% including
+co-wins (too high). Catastrophe 2%. Two ending types. 95% of factions end with a resource pinned at 100.
+Causes to fix structurally before tuning: the old safety tree hands out 187 flat assurance points so
+assurance pins at 100 (R1a removes that tree); capital and trust pin at 100 (E3); licence co-wins are too
+easy because any lab under licence that launches at ≤ 0.10 shares the win (E5: require the licence to have
+been held for a minimum time and the government to have done something for it).
+
+### Engine contract for research choice (R1a provides, R1b and U2 consume)
+In `src/core/researchChoice.ts`:
+- `chooseResearch(state, factionId, betId): { ok: true } | { ok: false; reason: string }` — starts a project
+  on the bet's track if `canStart` allows; one project per track at a time; a fork option locks in when the
+  project is chosen, not when it completes.
+- `getCurrentProject(state, factionId, track): { betId, cost, progress, etaQuarters } | null`.
+- `pendingResearchChoices(state, factionId): Array<'capability' | 'safety'>` — tracks with no project and at
+  least one startable bet.
+- `cancelProject(state, factionId, track)` — allowed for bets and projects, not for forks once locked.
+- Owned ids stay in `faction.unlockedTechs`. `getResearchForecast` keeps working for both tracks.
+- A project completes at the end of the quarter in which its track's pool covers the cost (milestones become
+  training runs in E3). Completion applies `effects` once and perks through `aggregatePerks`.
+- Decisions from R1d's ambiguity list: bets and projects require the faction's first milestone; "per
+  generation" decay deltas apply at each milestone unlock; multipliers stack multiplicatively; government
+  fork costs 60; forks and `pol_open_weights` are public once taken; staged release halves the band from
+  its start until launch.
