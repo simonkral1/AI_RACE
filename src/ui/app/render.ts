@@ -5,7 +5,7 @@ import { getVisibleLog } from '../../core/intelligence.js';
 import { renderExpandedCommandCenter } from '../components/ExpandedCommandCenter.js';
 import { setResearchTarget } from '../../core/tech.js';
 import { setPosture } from '../../core/posture.js';
-import { renderEventPanel, renderFactions, renderFocusCard, renderHeader, renderLog, renderVictoryTrackerUI, renderWorldMapPanel } from './panels.js';
+import { renderEventPanel, renderFactions, renderFocusCard, renderHeader, renderLog, renderRaceStripPanel, renderVictoryTrackerUI, renderWorldMapPanel } from './panels.js';
 import { appendFactionChatMessage, openFactionChatModal, renderCommsPanel } from './factionComms.js';
 import { renderGamemasterPanelUI } from './gamemasterPanel.js';
 import { renderEndgameOverlay } from './endgame.js';
@@ -54,6 +54,7 @@ export const showRenderError = (err: unknown): void => {
 export const render = (state: GameState): void => {
   try {
     renderHeader(state);
+    renderRaceStripPanel(state);
     renderFactions(state);
     renderWorldMapPanel(); // World map is the central screen
     renderCommandCenter(); // Command Center is now the main panel

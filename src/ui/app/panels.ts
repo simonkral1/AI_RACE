@@ -8,6 +8,10 @@ import { app, eventPanel, factionList, focusCard, headerElement, hooks, recentAc
 import { initEventModal } from './modals.js';
 import { focusDirective } from './directives.js';
 import { openFactionChatModal } from './factionComms.js';
+import { MAX_TURN } from '../../core/constants.js';
+import { renderResourceBar } from '../components/ResourceBar.js';
+import { renderRaceStrip } from '../components/RaceStrip.js';
+import { advanceSnapshot, buildRaceModel, buildResourceModel } from '../hud/adapter.js';
 
 export const getTension = (state: GameState): string => {
   const capability = Object.values(state.factions).reduce((sum, f) => sum + f.capabilityScore, 0);
@@ -161,21 +165,38 @@ export const renderVictoryTrackerUI = (state: GameState): void => {
   victoryTrackerContainer.replaceChildren(trackerElement);
 };
 
-// Update topbar status indicators without replacing the structure
+// Update the top bar: resource tiles, date, global safety and tension (ids are stable hooks)
 export const renderHeader = (state: GameState): void => {
   if (!headerElement) return;
 
-  // Update turn label
   const turnLabel = document.getElementById('turnLabel');
   if (turnLabel) turnLabel.textContent = `${state.year} Q${state.quarter}`;
 
-  // Update global safety
-  const safetyEl = document.getElementById('globalSafety');
-  if (safetyEl) safetyEl.textContent = String(Math.round(state.globalSafety));
+  const turnCount = document.getElementById('turnCount');
+  if (turnCount) turnCount.textContent = `Turn ${Math.min(state.turn + 1, MAX_TURN)} of ${MAX_TURN}`;
 
-  // Update tension
+  const safetyEl = document.getElementById('globalSafety');
+  if (safetyEl) {
+    safetyEl.textContent = String(Math.round(state.globalSafety));
+    safetyEl.dataset.level = state.globalSafety >= 60 ? 'ok' : state.globalSafety >= 40 ? 'warn' : 'danger';
+  }
+
+  const tension = getTension(state);
   const tensionEl = document.getElementById('tension');
-  if (tensionEl) tensionEl.textContent = getTension(state);
+  if (tensionEl) {
+    tensionEl.textContent = tension;
+    tensionEl.dataset.level = tension === 'Severe' ? 'danger' : tension === 'Elevated' ? 'warn' : 'ok';
+  }
+
+  if (state.factions[app.playerFactionId]) {
+    const model = buildResourceModel(state, app.playerFactionId);
+    app.hud = advanceSnapshot(app.hud, state.turn, app.playerFactionId, model.metrics);
+    renderResourceBar(model, app.hud.previous);
+  }
+};
+
+export const renderRaceStripPanel = (state: GameState): void => {
+  if (state.factions[app.playerFactionId]) renderRaceStrip(buildRaceModel(state, app.playerFactionId));
 };
 
 // Targeted actions that only make sense against labs

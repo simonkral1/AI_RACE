@@ -52,12 +52,21 @@
         <div class="brand">
           <div class="brand__title">AGI RACE</div>
         </div>
-        <div class="topbar__status">
-          <div class="pill" id="turnLabel">2026 Q1</div>
-          <span class="topbar__sep">·</span>
-          <div class="pill pill--safety">Safety <span id="globalSafety">0</span></div>
-          <span class="topbar__sep">·</span>
-          <div class="pill pill--tension">Tension <span id="tension">Low</span></div>
+        <div id="hudIdentity" class="hud-faction" aria-label="Your faction"></div>
+        <div id="resourceBar" class="resource-bar" role="group" aria-label="Resources"></div>
+        <div class="topbar__status hud-status">
+          <div class="hud-status__block hud-status__date">
+            <div class="pill" id="turnLabel">2026 Q1</div>
+            <div class="hud-status__sub" id="turnCount">Turn 1 of 32</div>
+          </div>
+          <div class="hud-status__block pill--safety" tabindex="0" data-tip="Global safety: how well the world as a whole is prepared for advanced AI. When it is low, every launch is riskier.">
+            <span class="hud-status__label">Global safety</span>
+            <span class="hud-status__value" id="globalSafety">0</span>
+          </div>
+          <div class="hud-status__block pill--tension" tabindex="0" data-tip="Tension: how intense the race is. It rises as labs approach advanced capability, and makes rivals less willing to cooperate.">
+            <span class="hud-status__label">Tension</span>
+            <span class="hud-status__value" id="tension">Low</span>
+          </div>
         </div>
         <div class="topbar__actions">
           <button id="themeToggle" class="btn btn--icon" onclick="window.toggleTheme?.()" title="Toggle theme (B)">

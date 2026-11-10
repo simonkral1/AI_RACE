@@ -11,6 +11,7 @@ import { type NegotiationExchange } from '../../ai/negotiation.js';
 import { TechTreeModal } from '../components/TechTreeModal.js';
 import { createInitialState } from '../../core/state.js';
 import { mulberry32 } from '../../core/utils.js';
+import { type HudSnapshot, emptySnapshot } from '../hud/adapter.js';
 
 // DOM element references
 export const factionList = document.getElementById('factionList');
@@ -40,6 +41,8 @@ export const ACTION_REVIEW_TIMEOUT_MS = 20_000;
 export const ACTION_REVIEW_AI_ERROR = '[AI Error] Analyst action review unavailable for this action.';
 
 export interface AppState {
+  /** Resource-bar baseline: last quarter's values, for quarter-over-quarter deltas. UI only. */
+  hud: HudSnapshot;
   victoryTrackerCollapsed: boolean;
   seed: number;
   rng: () => number;
@@ -93,6 +96,7 @@ export interface AppState {
 
 /** Mutable session state shared by all UI modules. */
 export const app: AppState = {
+  hud: emptySnapshot(),
   victoryTrackerCollapsed: false,
   seed: 21,
   rng: mulberry32(21),

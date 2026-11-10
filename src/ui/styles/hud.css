@@ -1,0 +1,802 @@
+/* ==========================================================================
+   HUD (package U1): resource bar in the top bar, race strip above the map.
+   Dark glass, tokens from tokens.css. Numbers that matter use the display
+   face, small data uses the mono face.
+   ========================================================================== */
+
+:root {
+  --hud-good: #4db87e;
+  --hud-bad: #f0705f;
+  --hud-warn: #e0a040;
+  --hud-flat: #7d8e9d;
+  --hud-label: #9aaab8;
+}
+
+/* ---------- Top bar shell ---------- */
+
+.topbar {
+  position: relative;
+  z-index: 80;
+  gap: 12px;
+  padding: 0 14px 0 16px;
+}
+
+.brand {
+  display: none;
+  margin-right: 4px;
+}
+
+@media (min-width: 1500px) {
+  .brand { display: flex; }
+}
+
+.hud-faction {
+  --fc: var(--accent-info);
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px 0 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--fc) 38%, transparent);
+  background: color-mix(in srgb, var(--fc) 11%, transparent);
+}
+
+.hud-faction__sigil {
+  display: inline-flex;
+  color: var(--fc);
+}
+
+.hud-faction__text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+
+.hud-faction__name {
+  font-family: var(--display);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-on-dark-primary);
+  white-space: nowrap;
+}
+
+.hud-faction__kind {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hud-label);
+}
+
+/* ---------- Resource tiles ---------- */
+
+.resource-bar {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 2px;
+}
+
+.hud-tile {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 140px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 9px 5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: default;
+  outline: none;
+  transition: background var(--duration-fast), border-color var(--duration-fast);
+}
+
+.hud-tile:hover,
+.hud-tile:focus-visible {
+  background: var(--surface-hover);
+  border-color: var(--glass-border);
+}
+
+.hud-tile:focus-visible { box-shadow: 0 0 0 2px var(--accent-bright); }
+
+.hud-tile__label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hud-label);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-tile__label .ic { width: 11px; height: 11px; flex: none; opacity: 0.8; }
+
+.hud-tile__row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.hud-tile__value {
+  font-family: var(--display);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-on-dark-primary);
+}
+
+.hud-tile.is-warn .hud-tile__value { color: var(--hud-warn); }
+.hud-tile.is-danger .hud-tile__value { color: var(--hud-bad); }
+.hud-tile.is-ok[data-metric='risk'] .hud-tile__value { color: var(--hud-good); }
+
+.hud-tile__delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--hud-flat);
+}
+
+.hud-tile__delta.is-good { color: var(--hud-good); }
+.hud-tile__delta.is-bad { color: var(--hud-bad); }
+
+.hud-tile__delta.is-up::before,
+.hud-tile__delta.is-down::before {
+  content: '';
+  width: 0;
+  height: 0;
+  border-left: 3px solid transparent;
+  border-right: 3px solid transparent;
+}
+
+.hud-tile__delta.is-up::before { border-bottom: 5px solid currentColor; }
+.hud-tile__delta.is-down::before { border-top: 5px solid currentColor; }
+
+.hud-tile__sub {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--hud-label);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-tile__sub.is-warn { color: var(--hud-bad); }
+
+.hud-tile__meter {
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  bottom: 1px;
+  height: 2px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.hud-tile__meter > span {
+  display: block;
+  height: 100%;
+  background: var(--accent-info);
+  border-radius: inherit;
+}
+
+.hud-tile[data-metric='assurance'] .hud-tile__meter > span { background: var(--hud-good); }
+
+.hud-more {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-inset);
+  color: var(--text-on-dark-secondary);
+  font-family: var(--mono);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0 8px;
+}
+
+.hud-more:hover { background: var(--surface-hover); color: var(--text-on-dark-primary); }
+
+/* ---------- Date, global safety, tension ---------- */
+
+.hud-status {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-family: var(--mono);
+  color: var(--text-on-dark-primary);
+}
+
+.hud-status__block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.1;
+  outline: none;
+  position: relative;
+  border-radius: var(--radius-xs);
+}
+
+.hud-status #turnLabel {
+  font-family: var(--display);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text-on-dark-primary);
+  white-space: nowrap;
+}
+
+.hud-status__sub,
+.hud-status__label {
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hud-label);
+  white-space: nowrap;
+}
+
+.hud-status__value {
+  font-family: var(--display);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-on-dark-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-status__value[data-level='ok'] { color: var(--hud-good); }
+.hud-status__value[data-level='warn'] { color: var(--hud-warn); }
+.hud-status__value[data-level='danger'] { color: var(--hud-bad); }
+
+/* ---------- Tooltips (tiles, strip, status) ---------- */
+
+.hud-tile::after,
+.hud-status__block[data-tip]::after,
+.race-pip::after,
+.race-gov::after,
+.race-strip__summary::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 250px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--shadow-shell-md);
+  color: var(--text-on-dark-primary);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: 0;
+  text-transform: none;
+  text-align: left;
+  white-space: normal;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 90;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.hud-tile:hover::after,
+.hud-tile:focus-visible::after,
+.hud-status__block[data-tip]:hover::after,
+.hud-status__block[data-tip]:focus-visible::after,
+.race-pip:hover::after,
+.race-pip:focus-visible::after,
+.race-gov:hover::after,
+.race-gov:focus-visible::after,
+.race-strip__summary:hover::after,
+.race-strip__summary:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+}
+
+.resource-bar > .hud-tile:first-child::after { left: 0; transform: none; }
+.resource-bar > .hud-tile:nth-last-child(-n + 3)::after { left: auto; right: 0; transform: none; }
+.hud-status__block[data-tip]::after { left: auto; right: 0; transform: none; }
+.race-strip__summary::after { left: 0; transform: none; }
+.race-gov::after { left: auto; right: 0; transform: none; }
+
+/* ---------- Race strip ---------- */
+
+#raceStripSlot.race-strip-slot--hud {
+  --lane-h: 20px;
+  --gutter: 196px;
+  display: flex;
+  align-items: center;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  padding-left: 16px;
+  overflow: visible;
+  z-index: 20;
+  /* The slot spans the full map width, under the floating command rail: only the strip's own controls take clicks */
+  pointer-events: none;
+}
+
+.race-pip,
+.race-gov,
+.race-strip__summary,
+.race-name { pointer-events: auto; }
+
+.race-strip {
+  display: grid;
+  width: 100%;
+  grid-template-columns: var(--gutter) minmax(0, 1fr) auto;
+  grid-template-rows: 16px calc(var(--lanes, 3) * var(--lane-h));
+  grid-template-areas:
+    'summary labels govs'
+    'names track govs';
+  column-gap: 14px;
+  align-items: center;
+}
+
+.race-strip__kicker {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hud-label);
+}
+
+.race-strip__summary {
+  grid-area: summary;
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  outline: none;
+  cursor: default;
+}
+
+.race-strip__summary .race-strip__kicker {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.race-strip__headline {
+  font-family: var(--display);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-on-dark-primary);
+}
+
+.race-strip__headline .short { display: none; }
+
+.race-strip__summary.is-ahead .race-strip__headline { color: var(--hud-good); }
+.race-strip__summary.is-behind .race-strip__headline { color: var(--hud-bad); }
+.race-strip__summary.is-close .race-strip__headline { color: var(--hud-warn); }
+
+.race-strip__labels {
+  grid-area: labels;
+  position: relative;
+  height: 100%;
+  container-type: inline-size;
+  container-name: racetrack;
+}
+
+.race-strip__inner {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 0;
+  bottom: 0;
+}
+
+.race-strip__label {
+  position: absolute;
+  bottom: 1px;
+  transform: translateX(-100%);
+  padding-right: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--hud-label);
+  white-space: nowrap;
+}
+
+.race-strip__label.is-reached { color: var(--hud-good); }
+.race-strip__label-short { display: none; }
+
+@container racetrack (max-width: 640px) {
+  .race-strip__label-full { display: none; }
+  .race-strip__label-short { display: inline; }
+}
+
+.race-strip__names {
+  grid-area: names;
+  display: grid;
+  grid-template-rows: repeat(var(--lanes, 3), var(--lane-h));
+  min-width: 0;
+}
+
+.race-name {
+  --fc: var(--accent-info);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: var(--lane-h);
+  padding-left: 8px;
+  border-left: 2px solid var(--fc);
+  font-size: 12px;
+  color: var(--text-on-dark-secondary);
+}
+
+.race-name.is-player { color: var(--text-on-dark-primary); font-weight: 600; }
+
+.race-name__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.race-name__text em {
+  font-style: normal;
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hud-label);
+  margin-left: 4px;
+}
+
+.race-name__chips {
+  flex: none;
+  display: flex;
+  gap: 4px;
+}
+
+.race-chip {
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--glass-border);
+  background: var(--surface-inset);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  line-height: 1.3;
+  color: var(--text-on-dark-secondary);
+  white-space: nowrap;
+}
+
+.race-chip--risk.is-ok { color: var(--hud-good); border-color: rgba(77, 184, 126, 0.4); }
+.race-chip--risk.is-warn { color: var(--hud-warn); border-color: rgba(224, 160, 64, 0.45); }
+.race-chip--risk.is-danger { color: var(--hud-bad); border-color: rgba(240, 112, 95, 0.5); }
+.race-chip--launch { color: var(--hud-warn); border-color: rgba(224, 160, 64, 0.45); }
+.race-chip--train { color: var(--accent-info); border-color: rgba(47, 168, 208, 0.45); }
+
+.race-strip__track {
+  grid-area: track;
+  position: relative;
+  height: 100%;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(130, 176, 224, 0.14);
+  background: rgba(8, 15, 26, 0.55);
+}
+
+.race-strip__segments {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+
+.race-strip__segment { flex: 1; }
+.race-strip__segment:nth-child(even) { background: rgba(130, 176, 224, 0.045); }
+
+.race-strip__tick {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 0;
+  border-left: 1px solid rgba(130, 176, 224, 0.28);
+}
+
+.race-strip__tick.is-reached { border-left-color: var(--hud-good); }
+.race-strip__tick:last-of-type { border-left: 2px solid var(--hud-warn); }
+
+.race-lane {
+  --fc: var(--accent-info);
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(var(--lane) * var(--lane-h));
+  height: var(--lane-h);
+}
+
+.race-lane::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 1px dashed rgba(130, 176, 224, 0.12);
+}
+
+.race-lane.is-player { z-index: 3; }
+
+.race-lane__whisker {
+  position: absolute;
+  top: 50%;
+  height: 0;
+  color: color-mix(in srgb, var(--fc) 60%, transparent);
+  border-top: 2px solid currentColor;
+}
+
+.race-lane__whisker::before,
+.race-lane__whisker::after {
+  content: '';
+  position: absolute;
+  top: -6px;
+  height: 10px;
+  border-left: 2px solid currentColor;
+}
+
+.race-lane__whisker::before { left: 0; }
+.race-lane__whisker::after { right: 0; }
+
+.race-lane__goal {
+  position: absolute;
+  right: -5px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border: 2px solid var(--hud-warn);
+  background: rgba(8, 15, 26, 0.9);
+  transform: translateY(-50%) rotate(45deg);
+}
+
+.race-pip {
+  position: absolute;
+  top: 50%;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid var(--fc);
+  background: color-mix(in srgb, var(--fc) 26%, #0a1420);
+  color: var(--text-on-dark-primary);
+  cursor: pointer;
+  outline: none;
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.race-pip svg { display: block; }
+
+.race-pip:hover,
+.race-pip:focus-visible { transform: translate(-50%, -50%) scale(1.18); z-index: 5; }
+.race-pip:focus-visible { box-shadow: 0 0 0 2px var(--accent-bright); }
+
+.race-pip.is-none,
+.race-pip.is-band {
+  border-style: dashed;
+  background: rgba(8, 15, 26, 0.85);
+  color: var(--fc);
+}
+
+.race-pip.is-player {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.22), 0 0 10px color-mix(in srgb, var(--fc) 55%, transparent);
+}
+
+.race-pip.is-training::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent-info);
+  opacity: 0.8;
+  animation: hud-train 2.2s ease-in-out infinite;
+}
+
+@keyframes hud-train {
+  0%, 100% { transform: scale(0.9); opacity: 0.85; }
+  50% { transform: scale(1.12); opacity: 0.25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .race-pip.is-training::before { animation: none; }
+}
+
+/* Governments: compact chips at the end of the strip */
+
+.race-strip__govs {
+  grid-area: govs;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  min-width: 150px;
+  padding-left: 14px;
+  border-left: 1px solid rgba(130, 176, 224, 0.14);
+}
+
+.race-gov {
+  --fc: var(--accent-info);
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 7px;
+  row-gap: 3px;
+  align-items: center;
+  padding: 4px 8px;
+  text-align: left;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--fc) 32%, transparent);
+  background: color-mix(in srgb, var(--fc) 9%, transparent);
+  color: var(--text-on-dark-primary);
+  cursor: pointer;
+  outline: none;
+}
+
+.race-gov:hover,
+.race-gov:focus-visible { background: color-mix(in srgb, var(--fc) 18%, transparent); }
+.race-gov:focus-visible { box-shadow: 0 0 0 2px var(--accent-bright); }
+.race-gov.is-player { border-color: var(--fc); }
+
+.race-gov__sigil { grid-row: 1 / span 2; display: inline-flex; color: var(--fc); }
+
+.race-gov__name {
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  line-height: 1.1;
+}
+
+.race-gov__bar { display: flex; gap: 2px; }
+
+.race-gov__bar i {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--fc) calc(var(--fill) * 100%), rgba(255, 255, 255, 0.12) 0);
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 1400px) {
+  #raceStripSlot.race-strip-slot--hud { --gutter: 168px; }
+  .race-name__chips .race-chip--train { display: none; }
+  .hud-tile__sub:not(.is-warn) { display: none; }
+}
+
+@media (max-width: 1280px) {
+  .topbar { gap: 8px; padding-left: 12px; padding-right: 10px; }
+  .hud-faction__kind { display: none; }
+  .hud-tile { padding-left: 6px; padding-right: 6px; }
+  .hud-tile__label .ic { display: none; }
+  .hud-tile__meter { left: 6px; right: 6px; }
+  .hud-status { gap: 12px; }
+  #raceStripSlot.race-strip-slot--hud { --gutter: 140px; }
+  .race-name__chips .race-chip--launch { display: none; }
+  .race-strip__headline .long { display: none; }
+  .race-strip__headline .short { display: inline; }
+  .race-strip__govs { min-width: 0; padding-left: 10px; }
+  .race-gov__name { display: none; }
+  .race-gov { grid-template-columns: auto 1fr; grid-template-rows: auto; }
+  .race-gov__sigil { grid-row: auto; }
+}
+
+@media (max-width: 1100px) {
+  .hud-faction { padding: 0 8px 0 7px; }
+  .hud-faction__name { display: none; }
+  .hud-status__sub { display: none; }
+  .hud-status { gap: 10px; }
+  #themeToggle { display: none; }
+  .hud-tile__value { font-size: 16px; }
+  #raceStripSlot.race-strip-slot--hud { --gutter: 104px; }
+  .race-name__chips { display: none; }
+  .race-name__text em { display: none; }
+  .race-strip__label { font-size: 9px; }
+}
+
+@media (max-width: 980px) {
+  #raceStripSlot.race-strip-slot--hud { padding-right: 12px; }
+}
+
+/* Phones: four tiles, the rest behind a tap; strip becomes one compact row */
+
+@media (max-width: 700px) {
+  .topbar {
+    height: auto;
+    flex-wrap: wrap;
+    padding: 6px 10px 8px;
+    gap: 6px 8px;
+    align-items: center;
+  }
+
+  .hud-faction { order: 1; margin-right: auto; }
+  .hud-faction__name { display: inline; font-size: 12px; }
+  .hud-status { order: 2; gap: 10px; }
+  .hud-status__sub { display: none; }
+  .hud-status__block:not(.hud-status__date) { display: none; }
+  .topbar__actions { order: 3; margin-left: 0; }
+
+  .resource-bar {
+    order: 4;
+    flex: 1 0 100%;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) 38px;
+    gap: 4px;
+    justify-content: stretch;
+  }
+
+  .hud-tile { max-width: none; padding: 4px 6px 5px; background: var(--surface-inset); border-color: var(--glass-border); }
+  .hud-tile[data-priority='2'] { display: none; }
+  .resource-bar--open .hud-tile[data-priority='2'] { display: flex; }
+  .hud-tile__value { font-size: 15px; }
+  .hud-tile__label { font-size: 9px; letter-spacing: 0.04em; }
+  .hud-tile__delta { font-size: 9.5px; }
+
+  .hud-more { display: flex; grid-column: 5; grid-row: 1; }
+
+  .hud-tile::after { width: 220px; }
+  .resource-bar > .hud-tile:nth-child(4n + 1)::after { left: 0; right: auto; transform: none; }
+  .resource-bar > .hud-tile:nth-child(4n + 2)::after,
+  .resource-bar > .hud-tile:nth-child(4n + 3)::after { left: 50%; right: auto; transform: translateX(-50%); }
+  .resource-bar > .hud-tile:nth-child(4n)::after { left: auto; right: 0; transform: none; }
+
+  #raceStripSlot.race-strip-slot--hud {
+    --lane-h: 5px;
+    flex: 0 0 auto;
+    min-height: 0;
+    height: auto;
+    padding: 6px 10px;
+  }
+
+  .race-strip {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 34px;
+    grid-template-areas: 'track govs';
+    column-gap: 8px;
+  }
+
+  .race-strip__summary,
+  .race-strip__labels,
+  .race-strip__names,
+  .race-lane__whisker { display: none; }
+
+  .race-lane { top: calc(6px + var(--lane) * var(--lane-h)); }
+
+  .race-strip__govs { flex-direction: row; gap: 4px; padding-left: 8px; align-items: center; }
+  .race-strip__govs .race-strip__kicker { display: none; }
+  .race-gov { padding: 3px 5px; grid-template-columns: auto; }
+  .race-gov__bar { display: none; }
+  .race-gov::after { width: 220px; }
+}
