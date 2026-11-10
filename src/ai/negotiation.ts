@@ -2,8 +2,6 @@ import type { GameState } from '../core/types.js';
 import { getObservedFaction, observedCapability } from '../core/intelligence.js';
 import { activeAgreements, bilateralTrust } from '../core/campaign.js';
 import { FACTION_TEMPLATES } from '../data/factions.js';
-import { callLlm, type LlmMessage } from './llmClient.js';
-import { extractJsonSnippet } from './llmParsing.js';
 import { agentNegotiate, agentRespond } from './agentClient.js';
 
 /**
@@ -33,7 +31,6 @@ export type NegotiationExchange = {
   message: string;
 };
 
-const DEFAULT_NEGOTIATION_MODEL = 'google/gemini-3-flash';
 const VALID_INTENTS = new Set<NegotiationIntent>([
   'propose_alliance',
   'coordinate_safety',
@@ -42,16 +39,6 @@ const VALID_INTENTS = new Set<NegotiationIntent>([
   'demand',
   'probe',
 ]);
-
-const readNegotiationModel = (): string => {
-  try {
-    const envModel = (import.meta as { env?: Record<string, string> }).env?.VITE_NEGOTIATION_MODEL;
-    if (envModel && envModel.trim()) return envModel.trim();
-  } catch {
-    // No-op when import.meta.env is unavailable.
-  }
-  return DEFAULT_NEGOTIATION_MODEL;
-};
 
 const tensionKey = (a: string, b: string): string => [a, b].sort().join(':');
 
@@ -175,56 +162,19 @@ const coerceExchange = (
   };
 };
 
-const parseExchange = (
-  raw: string,
-  state: GameState,
-  factionId: string,
-): NegotiationExchange | null => {
-  const snippet = extractJsonSnippet(raw, 'object');
-  if (!snippet) return null;
-  try {
-    const parsed = JSON.parse(snippet) as { to?: unknown; intent?: unknown; message?: unknown };
-    return coerceExchange(parsed, state, factionId);
-  } catch {
-    return null;
-  }
-};
-
 const negotiateForFaction = async (
   state: GameState,
   factionId: string,
 ): Promise<NegotiationExchange | null> => {
-  // Primary path: the faction's persistent Claude agent (Sonnet, medium effort)
+  // The faction's persistent Claude agent (operational tier) is the only source; if it is
+  // unavailable or answers unusably, the deterministic exchange keeps the phase moving.
   const agentOutput = await agentNegotiate(factionId, buildNegotiationPrompt(state, factionId));
   if (agentOutput) {
     const exchange = coerceExchange(agentOutput, state, factionId);
     if (exchange) return exchange;
   }
 
-  const messages: LlmMessage[] = [
-    {
-      role: 'system',
-      content:
-        'You are a strategic faction diplomat in AGI Race. Output JSON only with to, intent, and message fields.',
-    },
-    { role: 'user', content: buildNegotiationPrompt(state, factionId) },
-  ];
-
-  try {
-    const raw = await callLlm(messages, {
-      model: readNegotiationModel(),
-      maxTokens: 180,
-      temperature: 0.7,
-      topP: 0.85,
-      reasoningEffort: 'none',
-      responseFormat: { type: 'json_object' },
-      timeoutMs: 20_000,
-    });
-    if (!raw) return fallbackExchange(state, factionId);
-    return parseExchange(raw, state, factionId) ?? fallbackExchange(state, factionId);
-  } catch {
-    return fallbackExchange(state, factionId);
-  }
+  return fallbackExchange(state, factionId);
 };
 
 /**

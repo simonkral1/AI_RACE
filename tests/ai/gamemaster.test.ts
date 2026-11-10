@@ -355,6 +355,37 @@ describe('Gamemaster AI', () => {
       expect(result.orders[0].targetFactionId).toBe('us_lab_b');
     });
 
+    it('repairs an illegal reply once, sending the engine message back to the same session', async () => {
+      state.factions.us_lab_a.resources.compute = 0;
+      state.factions.us_lab_a.resources.capital = 0;
+      mockGmInterpretDirective
+        .mockResolvedValueOnce(JSON.stringify({ orders: [{ actionId: 'build_compute', openness: 'open' }] }))
+        .mockResolvedValueOnce(JSON.stringify({ orders: [{ actionId: 'research_capabilities', openness: 'open' }] }));
+
+      const result = await gamemaster.interpretDirectiveActions(
+        'Build compute.', state, 'us_lab_a', getAllowedActions(), getTargets(), 1,
+      );
+
+      expect(mockGmInterpretDirective).toHaveBeenCalledTimes(2);
+      expect(mockGmInterpretDirective.mock.calls[1][0]).toContain('rejected by the game engine');
+      expect(mockGmInterpretDirective.mock.calls[1][0]).toMatch(/Insufficient/);
+      expect(result.source).toBe('llm');
+      expect(result.orders[0].actionId).toBe('research_capabilities');
+    });
+
+    it('keeps a structurally sound plan when the repair round-trip fails to improve it', async () => {
+      state.factions.us_lab_a.resources.capital = 0;
+      mockGmInterpretDirective
+        .mockResolvedValueOnce(JSON.stringify({ orders: [{ actionId: 'build_compute', openness: 'open' }] }))
+        .mockResolvedValueOnce(JSON.stringify({ orders: [{ actionId: 'build_compute', openness: 'open' }] }));
+      const result = await gamemaster.interpretDirectiveActions(
+        'Build compute.', state, 'us_lab_a', getAllowedActions(), getTargets(), 1,
+      );
+      expect(mockGmInterpretDirective).toHaveBeenCalledTimes(2);
+      expect(result.source).toBe('llm');
+      expect(result.orders[0].actionId).toBe('build_compute');
+    });
+
     it('returns an AI error when server returns null', async () => {
       mockGmInterpretDirective.mockResolvedValueOnce(null);
 

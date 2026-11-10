@@ -2,8 +2,10 @@ import { getObservedFaction } from '../core/intelligence.js';
 import type { GameState } from '../core/types.js';
 import type { NarrativeDirective } from './narrativeAI.js';
 import { FACTION_TEMPLATES } from '../data/factions.js';
-import { callLlm } from './llmClient.js';
+import { agentProbe } from './agentClient.js';
 import { extractJsonSnippet } from './llmParsing.js';
+
+const DIALOGUE_TIMEOUT_MS = 10_000;
 
 export type DialogueLine = {
   factionId: string;
@@ -81,12 +83,12 @@ export const generateDialogue = async (
     })),
   };
 
-  const content = await callLlm(
-    [
-      { role: 'system', content: 'You are an in-world comms channel. Output JSON only.' },
-      { role: 'user', content: JSON.stringify(payload) },
-    ],
-    { maxTokens: 220, temperature: 0.7, topP: 0.85, timeoutMs: 1200, reasoningEffort: 'none' },
+  // Reflex tier, stateless. Dialogue is decorative, so it gets a short leash and falls back to
+  // the directive text rather than stalling the turn.
+  const content = await agentProbe(
+    'dialogue',
+    `You are an in-world comms channel. Output JSON only.\n\n${JSON.stringify(payload)}`,
+    DIALOGUE_TIMEOUT_MS,
   );
 
   if (!content) return fallbackDialogue(state, directives);

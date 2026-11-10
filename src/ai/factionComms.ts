@@ -1,7 +1,6 @@
 import type { GameState } from '../core/types.js';
 import { FACTION_TEMPLATES } from '../data/factions.js';
-import { callLlm, type LlmMessage } from './llmClient.js';
-import { extractJsonSnippet } from './llmParsing.js';
+import { agentComms } from './agentClient.js';
 
 export type FactionCommsMessage = {
   role: 'user' | 'assistant';
@@ -9,18 +8,7 @@ export type FactionCommsMessage = {
   timestamp?: number;
 };
 
-const DEFAULT_COMMS_MODEL = 'google/gemini-3-flash';
 const UNAVAILABLE_REPLY = 'Channel unstable. We cannot commit to a response right now.';
-
-const readFactionCommsModel = (): string => {
-  try {
-    const envModel = (import.meta as { env?: Record<string, string> }).env?.VITE_FACTION_COMMS_MODEL;
-    if (envModel && envModel.trim()) return envModel.trim();
-  } catch {
-    // No-op when import.meta.env is unavailable.
-  }
-  return DEFAULT_COMMS_MODEL;
-};
 
 const pickReplyField = (value: unknown): string | null => {
   if (!value || typeof value !== 'object') return null;
@@ -104,36 +92,10 @@ export const getFactionChatReply = async (
     ],
   };
 
-  const messages: LlmMessage[] = [
-    {
-      role: 'system',
-      content:
-        'You are a strategic faction diplomat in AGI Race. Output JSON only with a single reply field.',
-    },
-    {
-      role: 'user',
-      content: JSON.stringify(payload),
-    },
-  ];
-
-  try {
-    const raw = await callLlm(messages, {
-      model: readFactionCommsModel(),
-      maxTokens: 180,
-      temperature: 0.6,
-      topP: 0.85,
-      reasoningEffort: 'none',
-      responseFormat: { type: 'json_object' },
-    });
-    if (!raw) return fallbackReply(state, targetFactionId);
-
-    const snippet = extractJsonSnippet(raw, 'object');
-    if (!snippet) return fallbackReply(state, targetFactionId);
-    const parsed = JSON.parse(snippet);
-    const reply = pickReplyField(parsed);
-    const clean = reply ? sanitizeReply(reply) : null;
-    return clean ?? fallbackReply(state, targetFactionId);
-  } catch {
-    return fallbackReply(state, targetFactionId);
-  }
+  // The target faction's own persistent agent answers (operational tier), so it remembers the
+  // conversation and speaks with its persona. Unavailable or unusable replies use the fallback line.
+  const output = await agentComms(targetFactionId, JSON.stringify(payload));
+  const reply = pickReplyField(output);
+  const clean = reply ? sanitizeReply(reply) : null;
+  return clean ?? fallbackReply(state, targetFactionId);
 };

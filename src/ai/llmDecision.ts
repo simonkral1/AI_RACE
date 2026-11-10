@@ -2,12 +2,11 @@ import { ACTION_POINTS_PER_TURN, OPENNESS_MULTIPLIERS, SAFETY_THRESHOLDS } from 
 import { ActionChoice, ActionDefinition, GameState } from '../core/types.js';
 import { ACTIONS } from '../data/actions.js';
 import { FACTION_TEMPLATES } from '../data/factions.js';
-import { callLlm } from './llmClient.js';
-import { extractJsonSnippet } from './llmParsing.js';
 import { agentDecide } from './agentClient.js';
+import { requestWithRepair, type RepairValidation } from './agentRepair.js';
 import { getObservedFaction } from '../core/intelligence.js';
 import { activeAgreements, ensureCampaignState } from '../core/campaign.js';
-import { getActionIssue } from '../core/actionRules.js';
+import { getActionIssue, validateActionPlan } from '../core/actionRules.js';
 
 const TARGET_REQUIRED = new Set([
   'espionage',
@@ -18,27 +17,10 @@ const TARGET_REQUIRED = new Set([
   'strategic_initiative',
 ]);
 const TARGET_LAB_ONLY = new Set(['subsidize', 'regulate', 'executive_order', 'strategic_initiative']);
-const DEFAULT_GAMEMASTER_MODEL = 'google/gemini-3-flash';
-const DEFAULT_GAMEMASTER_TIMEOUT_MS = 20_000;
 
 export type DecisionContext = {
   playerCommsContext?: string;
 };
-
-/**
- * Use the same model config as the gamemaster/narrator
- * This ensures consistent AI behavior across narration and faction decisions
- */
-const readGamemasterModel = (): string => {
-  try {
-    const envModel = (import.meta as { env?: Record<string, string> }).env?.VITE_GAMEMASTER_MODEL;
-    if (envModel && envModel.trim()) return envModel.trim();
-  } catch {
-    // No-op for runtimes without import.meta.env
-  }
-  return DEFAULT_GAMEMASTER_MODEL;
-};
-
 
 const getFactionStrategy = (factionId: string) => {
   const template = FACTION_TEMPLATES.find((item) => item.id === factionId);
@@ -190,6 +172,57 @@ export const normalizeChoices = (
   return trimmed;
 };
 
+/**
+ * Check an agent's raw decision against the engine's legality rules (getActionIssue, and the shared
+ * budget across slots via validateActionPlan). A rejection carries a message fit to send back to the
+ * agent for its one repair round-trip. A valid reply yields the normalised, slot-filled choices.
+ */
+export const validateDecisionReply = (
+  raw: unknown,
+  allowedActions: Set<string>,
+  factionId: string,
+  state: GameState,
+): RepairValidation<ActionChoice[]> => {
+  const list = raw && typeof raw === 'object' ? (raw as { actions?: unknown }).actions : undefined;
+  if (!Array.isArray(list) || list.length === 0) {
+    return { ok: false, message: 'Reply must be {"actions":[{"actionId","openness","targetFactionId?"}]} with at least one action.' };
+  }
+
+  const problems: string[] = [];
+  const choices: ActionChoice[] = [];
+  list.slice(0, ACTION_POINTS_PER_TURN).forEach((item, index) => {
+    const entry = (item && typeof item === 'object' ? item : {}) as {
+      actionId?: unknown; openness?: unknown; targetFactionId?: unknown;
+    };
+    const actionId = String(entry.actionId ?? '').trim();
+    const slot = `Action ${index + 1} (${actionId || 'missing actionId'})`;
+    if (!allowedActions.has(actionId)) {
+      problems.push(`${slot}: not an available action this turn. Available: ${[...allowedActions].join(', ')}.`);
+      return;
+    }
+    const targetFactionId = typeof entry.targetFactionId === 'string' && entry.targetFactionId.trim()
+      ? entry.targetFactionId.trim()
+      : undefined;
+    const choice: ActionChoice = {
+      actionId,
+      openness: entry.openness === 'secret' ? 'secret' : 'open',
+      targetFactionId: TARGET_REQUIRED.has(actionId) ? targetFactionId : undefined,
+    };
+    const issue = getActionIssue(state, factionId, choice, state.turn + 1);
+    if (issue) problems.push(`${slot}: ${issue}`);
+    else choices.push(choice);
+  });
+
+  if (!problems.length) {
+    const planIssue = validateActionPlan(state, factionId, choices);
+    if (planIssue) problems.push(planIssue);
+  }
+  if (problems.length) return { ok: false, message: problems.join('\n') };
+
+  const normalized = normalizeChoices(raw, allowedActions, factionId, state);
+  return normalized.length ? { ok: true, value: normalized } : { ok: false, message: 'No usable actions in the reply.' };
+};
+
 export const decideActionsWithLlm = async (
   state: GameState,
   factionId: string,
@@ -208,46 +241,23 @@ export const decideActionsWithLlm = async (
   });
   const allowedSet = new Set(allowed.map((action) => action.id));
   const prompt = buildPrompt(state, factionId, allowed, context);
-  const gamemasterModel = readGamemasterModel();
 
-  // Primary path: the faction's persistent Claude agent (Sonnet, medium effort)
-  const agentOutput = await agentDecide(factionId, prompt);
-  if (agentOutput) {
-    const normalized = normalizeChoices(agentOutput, allowedSet, factionId, state);
-    if (normalized.length) return normalized;
+  // The faction's persistent Claude agent (operational tier) is the only source. An illegal reply gets
+  // one repair round-trip in the same session. If it is still illegal we keep what normalisation can
+  // salvage rather than discard the turn; if the agent is unavailable the caller falls back (null).
+  let lastRaw: { actions?: unknown } | null = null;
+  const repaired = await requestWithRepair(
+    async (repairPrompt) => {
+      lastRaw = await agentDecide(factionId, repairPrompt ?? prompt);
+      return lastRaw;
+    },
+    (raw) => validateDecisionReply(raw, allowedSet, factionId, state),
+    { tier: 'operational', endpoint: 'agents/decide' },
+  );
+  if (repaired) return repaired;
+  if (lastRaw) {
+    const salvaged = normalizeChoices(lastRaw, allowedSet, factionId, state);
+    if (salvaged.length) return salvaged;
   }
-
-  try {
-    const content = await callLlm(
-      [
-        {
-          role: 'system',
-          content:
-            'You are a faction decision engine for AGI Race. Output JSON only; never narrate, roleplay, or explain.',
-        },
-        {
-          role: 'user',
-          content: prompt,
-        },
-      ],
-      {
-        model: gamemasterModel,
-        maxTokens: 220,
-        temperature: 0.6,
-        topP: 0.8,
-        timeoutMs: DEFAULT_GAMEMASTER_TIMEOUT_MS,
-        reasoningEffort: 'low',
-        responseFormat: { type: 'json_object' },
-      },
-    );
-    if (!content) return null;
-
-    const json = extractJsonSnippet(content, 'object');
-    if (!json) return null;
-    const parsed = JSON.parse(json);
-    const normalized = normalizeChoices(parsed, allowedSet, factionId, state);
-    return normalized.length ? normalized : null;
-  } catch (error) {
-    return null;
-  }
+  return null;
 };

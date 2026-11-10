@@ -7,8 +7,6 @@
     "dev": "vite",
     "dev:cli": "tsx src/cli.ts",
     "sim": "tsx src/cli.ts --sim",
-    "llm-proxy": "tsx server/llmProxy.ts",
-    "llm-proxy:info": "echo 'DEPRECATED (P6.0): GM narration now runs in agent-server via Claude Agent SDK. llm-proxy retained for reference only.'",
     "agent-server": "tsx server/agentServer.ts",
     "build": "vite build",
     "preview": "vite preview",
@@ -42,7 +40,6 @@
     "vitest": "^3.2.4"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.170",
-    "@openrouter/sdk": "^0.8.0"
+    "@anthropic-ai/claude-agent-sdk": "^0.3.322"
   }
 }
