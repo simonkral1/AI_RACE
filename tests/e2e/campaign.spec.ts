@@ -22,7 +22,7 @@ async function openCampaign(page: any): Promise<void> {
   // Clear a previous local campaign before entering deterministic autostart mode.
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
-  await page.goto('/?autostart=1&no_llm=1');
+  await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
   await expect(page.locator('.command-center')).toBeVisible({ timeout: 10000 });
 }
 
@@ -99,7 +99,7 @@ test.describe('Campaign command center', () => {
 
   test('previews and executes a single typed intention without a filler action', async ({ page }) => {
     await mockInterpreter(page, [{ actionId: 'build_compute', openness: 'open' }]);
-    await page.goto('/?autostart=1');
+    await page.goto('/?autostart=1&research_prompt=0');
     await page.locator('.command-center__directive-input').fill('Build one owned compute facility. Keep the rest of the budget uncommitted.');
     await page.locator('.command-center__directive-submit').click();
     await expect.poll(async () => (await gameText(page)).playerOrders?.length).toBe(1);
@@ -141,7 +141,7 @@ test.describe('Campaign command center', () => {
       const interpreting = route.request().url().includes('/gm/interpret-directive');
       await route.fulfill({ json: { content: interpreting && !fail ? JSON.stringify({ orders: [{ actionId: 'research_safety', openness: 'open' }] }) : null, output: null } });
     });
-    await page.goto('/?autostart=1');
+    await page.goto('/?autostart=1&research_prompt=0');
     await page.locator('.command-center__directive-input').fill('Improve safety through open research.');
     await page.locator('.command-center__advance-btn').click();
     await expect.poll(async () => (await gameText(page)).playerOrders?.length).toBe(1);

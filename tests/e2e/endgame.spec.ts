@@ -19,7 +19,7 @@ async function advanceTurn(page: any) {
 // Increase timeout for tests that advance multiple turns (AI processing can be slow)
 test.describe('Endgame Scenarios', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(500);
   });
@@ -201,7 +201,7 @@ test.describe('Long Session Stability', () => {
   test('game remains stable through 10 turns', async ({ page }) => {
     test.setTimeout(180000); // 3 minutes
 
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(500);
 

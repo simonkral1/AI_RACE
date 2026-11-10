@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 async function openMap(page: Page, width = 1440, height = 900): Promise<void> {
   await page.setViewportSize({ width, height });
-  await page.goto('/?autostart=1&no_llm=1');
+  await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
   await expect(page.locator('.world-map--cinematic')).toBeVisible({ timeout: 10000 });
   await expect(page.locator('.world-map__camera-controls')).toBeVisible();
   await page.waitForTimeout(300);

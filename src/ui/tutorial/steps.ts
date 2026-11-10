@@ -43,6 +43,9 @@ const RESEARCH_BUTTON = ['[data-tutorial="research-button"]', '.command-center__
 const RESEARCH_SCREEN_ANCHORS = ['[data-tutorial="research-focus"]', '.rb-status', '.techtree'];
 const PREPARED_MOVES = [
   '[data-tutorial="prepared-moves"]',
+  '.rail-orders__prepared',
+  '.rail-orders__failed',
+  '.rail-orders__thread',
   '.campaign-panel__orders',
   '.command-center__directive-locker',
   '.command-center__directive',
@@ -149,7 +152,7 @@ export const TOUR_STEPS: readonly TutorialStep[] = [
   {
     id: 'orders',
     title: 'Orders',
-    anchors: ['[data-tutorial="orders"]', '.command-center__directive'],
+    anchors: ['[data-tutorial="orders"]', '.command-center__directive-input', '.command-center__directive'],
     body: (ctx) => [
       'Tell your staff what you want in plain language, and an agent turns it into real moves with costs and effects.',
       `The box holds an example for ${identity(ctx).name}, so press Prepare.`,
@@ -194,7 +197,7 @@ export const TOUR_STEPS: readonly TutorialStep[] = [
   {
     id: 'talk',
     title: 'Talk',
-    anchors: ['[data-tutorial="talk-tab"]', '.command-center__action-btn--comms'],
+    anchors: ['[data-tutorial="talk-tab"]', '[data-rail-tab="talk"]', '.command-center__action-btn--comms'],
     body: [
       'You can message any faction, or your advisor, in your own words. Offers and warnings arrive as messages too.',
       'Each reply is written by an agent, so it takes a few seconds.',
@@ -228,9 +231,9 @@ export const TOUR_STEPS: readonly TutorialStep[] = [
   {
     id: 'results',
     title: 'Reading what happened',
-    anchors: ['[data-tutorial="brief-tab"]', '.world-map__console', '.command-center__narrative'],
+    anchors: ['[data-tutorial="brief-tab"]', '[data-rail-tab="brief"]', '.world-map__console', '.command-center__narrative'],
     body: (ctx) =>
-      ctx.has('[data-tutorial="brief-tab"]')
+      ctx.has('[data-tutorial="brief-tab"]') || ctx.has('[data-rail-tab="brief"]')
         ? [
             'Open Brief for your results and what rivals did. The console under the map lists diplomatic traffic, relations and world events.',
           ]

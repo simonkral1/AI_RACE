@@ -146,7 +146,7 @@ test.describe('First-run tutorial', () => {
 
   test('works from the keyboard', async ({ page }) => {
     // Replay on an autostart page: no opening narration, so no late event modal to steal the keys.
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
     await page.evaluate(() => localStorage.clear());
     await page.reload();
     await expect(page.locator('.command-center__advance-btn')).toBeVisible({ timeout: 15000 });
@@ -180,7 +180,7 @@ test.describe('First-run tutorial', () => {
   });
 
   test('does not start under ?autostart=1 or ?tutorial=0', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
     await page.evaluate(() => localStorage.clear());
     await page.reload();
     await expect(page.locator('.command-center__advance-btn')).toBeVisible({ timeout: 15000 });
@@ -194,7 +194,7 @@ test.describe('First-run tutorial', () => {
   });
 
   test('can be replayed from the gear menu, even after finishing', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
     await page.evaluate((k) => localStorage.setItem(k, 'completed'), KEY);
     await page.reload();
     await expect(page.locator('.command-center__advance-btn')).toBeVisible({ timeout: 15000 });

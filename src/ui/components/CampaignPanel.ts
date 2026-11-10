@@ -18,6 +18,7 @@ import { getEconomyForecast, getResearchForecast } from '../../core/forecast.js'
 import { getValidationGain, techTrack } from '../../core/research.js';
 import { getResearchMilestone } from '../../core/researchStrategy.js';
 import { getStartableBets } from '../../core/researchChoice.js';
+import { renderResearchStatus } from '../research/status.js';
 import { isTechAvailableForFaction } from '../../core/techAccess.js';
 import { TECH_TREE } from '../../data/techTree.js';
 import { plural, round, sectionTitle } from '../rail/dom.js';
@@ -180,12 +181,14 @@ const renderTrack = (
   return block;
 };
 
-/** The two research tracks. `#researchStatusSlot` is an empty container another package fills. */
+/** The two research tracks. `#researchStatusSlot` holds the research status widget (current projects, decision badge). */
 export const renderResearchSection = (options: CampaignPanelOptions, callbacks: CampaignPanelCallbacks): HTMLElement => {
   const faction = options.state.factions[options.playerFactionId];
   const section = div({ className: 'rail-research' });
-  section.appendChild(div({ id: 'researchStatusSlot', className: 'rail-research__slot' }));
+  const statusSlot = div({ id: 'researchStatusSlot', className: 'rail-research__slot' });
+  section.appendChild(statusSlot);
   if (!faction) return section;
+  renderResearchStatus(statusSlot, options.state, faction.id);
   const progress = getResearchMilestone(faction);
   section.appendChild(sectionTitle('Research', `${progress.index} of 4 milestones`));
   const meter = div({ className: 'rail-meter', attrs: { role: 'img', 'aria-label': `${progress.label}: ${Math.round(progress.progress * 100)}% complete` } });

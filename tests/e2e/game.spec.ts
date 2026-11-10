@@ -25,7 +25,7 @@ async function startCampaignViaIntro(page: any) {
 
 test.describe('AGI Race Game Flow', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/?no_llm=1&tutorial=0');
+    await page.goto('/?no_llm=1&tutorial=0&research_prompt=0');
   });
 
   test('displays start overlay on load', async ({ page }) => {
@@ -158,7 +158,7 @@ test.describe('AGI Race Game Flow', () => {
   });
 
   test('directive input is functional', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
     await page.waitForTimeout(300);
 
     const directiveInput = page.locator('.command-center__directive-input');
@@ -170,7 +170,7 @@ test.describe('AGI Race Game Flow', () => {
   });
 
   test('directive locks in and input resets for next directive', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
     await page.waitForTimeout(300);
 
     const directiveInput = page.locator('.command-center__directive-input');
@@ -185,7 +185,7 @@ test.describe('AGI Race Game Flow', () => {
   });
 
   test('a sent directive can be edited back into the composer from the reply card', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
     await page.waitForTimeout(300);
 
     const directiveInput = page.locator('.command-center__directive-input');
@@ -200,7 +200,7 @@ test.describe('AGI Race Game Flow', () => {
   });
 
   test('orders conversation replaces the locker and has no interpreted-plan section', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
     await page.waitForTimeout(300);
 
     await expect(page.locator('.rail-orders__thread')).toBeVisible();
@@ -209,7 +209,7 @@ test.describe('AGI Race Game Flow', () => {
   });
 
   test('locks the directive and surfaces interpretation failure before commitment', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
     const directive = 'Build compute infrastructure this quarter.';
     await page.locator('.command-center__directive-input').fill(directive);
     await page.locator('.command-center__directive-submit').click();
@@ -228,7 +228,7 @@ test.describe('AGI Race Game Flow', () => {
   });
 
   test('natural-language directive preserves existing orders when interpretation fails on advance', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
     await page.waitForTimeout(300);
 
     const beforeOrders = await page.evaluate(() => JSON.parse((window as any).render_game_to_text?.() || '{}').playerOrders);
@@ -246,13 +246,13 @@ test.describe('AGI Race Game Flow', () => {
   });
 
   test('dropdown action selector is removed from command center', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
     await page.waitForTimeout(300);
     await expect(page.locator('.command-center .action-selector__select')).toHaveCount(0);
   });
 
   test('action review does not auto-block turn advancement', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
     await page.waitForTimeout(500);
 
     await page.locator('.command-center__advance-btn').click();
@@ -262,7 +262,7 @@ test.describe('AGI Race Game Flow', () => {
   });
 
   test('the Brief opens after a quarter and shows what you did, what rivals did and what needs you', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
     await page.waitForTimeout(500);
 
     await page.locator('.command-center__advance-btn').click();
@@ -294,7 +294,7 @@ test.describe('AGI Race Game Flow', () => {
   });
 
   test('autostart mode works', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
 
     // Overlay should be hidden immediately
     const overlay = page.locator('#startOverlay');
@@ -304,7 +304,7 @@ test.describe('AGI Race Game Flow', () => {
 
 test.describe('Event System', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
   });
 
   test('event system can present modal choices', async ({ page }) => {
@@ -344,7 +344,7 @@ test.describe('Event System', () => {
 
 test.describe('Victory and Defeat', () => {
   test('endgame overlay is hidden initially', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
 
     const endgameOverlay = page.locator('#endgameOverlay');
     await expect(endgameOverlay).toHaveClass(/is-hidden/);
@@ -352,7 +352,7 @@ test.describe('Victory and Defeat', () => {
 
   test('reset button is functional', async ({ page }) => {
     // Start from non-autostart mode
-    await page.goto('/?no_llm=1&tutorial=0');
+    await page.goto('/?no_llm=1&tutorial=0&research_prompt=0');
     await page.waitForTimeout(500);
 
     // Start the game
@@ -375,7 +375,7 @@ test.describe('Victory and Defeat', () => {
 
 test.describe('Comms and Log', () => {
   test('comms log element is present', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
     await page.waitForTimeout(500);
     await page.locator('[data-rail-tab="brief"]').click();
 
@@ -384,7 +384,7 @@ test.describe('Comms and Log', () => {
   });
 
   test('recent actions log element is present', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1');
+    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
     await page.waitForTimeout(500);
     await page.locator('[data-rail-tab="brief"]').click();
     await page.locator('.rail-brief__log > summary').click();

@@ -8,7 +8,7 @@ const openTab = async (page: any, tab: RailTab): Promise<void> => {
   await expect(page.locator(`[data-rail-panel="${tab}"]`)).toBeVisible();
 };
 
-async function openCampaign(page: any, query = 'autostart=1&no_llm=1&tutorial=0'): Promise<void> {
+async function openCampaign(page: any, query = 'autostart=1&no_llm=1&tutorial=0&research_prompt=0'): Promise<void> {
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.goto(`/?${query}`);
@@ -153,7 +153,7 @@ test.describe('Command rail', () => {
   test('Talk: the map Open channel button switches to Talk with that faction selected', async ({ page }) => {
     await openCampaign(page);
     await page.locator('.world-map__marker[data-faction-id="cn_lab"] .world-map__marker-core').click();
-    await page.getByRole('button', { name: 'Open channel' }).click();
+    await page.locator('.world-map__dossier-action-btn--chat').click();
     await expect(page.locator('[data-rail-panel="talk"]')).toBeVisible();
     await expect(page.locator('.rail-contact.is-active')).toHaveAttribute('data-contact-id', 'cn_lab');
     const text = await gameText(page);
@@ -161,7 +161,7 @@ test.describe('Command rail', () => {
     expect(text.factionChat.selectedTargetId).toBe('cn_lab');
   });
 
-  test('Standing: closest victory path with checklist, agreements, economy and an empty research slot', async ({ page }) => {
+  test('Standing: closest victory path with checklist, agreements, economy and the research status', async ({ page }) => {
     await openCampaign(page);
     await openTab(page, 'standing');
     await expect(page.locator('.rail-victory__primary')).toContainText('Closest');
@@ -170,7 +170,8 @@ test.describe('Command rail', () => {
     await expect(page.locator('.rail-economy')).toContainText('Net income');
     const slot = page.locator('#researchStatusSlot');
     await expect(slot).toHaveCount(1);
-    expect(await slot.evaluate((node: HTMLElement) => node.children.length)).toBe(0);
+    // The research status widget is mounted here: current projects and a decision badge.
+    await expect(slot.locator('[data-component="research-status"]')).toBeVisible();
     await expect(page.locator('.campaign-panel__research-select')).toBeVisible();
     await expect(page.locator('.campaign-panel__research-select--safety')).toBeVisible();
   });
