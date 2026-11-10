@@ -273,3 +273,43 @@ Also: the `balanced` policy as US Executive wins by control 100% of the time —
   goals per track); two dead `.tech-tree-modal` selectors remain in `tokens.css` (Z1).
 - Live check 2026-11-10: directive interpretation 9s (reflex), a full quarter with four negotiations, four
   decisions and GM narration 13s, no console errors.
+
+## 11. Simon's feedback after first live test (2026-11-10 evening)
+
+"The tech tree is a bit too complicated. Improve the interface in talking with the AI and interacting with
+the map. Include a tutorial in the interface when it first boots up."
+
+Design response (supersedes section 5 where they differ):
+
+- **Research is a roadmap by default, not a graph (package R1, after E1).** The Research screen opens on two
+  simple lanes. Each lane shows its four milestones as a single track with "you are here", the next
+  milestone, what it needs and roughly when. Under each lane the player picks one of three focus cards
+  (capability: Scaling, Agents, Reasoning; assurance: Interpretability, Alignment, Governance), each saying
+  in one or two plain sentences what it gives. The engine queues technologies along the chosen focus toward
+  the next milestone; the player never has to pick individual technologies. The full graph built in U3
+  stays behind a "Full tree" button for players who want it.
+- **One way to talk to anyone (package U2, after E1).** The command rail becomes four tabs: Orders, Talk,
+  Brief, Standing. Talk is a messenger: contacts row (Advisor plus the four other factions, with sigils and
+  unread dots), a thread with bubbles, a "typing" state while an agent thinks, suggested openers per
+  contact, and proposals from a faction as inline cards with Accept and Decline. Orders uses the same
+  visual language: the directive is the player's bubble and the interpreter's reply is a card listing the
+  prepared moves with cost and effect. The analyst and faction-comms modals go away.
+- **The map is something you act on (package M2, running).** Hover tooltips on factions, assets, regions and
+  arcs; a faction inspector with relationship, agreements and actions (Message, Offer agreement, Target in
+  directive); clickable assets and regions with their own cards and suggested orders; selection dims the
+  rest; camera jump buttons; legend collapsed by default.
+- **First-run tutorial (package T1, running).** A guided first quarter with spotlight steps that wait for the
+  player to do the thing (inspect a faction, set a research focus, write a directive, advance). Skippable,
+  replayable from the gear menu, never auto-starts under `?autostart=1` or `?tutorial=0`. Steps anchor to
+  selectors and skip themselves when an anchor is missing, so they light up as packages land; a content
+  pass follows U2 and R1.
+
+| ID | Package | Owned area | Status |
+|---|---|---|---|
+| M2 | Map interaction | `WorldMapCanvas.ts`, `src/ui/map/`, map CSS | running |
+| T1 | First-run tutorial | `src/ui/tutorial.ts`, tutorial CSS | running |
+| R1 | Research roadmap and focus cards | research screen, focus per track | after E1 |
+| U2 | Command rail: Orders, Talk, Brief, Standing | rail components, chat | after E1 |
+
+Also found in the director's live playtest: a page reload before the first quarter resolves loses the new
+campaign (no autosave yet at turn 0).
