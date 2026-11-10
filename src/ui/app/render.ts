@@ -4,6 +4,7 @@ import { autosave } from '../saveManager.js';
 import { getVisibleLog } from '../../core/intelligence.js';
 import { renderExpandedCommandCenter } from '../components/ExpandedCommandCenter.js';
 import { setResearchTarget } from '../../core/tech.js';
+import { setPosture } from '../../core/posture.js';
 import { renderEventPanel, renderFactions, renderFocusCard, renderHeader, renderLog, renderVictoryTrackerUI, renderWorldMapPanel } from './panels.js';
 import { appendFactionChatMessage, openFactionChatModal, renderCommsPanel } from './factionComms.js';
 import { renderGamemasterPanelUI } from './gamemasterPanel.js';
@@ -121,8 +122,14 @@ export const renderCommandCenter = (): void => {
       onResearchGoal: (techId) => {
         if (app.isAdvancing || app.state.gameOver) return;
         const faction = app.state.factions[app.playerFactionId];
-        if (!techId) faction.researchTarget = undefined;
-        else setResearchTarget(faction, techId);
+        // The tech's track decides which goal it replaces; a default goal always exists, so there is no clearing.
+        if (techId) setResearchTarget(faction, techId);
+        autosave(app.state, { playerFactionId: app.playerFactionId, eventHistory: app.eventHistory });
+        render(app.state);
+      },
+      onPostureChange: (posture) => {
+        if (app.isAdvancing || app.state.gameOver) return;
+        setPosture(app.state, app.playerFactionId, posture);
         autosave(app.state, { playerFactionId: app.playerFactionId, eventHistory: app.eventHistory });
         render(app.state);
       },

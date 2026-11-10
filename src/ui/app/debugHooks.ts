@@ -1,6 +1,7 @@
 import { ensureCampaignState } from '../../core/campaign.js';
 import { getObservedFaction } from '../../core/intelligence.js';
-import { getUnifiedResearchPool } from '../../core/research.js';
+import { getResearchPool } from '../../core/research.js';
+import { getEconomyForecast, getResearchForecast } from '../../core/forecast.js';
 import { round1 } from '../../core/utils.js';
 import { readPlayerOrders } from './directives.js';
 import { getChatHistoryForFaction } from './factionComms.js';
@@ -46,9 +47,15 @@ export const renderGameToText = (): string => {
       player: ensureCampaignState(app.state).factions[app.playerFactionId],
       agreements: ensureCampaignState(app.state).agreements.filter(a => a.proposerId === app.playerFactionId || a.targetId === app.playerFactionId),
       assets: ensureCampaignState(app.state).assets,
-      researchTarget: playerFaction?.researchTarget ?? null,
-      researchPool: playerFaction ? getUnifiedResearchPool(playerFaction) : 0,
+      // The capability track, kept under the old names so existing readers keep working.
+      researchTarget: playerFaction?.researchTargets?.capability ?? playerFaction?.researchTarget ?? null,
+      researchPool: playerFaction ? getResearchPool(playerFaction, 'capability') : 0,
     },
+    posture: playerFaction ? { ...playerFaction.posture } : null,
+    postureBase: playerFaction ? { ...playerFaction.postureBase } : null,
+    researchPools: playerFaction ? { ...playerFaction.researchPools } : null,
+    researchTargets: playerFaction ? { capability: playerFaction.researchTargets?.capability ?? null, safety: playerFaction.researchTargets?.safety ?? null } : null,
+    forecast: playerFaction ? { research: getResearchForecast(app.state, app.playerFactionId), economy: getEconomyForecast(app.state, app.playerFactionId) } : null,
     activeBranch: app.activeBranch,
     selectedTechId: app.selectedTechId,
     globalSafety: round1(app.state.globalSafety),

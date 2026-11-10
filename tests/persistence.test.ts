@@ -242,7 +242,7 @@ describe('round-trip serialization', () => {
     faction.resources.compute = 80;
     faction.capabilityScore = 85;
     faction.safetyScore = 70;
-    faction.research.capabilities = 150;
+    faction.researchPools.capability = 150;
     faction.unlockedTechs.add('advanced_tech_1');
     faction.unlockedTechs.add('advanced_tech_2');
     faction.canDeployAgi = true;
@@ -265,6 +265,7 @@ describe('round-trip serialization', () => {
     expect(restoredFaction.resources.compute).toBe(80);
     expect(restoredFaction.capabilityScore).toBe(85);
     expect(restoredFaction.safetyScore).toBe(70);
+    expect(restoredFaction.researchPools.capability).toBe(150);
     expect(restoredFaction.research.capabilities).toBe(150);
     expect(restoredFaction.unlockedTechs.has('advanced_tech_1')).toBe(true);
     expect(restoredFaction.unlockedTechs.has('advanced_tech_2')).toBe(true);

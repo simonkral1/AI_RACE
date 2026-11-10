@@ -3,6 +3,7 @@ import { decideActionsHeuristic } from '../../src/ai/decideActions.js';
 import { createInitialState } from '../../src/core/state.js';
 import { GameState, FactionState } from '../../src/core/types.js';
 import { SAFETY_THRESHOLDS } from '../../src/core/constants.js';
+import { FACTION_TEMPLATES } from '../../src/data/factions.js';
 import { ensureCampaignState } from '../../src/core/campaign.js';
 
 describe('decideActionsHeuristic', () => {
@@ -56,14 +57,29 @@ describe('decideActionsHeuristic', () => {
       expect(choices.some(c => c.actionId === 'deploy_agi')).toBe(false);
     });
 
-    it('prioritizes safety research when safety score is below threshold', () => {
+    // Premise changed (overhaul R2): research flows from posture every quarter, so the scripted AI only
+    // sprints occasionally. When its launch band is above tolerance it sprints safety on its sprint turns.
+    it('sprints safety research on its turn when the launch band is above tolerance', () => {
       const lab = state.factions['us_lab_a'];
-      lab.safetyScore = SAFETY_THRESHOLDS.faction - 20;
+      lab.canDeployAgi = true;
+      lab.safetyScore = SAFETY_THRESHOLDS.faction - 40;
+      lab.resources.capital = 60;
+      const stagger = FACTION_TEMPLATES.findIndex((template) => template.id === 'us_lab_a');
+      state.turn = (2 - (stagger % 2)) % 2; // (turn + stagger) is even: a safety sprint turn
 
       const choices = decideActionsHeuristic(state, 'us_lab_a', deterministicRng);
-      // With rng=0.5 and openness pref 70, first action should be safety research
-      // (faction-specific ability check: trust=50 < 80, rng=0.5 > 0.4, so skipped)
       expect(choices[0].actionId).toBe('research_safety');
+    });
+
+    it('does not sprint every quarter', () => {
+      const lab = state.factions['us_lab_a'];
+      lab.resources.capital = 60;
+      let sprints = 0;
+      for (let turn = 1; turn <= 6; turn += 1) {
+        state.turn = turn;
+        sprints += decideActionsHeuristic(state, 'us_lab_a', deterministicRng).filter((c) => c.actionId.startsWith('research_')).length;
+      }
+      expect(sprints).toBeLessThanOrEqual(3);
     });
 
     it('deploys products when capital is low', () => {
@@ -224,7 +240,8 @@ describe('decideActionsHeuristic', () => {
       state.factions['us_lab_a'].resources = { capital: 0, compute: 0, cybersecurity: 0, influence: 0, trust: 0 };
       const choices = decideActionsHeuristic(state, 'us_lab_a', deterministicRng);
       expect(choices.length).toBeGreaterThan(0);
-      expect(choices.some(c => c.actionId === 'research_safety')).toBe(true);
+      // Sprints cost capital, so a broke faction cannot plan one.
+      expect(choices.some(c => c.actionId.startsWith('research_'))).toBe(false);
     });
 
     it('handles no valid targets for regulation', () => {

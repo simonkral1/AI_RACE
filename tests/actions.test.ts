@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { BALANCE } from '../src/core/constants.js';
 import { ACTIONS } from '../src/data/actions.js';
 import { ActionDefinition, FactionType } from '../src/core/types.js';
 
@@ -36,16 +37,20 @@ describe('ACTIONS data', () => {
 describe('lab actions', () => {
   const labActions = ACTIONS.filter(a => a.allowedFor.includes('lab'));
 
-  it('labs have research_capabilities action', () => {
+  // Premise changed (overhaul R2): research_capabilities / research_safety are sprints that cost capital and
+  // add a share of the track's quarterly output, so they no longer carry a flat baseResearch value.
+  it('labs have research_capabilities action as a capital-cost sprint', () => {
     const action = labActions.find(a => a.id === 'research_capabilities');
     expect(action).toBeDefined();
-    expect(action!.baseResearch.capabilities).toBeGreaterThan(0);
+    expect(action!.baseResearch).toEqual({});
+    expect(action!.baseResourceDelta.capital).toBe(-BALANCE.research.sprint.capitalCost);
   });
 
-  it('labs have research_safety action', () => {
+  it('labs have research_safety action as a capital-cost sprint', () => {
     const action = labActions.find(a => a.id === 'research_safety');
     expect(action).toBeDefined();
-    expect(action!.baseResearch.safety).toBeGreaterThan(0);
+    expect(action!.baseResearch).toEqual({});
+    expect(action!.baseResourceDelta.capital).toBe(-BALANCE.research.sprint.capitalCost);
   });
 
   it('labs have build_compute action', () => {
@@ -123,11 +128,11 @@ describe('government actions', () => {
 });
 
 describe('action balance', () => {
-  it('research actions have similar base values', () => {
+  it('research sprints cost the same', () => {
     const capRes = ACTIONS.find(a => a.id === 'research_capabilities')!;
     const safetyRes = ACTIONS.find(a => a.id === 'research_safety')!;
 
-    expect(capRes.baseResearch.capabilities).toBe(safetyRes.baseResearch.safety);
+    expect(capRes.baseResourceDelta).toEqual(safetyRes.baseResourceDelta);
   });
 
   it('espionage has high exposure', () => {

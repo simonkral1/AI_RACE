@@ -7,6 +7,7 @@ import { applyEventEffects as applyEventEffectsCore } from '../../core/eventEffe
 import { autosave } from '../saveManager.js';
 import { computeGlobalSafety } from '../../core/stats.js';
 import { decideActions } from '../../ai/decideActions.js';
+import { applyAiPostures } from '../../ai/posturePolicy.js';
 import { generateDialogue } from '../../ai/dialogueAI.js';
 import { generateProactiveComms } from '../../ai/proactiveComms.js';
 import { getAction, resolveTurn } from '../../core/engine.js';
@@ -250,6 +251,8 @@ export const advance = async (): Promise<void> => {
     setTurnAdvanceLoading(true, 'Collecting faction decisions...');
     setWorldMapStatus('Action phase — agents deciding');
     const aiFactionIds = Object.keys(app.state.factions).filter((factionId) => factionId !== app.playerFactionId);
+    // Scripted posture for every non-player faction; the player's own posture was set with the sliders.
+    applyAiPostures(app.state, app.playerFactionId);
     const aiChoices = await Promise.all(
       aiFactionIds.map(async (factionId) => ({
         factionId,

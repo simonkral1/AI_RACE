@@ -1,6 +1,6 @@
 import { TECH_TREE } from '../data/techTree.js';
 import { isTechAvailableForFaction } from './techAccess.js';
-import { BranchId, FactionState, TechNode } from './types.js';
+import { BranchId, FactionState, ResearchTrack, TechNode } from './types.js';
 
 /**
  * The research system deliberately exposes a small, stable set of derived
@@ -201,6 +201,19 @@ export const getDefaultResearchTarget = (faction: FactionState): string | null =
     case 'capabilities': return 'cap_agi_breakthrough';
     default: return null;
   }
+};
+
+/**
+ * Default research goal per track (spec R2). Every faction always has one for each track.
+ * Labs: the AGI breakthrough on the capability track, automated safety research (which pulls in the
+ * transfer techs and evaluations) on the safety track. Governments: a national command program and
+ * the global safety backstop.
+ */
+export const getDefaultTrackTarget = (faction: FactionState, track: ResearchTrack): string | null => {
+  if (faction.type === 'government') {
+    return track === 'capability' ? 'gov_national_command_cognition' : 'gov_global_safety_backstop';
+  }
+  return track === 'capability' ? 'cap_agi_breakthrough' : 'safe_automated_research';
 };
 
 /**

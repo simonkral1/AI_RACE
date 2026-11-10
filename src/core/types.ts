@@ -13,6 +13,13 @@ export type BranchId = 'capabilities' | 'safety' | 'ops' | 'hardPower' | 'policy
 
 export type Openness = 'open' | 'secret';
 
+/** R2: the two research tracks. Branches map to a track via `branchTrack` in research.ts. */
+export type ResearchTrack = 'capability' | 'safety';
+
+/** R1: the three slots of a faction's standing allocation of compute. */
+export type PostureKey = 'capability' | 'safety' | 'products';
+export type Posture = Record<PostureKey, number>;
+
 export interface Resources {
   compute: number;
   cybersecurity: number;
@@ -32,7 +39,17 @@ export interface FactionState {
   safetyScore: number;
   exposure: number;
   unlockedTechs: Set<string>;
+  /**
+   * Legacy per-branch mirror of `researchPools` (capabilities, ops, hardPower = capability pool;
+   * safety, policy = safety pool). Written by research.ts, read only for display and prompts.
+   */
   research: Record<BranchId, number>;
+  /** R2: one pool per research track. The source of truth for research points. */
+  researchPools: Record<ResearchTrack, number>;
+  /** R1: standing allocation of compute, integers summing to 100. */
+  posture: Posture;
+  /** R1: the posture used for the last resolved quarter; the 30-point inertia limit is measured from it. */
+  postureBase: Posture;
   canDeployAgi: boolean;
   // New expanded resources
   /** Public opinion rating (0-100) */
@@ -41,8 +58,11 @@ export interface FactionState {
   securityLevel: number;
   /** National hard-power projection capacity (0-100) */
   hardPower: number;
-  /** Committed research goal and strategic emphasis, persisted across quarters. */
+  /** R2: one research goal per track. Every faction always has a default for each track. */
+  researchTargets: Partial<Record<ResearchTrack, string>>;
+  /** @deprecated Mirror of `researchTargets.capability`, kept for intel reports and older callers. Written by tech.ts only. */
   researchTarget?: string;
+  /** Strategic emphasis, persisted across quarters. */
   researchFocus?: BranchId;
   researchDoctrine?: 'scaling' | 'agents' | 'reasoning';
 }

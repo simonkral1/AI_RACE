@@ -5,8 +5,7 @@ import { chooseWindowMove, decideLaunch } from './launchPolicy.js';
 import { ensureCampaignState, homeGovernment } from '../core/campaign.js';
 import { getActionIssue } from '../core/actionRules.js';
 import { observedCapability } from '../core/intelligence.js';
-import { getResearchPerks, getDefaultResearchTarget } from '../core/researchStrategy.js';
-import { setResearchTarget } from '../core/tech.js';
+import { explainPosture } from './posturePolicy.js';
 import { ActionChoice, ActionDefinition, FactionState, GameState, Openness } from '../core/types.js';
 import { decideActionsWithLlm, type DecisionContext } from './llmDecision.js';
 
@@ -141,7 +140,12 @@ const normalizeChoices = (state: GameState, faction: FactionState, choices: Acti
   return accepted;
 };
 
-const chooseLabResearch = (state: GameState, faction: FactionState, strategy: ReturnType<typeof getStrategy>): ActionChoice => {
+/**
+ * Primary lab move. Research now flows from posture every quarter (see posturePolicy.ts), so sprints are
+ * occasional top-ups (5 capital for 35% of a track's quarterly output) rather than the main source of
+ * research. Returns null when nothing urgent applies and no sprint is due.
+ */
+const chooseLabResearch = (state: GameState, faction: FactionState, strategy: ReturnType<typeof getStrategy>): ActionChoice | null => {
   const campaign = campaignFor(state, faction.id);
   const deficit = safetyDebt(state, faction);
   const safetyDue = hasSafetyPressure(state, faction);
@@ -155,10 +159,8 @@ const chooseLabResearch = (state: GameState, faction: FactionState, strategy: Re
         ? 'agents'
         : 'scaling';
   }
-  // DeepCent's state-infrastructure identity is a capability race with
-  // periodic controls, rather than an all-safety institutional path.
-  const target = faction.researchTarget ?? (faction.id === 'cn_lab' ? 'cap_agi_breakthrough' : getDefaultResearchTarget(faction));
-  if (target && !faction.researchTarget) setResearchTarget(faction, target);
+  const { reasons } = explainPosture(state, faction.id);
+  const needAssurance = reasons.assuranceDrop || reasons.bandAboveTolerance;
 
   // Launch policy (src/ai/launchPolicy.ts): announce or launch only while the persona's launch-risk
   // tolerance holds; otherwise keep doing safety work. announceDeployment schedules launch two turns later.
@@ -166,15 +168,20 @@ const chooseLabResearch = (state: GameState, faction: FactionState, strategy: Re
     if (decideLaunch(state, faction.id).launch && getActionIssue(state, faction.id, action('deploy_agi', 'open'), state.turn + 1) === null) {
       return action('deploy_agi', 'open');
     }
-    if (campaign.safety.stage === 'stable') return action('research_safety', 'open');
   }
   if (campaign.safety.stage === 'crisis' && faction.resources.capital >= 6) return action('contain_incident', 'open');
   if ((campaign.safety.stage === 'warning' || campaign.safety.stage === 'incident') && faction.resources.capital >= 4) return action('investigate_safety', 'open');
   if (deficit >= 25) return action('safety_pause', 'open');
-  if (state.turn === 0 && faction.safetyScore < 70 && strategy.safetyFocus > strategy.riskTolerance) return action('research_safety', 'open');
-  if (faction.id === 'cn_lab' && faction.safetyScore < 75 && state.turn > 0 && state.turn % 3 === 0) return action('research_safety', 'open');
-  if (safetyDue || (state.turn > 0 && state.turn % 5 === 0 && faction.safetyScore < 85)) return action('research_safety', getOpenness(strategy.opennessPreference, () => 0.25));
-  return action('research_capabilities', getOpenness(strategy.opennessPreference, () => 0.25));
+
+  // Occasional sprints, staggered by faction so rivals do not all sprint in the same quarter.
+  const stagger = FACTION_TEMPLATES.findIndex((item) => item.id === faction.id);
+  const slot = (state.turn + stagger) % 3 === 0;
+  if (faction.resources.capital >= 15) {
+    if (needAssurance && (state.turn + stagger) % 2 === 0) return action('research_safety', 'open');
+    if (slot && safetyDue) return action('research_safety', getOpenness(strategy.opennessPreference, () => 0.25));
+    if (slot) return action('research_capabilities', getOpenness(strategy.opennessPreference, () => 0.25));
+  }
+  return null;
 };
 
 const chooseLabSecondary = (state: GameState, faction: FactionState, strategy: ReturnType<typeof getStrategy>, rng: () => number): ActionChoice => {
@@ -231,8 +238,9 @@ export const decideActionsHeuristic = (state: GameState, factionId: string, rng:
   const faction = state.factions[factionId];
   if (!faction) return [];
   const strategy = getStrategy(factionId);
+  const labPrimary = faction.type === 'lab' ? chooseLabResearch(state, faction, strategy) : null;
   const raw = faction.type === 'lab'
-    ? [chooseLabResearch(state, faction, strategy), chooseLabSecondary(state, faction, strategy, rng)]
+    ? [labPrimary ?? chooseLabSecondary(state, faction, strategy, rng), labPrimary ? chooseLabSecondary(state, faction, strategy, rng) : action('policy', 'open')]
     : chooseGovernmentActions(state, faction, rng);
   // Deployment-window moves (R5) take the secondary slot, or the first slot for governments.
   const windowMove = chooseWindowMove(state, factionId);

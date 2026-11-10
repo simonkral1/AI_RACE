@@ -1,5 +1,5 @@
 import { div, el, span, button } from './base.js';
-import type { ActionChoice, ActionDefinition, GameState, FactionState } from '../../core/types.js';
+import type { ActionChoice, ActionDefinition, GameState, FactionState, Posture, PostureKey, ResearchTrack } from '../../core/types.js';
 import {
   AGREEMENT_LABELS,
   AGREEMENT_TERMS,
@@ -8,11 +8,13 @@ import {
   type Agreement,
   type AgreementKind,
 } from '../../core/campaign.js';
-import { getUnifiedResearchPool } from '../../core/research.js';
+import { BALANCE } from '../../core/constants.js';
+import { POSTURE_KEYS, clampPostureShift, ensurePosture, normalizePosture, postureShift } from '../../core/posture.js';
+import { getEconomyForecast, getResearchForecast } from '../../core/forecast.js';
+import { getValidationGain, techTrack } from '../../core/research.js';
 import { getResearchMilestone, getResearchPerks } from '../../core/researchStrategy.js';
 import { isTechAvailableForFaction } from '../../core/techAccess.js';
 import { describeActionPlan } from '../../core/actionRules.js';
-import { getResearchPlan } from '../../core/tech.js';
 import { TECH_TREE } from '../../data/techTree.js';
 
 export type CampaignPanelOptions = {
@@ -27,7 +29,10 @@ export type CampaignPanelOptions = {
 
 export type CampaignPanelCallbacks = {
   onRetryDirective?: () => void;
+  /** A research goal for either track; the tech's track decides which goal it replaces. */
   onResearchGoal?: (techId: string) => void;
+  /** Commit a new posture (already clamped for display; the engine clamps again). */
+  onPostureChange?: (posture: Posture) => void;
   onAgreementOffer?: (targetId: string, kind: AgreementKind) => void;
   onAgreementRespond?: (id: string, accept: boolean) => void;
   onWithdrawDeployment?: () => void;
@@ -109,13 +114,109 @@ const renderOrders = (options: CampaignPanelOptions, callbacks: CampaignPanelCal
   return section;
 };
 
-const renderResearch = (options: CampaignPanelOptions, callbacks: CampaignPanelCallbacks, faction: FactionState): HTMLElement => {
-  const campaign = ensureCampaignState(options.state);
-  const progress = getResearchMilestone(faction);
-  const pool = getUnifiedResearchPool(faction);
+const POSTURE_LABELS: Record<'lab' | 'government', Record<PostureKey, string>> = {
+  lab: { capability: 'Capability', safety: 'Safety', products: 'Products' },
+  government: { capability: 'National program', safety: 'Oversight', products: 'Diplomacy' },
+};
+
+/** Move one slider; the other two share what is left in proportion to their current values. */
+const redistributePosture = (current: Posture, key: PostureKey, value: number): Posture => {
+  const others = POSTURE_KEYS.filter((other) => other !== key);
+  const rest = 100 - value;
+  const sum = others.reduce((total, other) => total + current[other], 0);
+  const next = { ...current, [key]: value } as Posture;
+  for (const other of others) next[other] = sum > 0 ? current[other] / sum * rest : rest / others.length;
+  return normalizePosture(next, current);
+};
+
+const renderPosture = (options: CampaignPanelOptions, callbacks: CampaignPanelCallbacks, faction: FactionState): HTMLElement => {
+  ensurePosture(faction);
+  const labels = POSTURE_LABELS[faction.type];
+  const section = div({ className: 'campaign-panel__posture posture' });
+  const limit = BALANCE.posture.inertia;
+  const headroomOf = (posture: Posture): number => Math.max(0, limit - postureShift(faction.postureBase, posture));
+  const title = createTitle('Posture', 'Standing allocation of compute');
+  section.appendChild(title);
+  const headroom = div({ className: 'posture__headroom' });
+  section.appendChild(headroom);
+  const rows = new Map<PostureKey, { slider: HTMLInputElement; value: HTMLElement }>();
+  let shown: Posture = { ...faction.posture };
+  const paint = (): void => {
+    for (const key of POSTURE_KEYS) {
+      const row = rows.get(key)!;
+      row.slider.value = String(shown[key]);
+      row.value.textContent = `${shown[key]}%`;
+    }
+    headroom.textContent = `Reallocation left this quarter: ${headroomOf(shown)} of ${limit} points`;
+  };
+  for (const key of POSTURE_KEYS) {
+    const slider = el('input', {
+      className: 'posture__slider',
+      dataset: { key },
+      attrs: { type: 'range', min: 0, max: 100, step: 1, 'aria-label': `${labels[key]} share of compute` },
+    }) as HTMLInputElement;
+    slider.disabled = Boolean(options.busy);
+    const value = span({ className: 'posture__value' });
+    rows.set(key, { slider, value });
+    slider.addEventListener('input', () => {
+      shown = clampPostureShift(faction.postureBase, redistributePosture(shown, key, Number(slider.value)));
+      paint();
+    });
+    slider.addEventListener('change', () => callbacks.onPostureChange?.({ ...shown }));
+    section.appendChild(div({ className: 'posture__row', children: [span({ className: 'posture__label', text: labels[key] }), slider, value] }));
+  }
+  paint();
+  section.appendChild(div({
+    className: 'campaign-panel__research-plan',
+    text: faction.type === 'lab'
+      ? 'Capability and safety shares turn free compute into research each quarter; safety output also validates your frontier system (assurance). Products earn capital.'
+      : 'National program and oversight shares turn free compute into research each quarter. Diplomacy earns influence.',
+  }));
+  return section;
+};
+
+const TRACK_LABELS: Record<ResearchTrack, string> = { capability: 'Capability track', safety: 'Safety track' };
+
+const renderTrack = (
+  options: CampaignPanelOptions,
+  callbacks: CampaignPanelCallbacks,
+  faction: FactionState,
+  track: ResearchTrack,
+): HTMLElement => {
+  const forecast = getResearchForecast(options.state, faction.id)[track];
   const targetNodes = TECH_TREE
-    .filter((node) => isTechAvailableForFaction(node, faction) && !faction.unlockedTechs.has(node.id))
+    .filter((node) => isTechAvailableForFaction(node, faction) && !faction.unlockedTechs.has(node.id) && techTrack(node) === track)
     .sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+  const block = div({ className: `campaign-panel__track campaign-panel__track--${track}`, dataset: { track } });
+  block.appendChild(createTitle(TRACK_LABELS[track], `${safeRound(forecast.pool)} RP · +${safeRound(forecast.incomePerQuarter)} per quarter`));
+  const selectClass = track === 'capability'
+    ? 'campaign-panel__select campaign-panel__research-select'
+    : 'campaign-panel__select campaign-panel__research-select--safety';
+  const select = makeSelect(
+    selectClass,
+    targetNodes.map((node) => ({ value: node.id, label: `${node.name} · ${node.cost} RP · ${node.branch}` })),
+    forecast.targetId ?? '',
+    Boolean(options.busy) || targetNodes.length === 0,
+  );
+  select.addEventListener('change', () => callbacks.onResearchGoal?.(select.value));
+  block.appendChild(div({ className: 'campaign-panel__field', children: [span({ text: 'Research goal' }), select] }));
+  const next = forecast.nextTechId ? TECH_TREE.find((node) => node.id === forecast.nextTechId) : undefined;
+  const parts: string[] = [];
+  if (next) parts.push(`Next unlock: ${next.name} · ${forecast.nextTechCost} RP`);
+  if (forecast.targetId) {
+    parts.push(forecast.etaQuarters === null ? 'Goal out of reach at this posture' : `Goal in ${forecast.etaQuarters} quarter${forecast.etaQuarters === 1 ? '' : 's'}`);
+  } else {
+    parts.push('Nothing left to research on this track');
+  }
+  if (track === 'safety' && faction.type === 'lab') {
+    parts.push(`Validation: +${safeRound(getValidationGain(faction, forecast.incomePerQuarter))} assurance per quarter`);
+  }
+  block.appendChild(div({ className: 'campaign-panel__research-plan campaign-panel__track-eta', text: parts.join(' · ') }));
+  return block;
+};
+
+const renderResearch = (options: CampaignPanelOptions, callbacks: CampaignPanelCallbacks, faction: FactionState): HTMLElement => {
+  const progress = getResearchMilestone(faction);
   const section = div({ className: 'campaign-panel__research' });
   section.appendChild(createTitle('Research and objectives', `${progress.index}/4 milestones`));
   section.appendChild(div({ className: 'campaign-panel__milestone', text: `Milestone: ${progress.label} · ${Math.round(progress.progress * 100)}% complete` }));
@@ -124,30 +225,12 @@ const renderResearch = (options: CampaignPanelOptions, callbacks: CampaignPanelC
   section.appendChild(meter);
   const stats = div({ className: 'campaign-panel__stats' });
   stats.append(
-    createStat('Research pool', `${safeRound(pool)} RP`),
     createStat('Focus', faction.researchFocus ?? 'Adaptive'),
     createStat('Phase', campaignPhaseLabel(options.state)),
   );
   section.appendChild(stats);
-  const targetOptions = [
-    { value: '', label: 'Select a research goal' },
-    ...targetNodes.map((node) => ({ value: node.id, label: `${node.name} · ${node.cost} RP · ${node.branch}` })),
-  ];
-  const target = makeSelect('campaign-panel__select campaign-panel__research-select', targetOptions, faction.researchTarget ?? '', Boolean(options.busy));
-  target.addEventListener('change', () => {
-    callbacks.onResearchGoal?.(target.value);
-  });
-  section.appendChild(div({ className: 'campaign-panel__field', children: [span({ text: 'Research goal' }), target] }));
-  const plan = getResearchPlan(faction);
-  if (plan && plan.nextTechId) {
-    const next = TECH_TREE.find((node) => node.id === plan.nextTechId);
-    section.appendChild(div({
-      className: 'campaign-panel__research-plan',
-      text: `Next unlock: ${next?.name ?? plan.nextTechId} · ${plan.nextCost} RP. ${plan.remainingResearch} RP to fund the full target · at least ${Math.max(1, plan.remainingTechs)} quarter${plan.remainingTechs === 1 ? '' : 's'} at one unlock per quarter.`,
-    }));
-  } else {
-    section.appendChild(div({ className: 'campaign-panel__research-plan campaign-panel__research-plan--empty', text: 'No active research goal. Choose a target to show its remaining path and cost.' }));
-  }
+  section.appendChild(renderTrack(options, callbacks, faction, 'capability'));
+  section.appendChild(renderTrack(options, callbacks, faction, 'safety'));
   return section;
 };
 
@@ -164,12 +247,15 @@ const renderEconomy = (
   onWithdrawDeployment?: () => void,
 ): HTMLElement => {
   const campaign = ensureCampaignState(options.state).factions[faction.id];
+  const economy = getEconomyForecast(options.state, faction.id);
   const deployment = campaign.deployment;
   const section = div({ className: 'campaign-panel__economy' });
   section.appendChild(createTitle('Operating position'));
   const stats = div({ className: 'campaign-panel__stats' });
   stats.append(
     createStat('Net income', `${safeRound(campaign.netIncome)} / quarter`),
+    createStat('Free compute', `${safeRound(economy.computeFree)} of ${safeRound(economy.computeTotal)}`),
+    createStat(faction.type === 'government' ? 'Diplomacy yield' : 'Product yield', `${safeRound(economy.productIncome)} ${faction.type === 'government' ? 'influence' : 'capital'} / quarter`),
     createStat('Runway', campaign.runway === null ? 'Positive' : `${campaign.runway} quarters`),
     createStat('Products', String(campaign.products)),
     createStat('Projects', String(campaign.projects.length)),
@@ -318,6 +404,7 @@ export const renderCampaignPanel = (options: CampaignPanelOptions, callbacks: Ca
     return root;
   }
   root.appendChild(renderOrders(options, callbacks, faction));
+  root.appendChild(renderPosture(options, callbacks, faction));
   root.appendChild(collapsibleSection('Research and objectives', renderResearch(options, callbacks, faction)));
   root.appendChild(collapsibleSection('Operating position', renderEconomy(options, faction, callbacks.onWithdrawDeployment)));
   root.appendChild(collapsibleSection('Agreements', renderAgreements(options, callbacks)));
@@ -335,7 +422,7 @@ export const CAMPAIGN_PANEL_STYLES = `
 .campaign-panel__secondary-summary::before { content:'+'; display:inline-block; width:16px; color:var(--accent, #66aaff); }
 .campaign-panel__secondary[open] > .campaign-panel__secondary-summary { border-radius:10px 10px 0 0; border-bottom-color:transparent; }
 .campaign-panel__secondary[open] > .campaign-panel__secondary-summary::before { content:'−'; }
-.campaign-panel__orders, .campaign-panel__research, .campaign-panel__economy, .campaign-panel__agreements { border:1px solid var(--glass-border, var(--line)); background:var(--glass-bg, rgba(13,20,31,.86)); border-radius:12px; padding:12px; color:var(--text, #e9f1fb); }
+.campaign-panel__orders, .campaign-panel__posture, .campaign-panel__research, .campaign-panel__economy, .campaign-panel__agreements { border:1px solid var(--glass-border, var(--line)); background:var(--glass-bg, rgba(13,20,31,.86)); border-radius:12px; padding:12px; color:var(--text, #e9f1fb); }
 .campaign-panel__secondary > .campaign-panel__research, .campaign-panel__secondary > .campaign-panel__economy, .campaign-panel__secondary > .campaign-panel__agreements { border-top-left-radius:0; border-top-right-radius:0; }
 .campaign-panel__title-row { display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin-bottom:9px; }
 .campaign-panel__title { font:600 11px var(--mono, 'IBM Plex Mono', monospace); letter-spacing:.08em; text-transform:uppercase; }
@@ -376,4 +463,10 @@ export const CAMPAIGN_PANEL_STYLES = `
 .campaign-panel__agreement-name { font-size:11px; font-weight:600; }
 .campaign-panel__agreement-terms { color:var(--muted, #98a8bc); font-size:10px; line-height:1.4; }
 .campaign-panel__agreement-controls { display:flex; gap:6px; }
+.posture__row { display:grid; grid-template-columns:minmax(0,92px) minmax(0,1fr) 38px; align-items:center; gap:8px; margin-top:6px; }
+.posture__label { color:var(--muted, #98a8bc); font:9px var(--mono, 'IBM Plex Mono', monospace); letter-spacing:.06em; text-transform:uppercase; }
+.posture__value { text-align:right; font:11px var(--mono, 'IBM Plex Mono', monospace); }
+.posture__slider { width:100%; accent-color:var(--accent, #66aaff); }
+.posture__headroom { color:var(--muted, #98a8bc); font:10px var(--mono, 'IBM Plex Mono', monospace); margin-bottom:2px; }
+.campaign-panel__track { border-top:1px solid var(--glass-border, var(--line)); margin-top:10px; padding-top:10px; }
 `;

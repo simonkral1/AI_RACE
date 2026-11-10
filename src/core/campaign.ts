@@ -4,6 +4,8 @@ import { clamp } from './utils.js';
 import { getResearchMilestone, getResearchPerks } from './researchStrategy.js';
 import { BALANCE } from './constants.js';
 import { getObservedFaction, observedCapability } from './intelligence.js';
+import { getFreeCompute } from './compute.js';
+import { getProductYield } from './posture.js';
 
 export type AgreementKind = 'compute_access' | 'joint_evaluation' | 'deployment_pause';
 export interface Agreement {
@@ -58,6 +60,8 @@ export interface FactionCampaign {
   riskBias: number;
   /** Lab milestones already accounted for by assurance decay. */
   assuranceGeneration: number;
+  /** Research produced this quarter per track (income plus sprints). Validation reads the safety figure. */
+  researchOutput: { capability: number; safety: number };
 }
 export interface CampaignState {
   factions: Record<string, FactionCampaign>;
@@ -99,10 +103,12 @@ export function ensureCampaignState(state: GameState): CampaignState {
       safety: { debt: 0, stage: 'stable', since: state.turn, lastIncidentTurn: -10 }, crisis: null,
       obligationUntil: -1, auditUntil: -1, regulatoryCoverage: {}, lastPublishedTurn: 0, lastIncidentResponse: -1,
       riskBias: 0, assuranceGeneration: milestoneGeneration(state.factions[id]),
+      researchOutput: { capability: 0, safety: 0 },
     };
     // Saves written before the launch-risk model have neither field.
     campaign.factions[id].riskBias ??= 0;
     campaign.factions[id].assuranceGeneration ??= milestoneGeneration(state.factions[id]);
+    campaign.factions[id].researchOutput ??= { capability: 0, safety: 0 };
     campaign.intel[id] ??= {};
   }
   return campaign;
@@ -262,6 +268,28 @@ export function canRegulate(state: GameState, governmentId: string, labId: strin
   return ensureCampaignState(state).assets.some(a => a.kind === 'chips' && a.ownerId === governmentId) && gov.resources.influence >= 70 && gov.hardPower >= 60;
 }
 
+/**
+ * Quarterly capital arithmetic for a faction, shared by `tickEconomy` and the economy forecast.
+ * `atTurn` decides which compute leases still count (leases ending before it have lapsed).
+ */
+export function getEconomyBreakdown(state: GameState, faction: FactionState, atTurn: number = state.turn): {
+  income: number; upkeep: number; agreementUpkeep: number; net: number;
+  product: { resource: 'capital' | 'influence'; amount: number };
+} {
+  const f = ensureCampaignState(state).factions[faction.id];
+  const leases = f.leases.filter(l => l.endTurn >= atTurn);
+  const perks = getResearchPerks(faction);
+  const product = getProductYield(faction, getFreeCompute(state, faction.id), f.products);
+  const income = (faction.type === 'lab'
+    ? 5 + faction.resources.trust * 0.03 + f.products * (3 + marketAccess(state, faction.id)) + perks.automationIncome
+    : 6 + faction.resources.influence * 0.025) + (product.resource === 'capital' ? product.amount : 0);
+  const upkeep = faction.type === 'lab'
+    ? faction.resources.compute * 0.035 / perks.computeEfficiency + faction.resources.cybersecurity * 0.012 + f.products * 0.75 + leases.reduce((n, l) => n + l.upkeep, 0) + perks.inferenceUpkeep + (f.obligationUntil >= atTurn ? 2 : 0)
+    : faction.hardPower * 0.025;
+  const agreementUpkeep = activeAgreements(state, faction.id).reduce((sum, a) => sum + (a.kind === 'deployment_pause' ? 0 : a.kind === 'compute_access' && a.targetId === faction.id ? 3 : 2), 0);
+  return { income, upkeep, agreementUpkeep, net: income - upkeep - agreementUpkeep, product };
+}
+
 export function tickEconomy(state: GameState, faction: FactionState): void {
   const f = ensureCampaignState(state).factions[faction.id];
   for (const project of f.projects.filter(p => p.readyTurn <= state.turn)) {
@@ -271,17 +299,12 @@ export function tickEconomy(state: GameState, faction: FactionState): void {
   f.projects = f.projects.filter(p => p.readyTurn > state.turn);
   for (const lease of f.leases.filter(l => l.endTurn < state.turn)) applyResourceDelta(faction, { compute: -lease.compute });
   f.leases = f.leases.filter(l => l.endTurn >= state.turn);
-  const perks = getResearchPerks(faction);
-  const income = faction.type === 'lab'
-    ? 5 + faction.resources.trust * 0.03 + f.products * (3 + marketAccess(state, faction.id)) + perks.automationIncome
-    : 6 + faction.resources.influence * 0.025;
-  const upkeep = faction.type === 'lab'
-    ? faction.resources.compute * 0.035 / perks.computeEfficiency + faction.resources.cybersecurity * 0.012 + f.products * 0.75 + f.leases.reduce((n, l) => n + l.upkeep, 0) + perks.inferenceUpkeep + (f.obligationUntil >= state.turn ? 2 : 0)
-    : faction.hardPower * 0.025;
-  const agreementUpkeep = activeAgreements(state, faction.id).reduce((sum, a) => sum + (a.kind === 'deployment_pause' ? 0 : a.kind === 'compute_access' && a.targetId === faction.id ? 3 : 2), 0);
-  f.netIncome = Math.round((income - upkeep - agreementUpkeep) * 10) / 10;
+  const { income, upkeep, agreementUpkeep, net, product } = getEconomyBreakdown(state, faction);
+  f.netIncome = Math.round(net * 10) / 10;
   // Treaty payments are deducted by tickAgreements, where defaults are resolved.
   applyResourceDelta(faction, { capital: income - upkeep });
+  // Governments turn the products slot (diplomacy) into influence rather than capital.
+  if (product.resource === 'influence') applyResourceDelta(faction, { influence: product.amount });
   f.runway = f.netIncome < 0 ? Math.floor(Math.max(0, faction.resources.capital - agreementUpkeep) / -f.netIncome) : null;
   if (faction.resources.capital <= 0 && f.netIncome < 0) {
     for (const lease of f.leases) applyResourceDelta(faction, { compute: -lease.compute });

@@ -8,7 +8,7 @@
 import type { EventEffect } from '../data/events.js';
 import type { GameState } from './types.js';
 import { applyResourceDelta, applyScoreDelta, applyStatDelta, computeGlobalSafety } from './stats.js';
-import { addUnifiedResearch } from './research.js';
+import { addResearch, branchTrack } from './research.js';
 import { clamp } from './utils.js';
 
 type GlobalSafetyState = GameState & { globalSafetyModifier?: number };
@@ -68,7 +68,7 @@ export function applyEventEffects(
       case 'research': {
         const faction = state.factions[factionId];
         if (!faction) break;
-        addUnifiedResearch(faction, effect.delta);
+        addResearch(faction, branchTrack(effect.branch), effect.delta);
         break;
       }
       case 'globalSafety': {

@@ -56,6 +56,37 @@ test.describe('Campaign command center', () => {
     expect(autosave).toContain('cap_agi_breakthrough');
   });
 
+  test('posture sliders always sum to 100, respect inertia and persist; both tracks show a goal', async ({ page }) => {
+    await openCampaign(page);
+    const slider = (key: string) => page.locator(`.posture__slider[data-key="${key}"]`);
+    const setSlider = async (key: string, value: number) => {
+      await slider(key).evaluate((node: HTMLInputElement, v: number) => {
+        node.value = String(v);
+        node.dispatchEvent(new Event('input', { bubbles: true }));
+        node.dispatchEvent(new Event('change', { bubbles: true }));
+      }, value);
+    };
+    const posture = async () => (await page.evaluate(() => JSON.parse((window as any).render_game_to_text()))).posture;
+    const before = await posture();
+    expect(before.capability + before.safety + before.products).toBe(100);
+    await setSlider('capability', 100);
+    await expect.poll(async () => (await posture()).capability).toBeGreaterThan(before.capability);
+    const after = await posture();
+    expect(after.capability + after.safety + after.products).toBe(100);
+    expect(Math.max(0, after.capability - before.capability) + Math.max(0, after.safety - before.safety) + Math.max(0, after.products - before.products)).toBeLessThanOrEqual(30);
+    await expect(page.locator('.posture__headroom')).toContainText('of 30 points');
+    const autosave = await page.evaluate(() => localStorage.getItem('agi_race_save_autosave') || '');
+    expect(autosave).toContain(`"capability":${after.capability}`);
+
+    const text = await page.evaluate(() => JSON.parse((window as any).render_game_to_text()));
+    expect(text.researchTargets.capability).toBeTruthy();
+    expect(text.researchTargets.safety).toBeTruthy();
+    expect(text.forecast.research.safety.incomePerQuarter).toBeGreaterThan(0);
+    await page.locator('.campaign-panel__secondary').filter({ has: page.locator('.campaign-panel__research-select') }).locator('summary').click();
+    await page.locator('.campaign-panel__research-select--safety').selectOption('safe_scalable_oversight');
+    await expect.poll(async () => (await gameText(page) as any).researchTargets?.safety).toBe('safe_scalable_oversight');
+  });
+
   test('previews and executes a single typed intention without a filler action', async ({ page }) => {
     await mockInterpreter(page, [{ actionId: 'build_compute', openness: 'open' }]);
     await page.goto('/?autostart=1');

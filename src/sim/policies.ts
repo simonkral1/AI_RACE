@@ -7,18 +7,15 @@
  */
 import { ACTIONS } from '../data/actions.js';
 import { decideActionsHeuristic } from '../ai/decideActions.js';
-import { ACTION_POINTS_PER_TURN, SAFETY_THRESHOLDS } from '../core/constants.js';
+import { choosePosture } from '../ai/posturePolicy.js';
+import { ACTION_POINTS_PER_TURN } from '../core/constants.js';
 import { ensureCampaignState, homeGovernment } from '../core/campaign.js';
 import { getActionIssue } from '../core/actionRules.js';
-import { getDefaultResearchTarget } from '../core/researchStrategy.js';
-import { setResearchTarget } from '../core/tech.js';
-import type { ActionChoice, FactionState, GameState, Openness } from '../core/types.js';
+import { observedCapability } from '../core/intelligence.js';
+import { bandMidpoint, getGeneration, getLaunchRiskBand } from '../core/risk.js';
+import type { ActionChoice, FactionState, GameState, Openness, Posture } from '../core/types.js';
 
-export interface Posture {
-  capability: number;
-  safety: number;
-  products: number;
-}
+export type { Posture };
 
 export interface PolicyResult {
   actions: ActionChoice[];
@@ -107,33 +104,34 @@ class Plan {
   }
 }
 
-/** Give a faction its default research goal when none is set (the heuristic does this itself). */
-const ensureResearchGoal = (faction: FactionState, preferred?: string): void => {
-  try {
-    if (faction.researchTarget) return;
-    // Feature-detect the per-track goals the research-tracks package adds.
-    const tracked = (faction as any).researchTargets;
-    if (tracked && Object.keys(tracked).length > 0) return;
-    if (preferred && faction.type === 'lab' && setResearchTarget(faction, preferred)) return;
-    const target = getDefaultResearchTarget(faction);
-    if (target) setResearchTarget(faction, target);
-  } catch {
-    /* the research API may change under other packages; goal-less is still a valid policy */
-  }
-};
-
 const labs = (state: GameState): FactionState[] => Object.values(state.factions).filter((f) => f.type === 'lab');
 
 /**
- * LAUNCH HOOK. Today a launch is considered safe when the faction and the world
- * clear the safety thresholds. The assurance / launch-risk package replaces this
- * with a band-based test (`getLaunchRisk`); policies only call this function, so
- * it is the single place to update.
+ * Band-based launch test (spec R3). Reads only the displayable launch-risk band, never the true risk.
+ * A launch looks safe when the band's midpoint (or its high end) is under `tolerance` and the lab
+ * has no open safety deficit.
  */
-export const launchLooksSafe = (state: GameState, faction: FactionState): boolean =>
-  faction.safetyScore >= SAFETY_THRESHOLDS.faction &&
-  state.globalSafety >= SAFETY_THRESHOLDS.global &&
-  campaignOf(state, faction.id).safety.debt < 25;
+export const launchLooksSafe = (state: GameState, faction: FactionState, tolerance = 0.10, uses: 'midpoint' | 'high' = 'midpoint'): boolean => {
+  const band = getLaunchRiskBand(state, faction.id);
+  const value = uses === 'high' ? band.high : bandMidpoint(band);
+  return value <= tolerance && campaignOf(state, faction.id).safety.debt < 25;
+};
+
+/** True once launch is near enough that assurance, not capability, is the bottleneck. */
+const launchIsNear = (faction: FactionState): boolean => faction.canDeployAgi || getGeneration(faction) >= 2;
+
+/** Balanced posture: 45/35/20, leaning on safety while the launch band is wide and on capability when behind. */
+export const adaptivePosture = (state: GameState, faction: FactionState): Posture => {
+  if (faction.type === 'government') {
+    return state.globalSafety < 60 ? { capability: 15, safety: 60, products: 25 } : { capability: 25, safety: 45, products: 30 };
+  }
+  const band = getLaunchRiskBand(state, faction.id);
+  const rivals = labs(state).filter((l) => l.id !== faction.id);
+  const bestRival = rivals.reduce((best, l) => Math.max(best, observedCapability(state, faction.id, l.id)), 0);
+  if (launchIsNear(faction) && bandMidpoint(band) > 0.10) return { capability: 30, safety: 55, products: 15 };
+  if (bestRival - faction.capabilityScore >= 15) return { capability: 55, safety: 30, products: 15 };
+  return { capability: 45, safety: 35, products: 20 };
+};
 
 const canDeployNow = (state: GameState, faction: FactionState): boolean =>
   faction.canDeployAgi && issueOf(state, faction.id, act('deploy_agi')) === null;
@@ -145,19 +143,18 @@ const safetyPressure = (state: GameState, faction: FactionState): ActionChoice |
   return null;
 };
 
-export const heuristic: Policy = (state, factionId, rng) => ({ actions: decideActionsHeuristic(state, factionId, rng) });
+/** The scripted AI: its own posture policy plus the heuristic planner. */
+export const heuristic: Policy = (state, factionId, rng) => ({
+  posture: choosePosture(state, factionId),
+  actions: decideActionsHeuristic(state, factionId, rng),
+});
 
 /** No moves at all; default posture and the faction's default research goal. */
-export const passive: Policy = (state, factionId) => {
-  const faction = state.factions[factionId];
-  if (faction) ensureResearchGoal(faction);
-  return { actions: [] };
-};
+export const passive: Policy = () => ({ actions: [] });
 
 export const randomLegal: Policy = (state, factionId, rng) => {
   const faction = state.factions[factionId];
   if (!faction) return { actions: [] };
-  ensureResearchGoal(faction);
   const plan = new Plan(state, faction);
   const legal = enumerateLegalActions(state, factionId);
   for (let attempts = 0; attempts < 20 && !plan.full && legal.length > 0; attempts += 1) {
@@ -169,7 +166,6 @@ export const randomLegal: Policy = (state, factionId, rng) => {
 
 export const rush: Policy = (state, factionId) => {
   const faction = state.factions[factionId];
-  ensureResearchGoal(faction, 'cap_agi_breakthrough');
   const plan = new Plan(state, faction);
   const posture = { capability: 80, safety: 10, products: 10 };
   const campaign = campaignOf(state, factionId);
@@ -193,11 +189,10 @@ export const rush: Policy = (state, factionId) => {
 
 export const safetyFirst: Policy = (state, factionId) => {
   const faction = state.factions[factionId];
-  ensureResearchGoal(faction);
   const plan = new Plan(state, faction);
-  const posture = { capability: 20, safety: 70, products: 10 };
+  const posture = { capability: 35, safety: 50, products: 15 };
   if (faction.type === 'lab') {
-    if (canDeployNow(state, faction) && launchLooksSafe(state, faction)) plan.add(act('deploy_agi'));
+    if (canDeployNow(state, faction) && launchLooksSafe(state, faction, 0.08)) plan.add(act('deploy_agi'));
     const pressure = safetyPressure(state, faction);
     if (pressure) plan.add(pressure);
     // Stay safety-heavy, but keep capability within reach so the lab can still get to AGI.
@@ -221,19 +216,18 @@ export const safetyFirst: Policy = (state, factionId) => {
 
 export const balanced: Policy = (state, factionId) => {
   const faction = state.factions[factionId];
-  ensureResearchGoal(faction);
   const plan = new Plan(state, faction);
-  const posture = { capability: 45, safety: 35, products: 20 };
+  const posture = adaptivePosture(state, faction);
   const campaign = campaignOf(state, factionId);
   if (faction.type === 'lab') {
-    if (canDeployNow(state, faction) && launchLooksSafe(state, faction)) plan.add(act('deploy_agi'));
+    if (canDeployNow(state, faction) && launchLooksSafe(state, faction, 0.12)) plan.add(act('deploy_agi'));
     const pressure = safetyPressure(state, faction);
     if (pressure) plan.add(pressure);
     if (campaign.safety.debt >= 25) plan.addFirst(act('safety_pause'));
     // Keep safety within ~10 of capability; otherwise push the frontier.
     const needSafety =
       faction.safetyScore < faction.capabilityScore - 10 ||
-      (faction.safetyScore < SAFETY_THRESHOLDS.faction - 10 && faction.capabilityScore > 60);
+      (launchIsNear(faction) && !launchLooksSafe(state, faction, 0.12));
     plan.addFirst(needSafety ? act('research_safety') : act('research_capabilities'));
     // Economy: revenue when capital is low, compute when scarce, otherwise publish or lobby.
     plan.addFirst(

@@ -21,6 +21,10 @@ export interface BatchMetrics {
   /** Share of games with no winner at all. */
   noWinnerRate: number;
   catastropheRate: number;
+  /** Share of games with at least one contained launch failure. */
+  containedFailureRate: number;
+  /** Mean contained launch failures per game. */
+  meanContainedFailures: number;
   medianTurns: number | null;
   meanTurns: number;
   /** Mean number of lab capability-leader changes per game. */
@@ -97,6 +101,8 @@ export const summarizeBatch = (records: GameRecord[], factionIds?: string[]): Ba
     winnerCounts,
     noWinnerRate: games ? noWinner / games : 0,
     catastropheRate: games ? (endingCounts.catastrophe ?? 0) / games : 0,
+    containedFailureRate: games ? records.filter((r) => (r.containedFailures ?? 0) > 0).length / games : 0,
+    meanContainedFailures: mean(records.map((r) => r.containedFailures ?? 0)),
     medianTurns: median(records.map((r) => r.turns)),
     meanTurns: mean(records.map((r) => r.turns)),
     meanLeadChanges: mean(records.map((r) => r.leadChanges)),

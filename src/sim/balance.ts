@@ -193,6 +193,7 @@ export const formatReport = (report: BalanceReport): string => {
   lines.push(`  Endings: ${Object.entries(baseline.endingCounts).map(([k, n]) => `${k}=${n}`).join(', ')}`);
   lines.push(`  Winners: ${Object.entries(baseline.winnerCounts).map(([k, n]) => `${k}=${n}`).join(', ')} (no winner ${pct(baseline.noWinnerRate)})`);
   lines.push(`  Median turns ${fixed(baseline.medianTurns)}, mean lead changes ${fixed(baseline.meanLeadChanges, 2)}, pinned share ${pct(baseline.pinnedShare)}`);
+  lines.push(`  Contained launch failures: ${pct(baseline.containedFailureRate)} of games, mean ${fixed(baseline.meanContainedFailures, 2)} per game`);
   lines.push(`  Median AGI unlock turn: ${Object.entries(baseline.medianAgiUnlockTurn).map(([k, n]) => `${k}=${fixed(n)}`).join(', ')}`);
   lines.push('');
   lines.push('Probes: seat win rate / catastrophe rate (rest play heuristic)');
