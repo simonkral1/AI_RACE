@@ -8,6 +8,7 @@
  */
 import type { GameState } from '../../core/types.js';
 import {
+  canRegulate,
   AGREEMENT_LABELS,
   AGREEMENT_TERMS,
   type AgreementKind,
@@ -28,7 +29,7 @@ import { glyphSpec } from './glyphs.js';
 
 export const MAX_GENERATION = 4;
 
-const AGREEMENT_KINDS: AgreementKind[] = ['compute_access', 'joint_evaluation', 'deployment_pause'];
+const AGREEMENT_KINDS: AgreementKind[] = ['compute_access', 'joint_evaluation', 'deployment_pause', 'license'];
 
 // ---------------------------------------------------------------------------
 // Small formatters
@@ -139,6 +140,11 @@ export const legalAgreementKinds = (state: GameState, proposerId: string, target
   if (offersThisTurn >= 2) return [];
   return AGREEMENT_KINDS.filter((kind) => {
     if (kind === 'compute_access' && (proposer.type !== 'government' || target.type !== 'lab')) return false;
+    if (kind === 'license') {
+      // A licence goes from a government to a lab in its jurisdiction, one per lab.
+      if (proposer.type !== 'government' || target.type !== 'lab' || !canRegulate(state, proposerId, targetId)) return false;
+      if (campaign.agreements.some((a) => a.kind === 'license' && a.targetId === targetId && (a.status === 'offered' || a.status === 'active'))) return false;
+    }
     return !campaign.agreements.some(
       (a) => a.kind === kind && pair(a.proposerId, a.targetId) === pair(proposerId, targetId) && (a.status === 'offered' || a.status === 'active'),
     );
@@ -171,6 +177,7 @@ export const agreementDirective = (state: GameState, kind: AgreementKind, target
     compute_access: `Offer ${name} a compute access and audit agreement.`,
     joint_evaluation: `Offer ${name} a joint safety evaluation.`,
     deployment_pause: `Propose a two-quarter deployment pause with ${name}.`,
+    license: `Offer ${name} a licence.`,
   };
   return phrase[kind];
 };
