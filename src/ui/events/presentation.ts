@@ -2,6 +2,7 @@
  * How an event looks: its category band (icon, colour, name) and, when the story is tied to a place or an
  * asset on the map, a location line. Pure helpers, no DOM.
  */
+import { regionLabel } from '../../core/regions.js';
 import type { EventCategory } from '../../data/eventsExpanded.js';
 import type { EventDefinition, EventEffect } from '../../data/events.js';
 import { humanLabel } from '../../core/effectFormatter.js';
@@ -58,6 +59,9 @@ const forWhom = (target: string): string => (target === 'all_labs' ? "every lab'
 interface Part { kind: 'gain' | 'lose' | 'other'; amount: number; label: string; text: string }
 
 const partOf = (effect: EventEffect): Part | null => {
+  if (effect.kind === 'regionGate') {
+    return { kind: 'other', amount: 0, label: '', text: `access to the ${regionLabel(effect.assetId)} market needs ${effect.minAssurance} assurance for ${effect.quarters} quarters` };
+  }
   if (!('delta' in effect) || !effect.delta) return null;
   const delta = effect.delta;
   const amount = Math.abs(delta);
@@ -67,6 +71,10 @@ const partOf = (effect: EventEffect): Part | null => {
       return { kind: 'other', amount, label: '', text: `global safety ${rises} by ${amount}` };
     case 'exposure':
       return { kind: 'other', amount, label: '', text: `your exposure ${rises} by ${amount}` };
+    case 'region': {
+      const toward = effect.bias === 'us' ? 'the US bloc' : effect.bias === 'prc' ? 'the PRC bloc' : 'your bloc';
+      return { kind: 'other', amount, label: '', text: `${regionLabel(effect.assetId)} moves ${amount} ${delta > 0 ? 'toward' : 'away from'} ${toward}` };
+    }
     default: {
       const label = effect.kind === 'score'
         ? (effect.key === 'capabilityScore' ? 'capability' : 'assurance')
