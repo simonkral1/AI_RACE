@@ -303,12 +303,12 @@ Design response (supersedes section 5 where they differ):
 | ID | Package | Owned area | Status |
 |---|---|---|---|
 | M2 | Map interaction | `WorldMapCanvas.ts`, `src/ui/map/`, map CSS | merged c08d506 |
-| T1 | First-run tutorial | `src/ui/tutorial.ts`, tutorial CSS | running |
+| T1 | First-run tutorial | `src/ui/tutorial.ts`, tutorial CSS | merged 542dad9; anchors updated for the rail and research board |
 | R1d | Research bets data and pure rules (not wired) | `src/data/researchBets.ts`, `src/core/researchBets.ts` | merged |
-| R1a | Research bets engine wiring: replaces the old tree in play, choose-research flow, perks, AI choices | research parts of core, AI, sim | running |
-| R1b | Research board and decision prompt | research screen components | running |
-| U2 | Command rail: Orders, Talk, Brief, Standing | rail components, chat | running |
-| G1a | Agent speed and rules alignment: warm sessions, prompts for posture/launch risk/licences, launch decisions on the strategic tier | `server/`, `src/ai/` | running |
+| R1a | Research bets engine wiring: replaces the old tree in play, choose-research flow, perks, AI choices | research parts of core, AI, sim | merged af6a4b0 |
+| R1b | Research board and decision prompt | research screen components | merged 7a1c64b |
+| U2 | Command rail: Orders, Talk, Brief, Standing | rail components, chat | merged 98b2c0f |
+| G1a | Agent speed and rules alignment: warm sessions, prompts for posture/launch risk/licences, launch decisions on the strategic tier | `server/`, `src/ai/` | merged eac2fd1 |
 
 Also found in the director's live playtest: a page reload before the first quarter resolves loses the new
 campaign (no autosave yet at turn 0).
@@ -432,3 +432,29 @@ In `src/core/researchChoice.ts`:
   `onOpenChat` now receives the faction id. Offers from the inspector currently seed a directive because
   `panels.ts` has no direct-offer handler (U2's Talk tab should take `onOfferAgreement`). Region alignment
   shows "Not tracked yet" until W1. Training-run rings exist but the engine has no training runs until E3.
+
+## 14. State after the night merges (2026-11-10, late)
+
+On `overhaul-v2` at 233feb0: everything in section 13 plus M2, T1, R1a, R1b, U2, G1a. 733 unit tests, 101
+browser tests. The game plays on the 47 research bets through the research board; the rail is Orders, Talk,
+Brief, Standing; agents run on warm sessions.
+
+Live check on the shipped build (director, three quarters as OpenBrain): directive interpretation about 1.9s,
+a quarter 4–6s, advisor reply 2.5s, 46 agent calls with no failures, no console errors. Before warm sessions
+the same quarter took one to four minutes under load.
+
+Balance with research bets at spec values (R1a, 100 seeds): catastrophe 11, safe AGI 62, governed transition
+23, dominant 2, control 2; winners Nexus 71, US Executive 19, DeepCent 14, PRC 6, OpenBrain 2. 4 of 10 targets.
+Assurance still climbs to 96–100 by turn 20 (validation refills each dip in one to three quarters). Nexus's
+Agents + Closed loop + Crash program path unlocks AGI two to four quarters before anyone else. A passive
+government still co-wins about 30% through licences.
+
+### Open work
+| ID | Package | Notes |
+|---|---|---|
+| G1b | Agents everywhere a player sees a decision | Player's agreement offers in Talk are answered by a scripted rule after 1.4s, not by the faction's agent; agents cannot choose research (the scripted `researchPolicy` picks for them) and their prompts do not describe bets; failed agent calls still fall back silently in the turn flow and store "[AI Error]" strings; warm-up starts the player's own unused faction process |
+| E3 | Training runs and scarcity | Milestones as runs on the new tree (`getTrainingRunPerks` exists; Verified build's +10 hook must move to run completion; `windowPublicEarlyQuarters` unimplemented); capital and trust still pin at 100 |
+| W1 | Contested regions | `regionDriftTowardBloc` perk stored but unused; map already draws regions and reads `asset.alignment` |
+| U5b/U6 | Endgame, event modal, deployment-window board | Endgame needs governed transition and contained failure framing and a race timeline; window moves (`share_safety`, `injunction`, `sabotage`, `export_controls`) lack target pickers in the interface |
+| E5 | Asymmetry and balance tuning | After E3. Targets in section 6; levers: validation rate, Nexus path speed, licence co-win conditions, OpenBrain's reach |
+| Z1 | Polish | Brief needs a "Give orders" action (the rail opens Brief after each quarter and the composer is on Orders); dead `CompactActionsPanel.ts`; dead selectors in `tokens.css`; map rewrites about 500 DOM attributes a second while idle; no autosave at turn 0; docs; a stale git stash entry `a3-old-split-tag` that only Simon should drop |
