@@ -682,7 +682,6 @@ h1, h2.serif {
   display: flex;
   align-items: baseline;
   gap: 12px;
-  margin-right: auto;
 }
 
 .brand__title {
@@ -696,42 +695,6 @@ h1, h2.serif {
 
 .brand__subtitle {
   display: none;
-}
-
-.topbar__status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-family: var(--mono);
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.6);
-  letter-spacing: 0.02em;
-}
-
-.topbar__status .pill {
-  background: none;
-  border: none;
-  padding: 0;
-  border-radius: 0;
-  font-size: 11px;
-  font-family: var(--mono);
-  color: rgba(255, 255, 255, 0.6);
-}
-
-.topbar__sep {
-  color: rgba(255, 255, 255, 0.2);
-  font-size: 14px;
-  user-select: none;
-}
-
-.pill--safety span {
-  color: #ff6b6b;
-  font-weight: 700;
-}
-
-.pill--tension span {
-  color: #ffd43b;
-  font-weight: 700;
 }
 
 .topbar__actions {
@@ -1867,10 +1830,6 @@ button:focus-visible,
 
   .tech-lane::before {
     display: none;
-  }
-
-  .topbar {
-    grid-template-columns: 1fr;
   }
 
   .topbar__actions {

@@ -1,5 +1,6 @@
 import type { GameState } from './types.js';
 import { ensureCampaignState } from './campaign.js';
+import { getResearchMilestone } from './researchStrategy.js';
 
 const band = (value: number): string => `${Math.min(80, Math.floor(value / 20) * 20)}–${Math.min(100, Math.floor(value / 20) * 20 + 20)}`;
 export function getObservedFaction(state: GameState, observerId: string, targetId: string): {
@@ -34,3 +35,7 @@ export function observedCapability(state: GameState, observerId: string, targetI
 export function getVisibleLog(state: GameState, observerId: string, entries: string[] = state.log): string[] {
   return entries.filter(entry => !state.logVisibility?.[entry] || state.logVisibility[entry].includes(observerId));
 }
+
+/** Milestones a faction has shipped (0-4). Public knowledge: anyone can see which generation a rival has reached. */
+export const getPublicGeneration = (state: GameState, targetId: string): number =>
+  state.factions[targetId] ? getResearchMilestone(state.factions[targetId]).index : 0;
