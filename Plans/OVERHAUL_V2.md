@@ -153,8 +153,12 @@ subscription). No OpenRouter. Tiers, each overridable by env (`AGENT_TIER_<NAME>
 - Tech tree: full-screen, two lanes (capability, safety), pan/zoom, ETA per node at current posture,
   milestone nodes show training-run requirements, no clipped nodes.
 - Endgame: correct win/loss framing, race timeline chart, key decisions recap.
-- New UI code: `src/ui/components/<Name>.ts`; styles in `src/ui/styles/<name>.css`, imported from
-  `src/ui/styles/index.css`. Use `tokens.css` variables. No emojis; icons from `src/ui/icons.ts`.
+- New UI code: `src/ui/components/<Name>.ts`; styles in `src/ui/styles/<name>.css`, imported at the top of
+  the component module that uses them (`import '../styles/<name>.css'`), so packages never share a CSS index
+  file. Use `tokens.css` variables. No emojis; icons from `src/ui/icons.ts`.
+- App wiring lives in `src/ui/app/` (A3): `appState.ts` (the `app` state object and `hooks` registry),
+  `boot.ts`, `turnFlow.ts`, `directives.ts`, `render.ts`, `panels.ts`, `modals.ts`, `actionReview.ts`,
+  `gamemasterPanel.ts`, `factionComms.ts`, `endgame.ts`, `shortcuts.ts`, `debugHooks.ts`. `main.ts` is 7 lines.
 - Selectors that must keep working: `.command-center__advance-btn`, `.command-center__directive-input`,
   `.command-center__directive-submit`, `.world-map__marker[data-faction-id]` (click
   `.world-map__marker-core`), `.world-map__dossier`, `.event-modal__choice`, `#gearMenuBtn`, `#gearReset`,
@@ -171,6 +175,9 @@ subscription). No OpenRouter. Tiers, each overridable by env (`AGENT_TIER_<NAME>
 
 ## 7. Working rules for every package
 
+- First check your base: `git log -1 --format=%h` must show the commit named in your brief. Worktrees have
+  been created from `main` by mistake; if yours differs, run `git reset --hard <that commit>` before reading
+  or changing anything.
 - You are a leaf worker in your own git worktree. Do not spawn agents. Stay inside your owned files; if you
   need a change elsewhere, make the smallest possible one and list it in your report.
 - Setup: `ln -s /Users/simon/Repositories/agi_race/node_modules node_modules` (run `npm install` instead only
@@ -191,8 +198,8 @@ subscription). No OpenRouter. Tiers, each overridable by env (`AGENT_TIER_<NAME>
 | ID | Package | Owned area | Status |
 |---|---|---|---|
 | A1 | Agent tier router, retire OpenRouter, reply validation | `server/`, `src/ai/*Client.ts`, AI call sites | wave 0 |
-| A2 | Balance harness and scripted policies | `src/cli.ts`, `src/sim/`, `tests/sim/` | wave 0 |
-| A3 | Split `src/ui/main.ts` into `src/ui/app/` modules | `src/ui/main.ts`, `src/ui/app/` | wave 0 |
+| A2 | Balance harness and scripted policies | `src/cli.ts`, `src/sim/`, `tests/sim/` | merged 05ef407; baseline 3/10 targets |
+| A3 | Split `src/ui/main.ts` into `src/ui/app/` modules | `src/ui/main.ts`, `src/ui/app/` | merged c5a4396 |
 | A4 | Map panel: political styling, layout, living layers | `WorldMapCanvas.ts`, `src/ui/map/`, map CSS, map section of `index.html` | wave 0 |
 | E2 | Assurance, launch risk, launch resolution | `src/core/risk.ts`, safety/deploy parts of core, `src/ai/launchPolicy.ts` | wave 0 |
 | E1 | Posture and research tracks | research/tech/income parts of core, AI posture | after A3 + E2 |
@@ -201,9 +208,17 @@ subscription). No OpenRouter. Tiers, each overridable by env (`AGENT_TIER_<NAME>
 | E5 | Asymmetry and balance tuning to targets | `BALANCE`, policies | after E1–E4 |
 | U1 | Resource bar and race strip | new components | after A3 + E1 + E2 |
 | U2 | Command rail tabs, posture sliders, chips, quarter report | rail components | after A3 + E1 |
-| U3 | Tech tree full-screen two-lane | tech tree components | after E1 |
+| U3 | Tech tree full-screen two-lane | tech tree components | running (ETA seam swaps to E1 forecast later) |
 | W1 | Contested regions and region events | assets/events in core | after E4 |
-| U5 | Endgame, faction select, onboarding | those components | after E2 |
+| U5a | Faction identity, faction select, intro | `factionIdentity.ts`, `IntroSequence.ts` | running |
+| U5b | Endgame and onboarding | those components | after E2 + U2 |
 | U6 | Event modal, agreements and deployment-window board | those components | after E4 |
 | G1 | Agent experience: no silent substitutes, gm/adjudicate, personas, analyst, latency | agent wiring | after A1 + U2 |
 | Z1 | Polish: component pass, motion, sound, dead code and CSS purge, docs, live games | everything | last |
+
+## 9. Baseline (A2, 50 seeds, rules before E-packages)
+
+Passive win 0% (pass). Largest faction share 70% DeepCent (fail). Smallest lab share 0% OpenBrain (fail).
+Governments 2% (fail). Catastrophe 0% (fail). One ending type (fail). Median length 20 (pass). Lead changes
+1.9 (fail). 86.8% of factions end with a resource pinned at 100 (fail). Balanced beats random 78% (pass).
+Also: the `balanced` policy as US Executive wins by control 100% of the time — a trivial path to close in E4.
