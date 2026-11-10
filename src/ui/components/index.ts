@@ -122,12 +122,9 @@ export {
   type GamemasterModalUpdateOptions,
 } from './GamemasterModal.js';
 
-// Tech Tree Modal
-export {
-  TechTreeModal,
-  type TechTreeModalCallbacks,
-  type TechTreeOpenOptions,
-} from './TechTreeModal.js';
+// Research board and decision prompt
+export { ResearchBoard, type ResearchBoardCallbacks } from './ResearchBoard.js';
+export { showResearchDecision, type ResearchDecisionOptions } from './ResearchDecision.js';
 
 // Expanded Command Center
 export {

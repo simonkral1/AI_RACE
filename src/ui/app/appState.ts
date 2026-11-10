@@ -8,7 +8,7 @@ import { type FactionChatMessage } from '../components/FactionChatModal.js';
 import { type Gamemaster, createGamemaster } from '../../ai/gamemaster.js';
 import { IntroSequence } from '../components/IntroSequence.js';
 import { type NegotiationExchange } from '../../ai/negotiation.js';
-import { TechTreeModal } from '../components/TechTreeModal.js';
+import type { ResearchBoard } from '../components/ResearchBoard.js';
 import { createInitialState } from '../../core/state.js';
 import { mulberry32 } from '../../core/utils.js';
 import { type HudSnapshot, emptySnapshot } from '../hud/adapter.js';
@@ -76,7 +76,7 @@ export interface AppState {
   eventModalInstance: EventModal | null;
   gamemasterModalOverlay: HTMLElement | null;
   factionChatModalOverlay: HTMLElement | null;
-  techTreeModalInstance: TechTreeModal | null;
+  techTreeModalInstance: ResearchBoard | null;
   introSequenceInstance: IntroSequence | null;
   actionReviewModalInstance: ActionReviewModal | null;
   factionChatLoading: boolean;

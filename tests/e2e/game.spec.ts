@@ -148,12 +148,13 @@ test.describe('AGI Race Game Flow', () => {
     await expect(factionStats).toBeVisible();
   });
 
-  test('tech modal opens from command center', async ({ page }) => {
+  test('research board opens from command center', async ({ page }) => {
     await startCampaignViaIntro(page);
     await page.waitForTimeout(500);
 
     await page.locator('.command-center__action-btn--tech').click();
     await expect(page.locator('.techtree')).toBeVisible();
+    await expect(page.locator('.rb-station')).toHaveCount(4);
   });
 
   test('directive input is functional', async ({ page }) => {
