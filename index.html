@@ -41,11 +41,12 @@
       <!-- endgameOverlay: hidden via HTML 'hidden' attribute AND is-hidden class.
            JS removes both when the game ends. A CSS/JS-dead page never reveals this. -->
       <div id="endgameOverlay" class="overlay is-hidden" hidden>
-        <div class="overlay__card overlay__card--endgame">
-          <div id="endgameTitle" class="overlay__title">Campaign Complete</div>
+        <!-- The endgame screen (src/ui/components/EndgameAnalysis.ts) replaces this card's contents. -->
+        <div class="overlay__card overlay__card--endgame eg-card" role="dialog" aria-modal="true" aria-label="Campaign result">
+          <div id="endgameTitle" class="overlay__title">Campaign complete</div>
           <div id="endgameSubtitle" class="overlay__subtitle"></div>
           <div id="endgameMeta" class="overlay__meta"></div>
-          <button id="endgameReset" class="btn">Start New Campaign</button>
+          <button id="endgameReset" class="btn">Start new campaign</button>
         </div>
       </div>
       <header class="topbar">

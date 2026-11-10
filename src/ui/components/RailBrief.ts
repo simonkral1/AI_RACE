@@ -19,6 +19,8 @@ export interface RailBriefOptions {
   /** Visible log lines of the latest quarter, newest last. */
   log: string[];
   reviewCount: number;
+  /** The "Launch window" card (package U6) while any window is open. */
+  windowCard?: HTMLElement | null;
 }
 
 export interface RailBriefCallbacks {
@@ -178,6 +180,7 @@ export const renderBriefTab = (options: RailBriefOptions, callbacks: RailBriefCa
   }
   scroll.append(
     head,
+    ...(options.windowCard ? [options.windowCard] : []),
     renderNarrative(options),
     renderMoves(options),
     renderRivals(options),
