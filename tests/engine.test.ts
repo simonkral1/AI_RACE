@@ -5,6 +5,7 @@ import { SAFETY_THRESHOLDS, ACTION_POINTS_PER_TURN, GOVERNMENT_VICTORY, MAX_TURN
 import { makeGenerationComplete } from './helpers/launch.js';
 import { ActionChoice, GameState } from '../src/core/types.js';
 import { ensureCampaignState } from '../src/core/campaign.js';
+import { getResearchPool, setResearchPool } from '../src/core/research.js';
 
 const seededRng = (seed: number) => {
   let s = seed;
@@ -104,7 +105,7 @@ describe('resolveTurn', () => {
 
       resolveTurn(state, choices, rng);
 
-      expect(state.factions[factionId].research.capabilities).toBeGreaterThan(0);
+      expect(getResearchPool(state.factions[factionId], 'capability')).toBeGreaterThan(0);
     });
 
     it('limits actions to ACTION_POINTS_PER_TURN', () => {
@@ -249,7 +250,10 @@ describe('resolveTurn', () => {
       const attackerId = 'us_lab_a';
       const targetId = 'cn_lab';
 
-      state.factions[targetId].research.capabilities = 50;
+      setResearchPool(state.factions[targetId], 'capability', 50);
+      const control = createInitialState();
+      setResearchPool(control.factions[targetId], 'capability', 50);
+      resolveTurn(control, {}, rng);
 
       const choices: Record<string, ActionChoice[]> = {
         [attackerId]: [
@@ -259,8 +263,9 @@ describe('resolveTurn', () => {
 
       resolveTurn(state, choices, rng);
 
-      // Research should have been stolen
-      expect(state.factions[attackerId].research.capabilities).toBeGreaterThan(0);
+      // Research should have been stolen from the capability pool: more for the attacker, less for the target.
+      expect(getResearchPool(state.factions[attackerId], 'capability')).toBeGreaterThan(getResearchPool(control.factions[attackerId], 'capability'));
+      expect(getResearchPool(state.factions[targetId], 'capability')).toBeLessThan(getResearchPool(control.factions[targetId], 'capability'));
     });
   });
 
@@ -495,7 +500,7 @@ describe('resolveTurn', () => {
       const factionId = 'us_lab_a';
 
       // Give enough research to unlock a tech
-      state.factions[factionId].research.capabilities = 30;
+      setResearchPool(state.factions[factionId], 'capability', 30);
 
       resolveTurn(state, {}, rng);
 

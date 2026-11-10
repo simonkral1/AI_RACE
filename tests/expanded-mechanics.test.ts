@@ -198,23 +198,20 @@ describe('Expanded Actions', () => {
       expect(action!.allowedFor).toContain('lab');
     });
 
+    // Premise changed (overhaul R2): validation raises assurance every quarter, so the safety cost of
+    // accelerating is measured against the same quarter without the action, not against the starting value.
     it('boosts capability but decreases safety', () => {
-      const state = createInitialState();
-      const rng = seededRng(42);
       const factionId = 'us_lab_a';
-      const initialCap = state.factions[factionId].capabilityScore;
-      const initialSafety = state.factions[factionId].safetyScore;
-
-      const choices: Record<string, ActionChoice[]> = {
-        [factionId]: [
-          { actionId: 'accelerate_timeline', openness: 'open' },
-        ],
+      const run = (choices: Record<string, ActionChoice[]>) => {
+        const state = createInitialState();
+        resolveTurn(state, choices, seededRng(42));
+        return state.factions[factionId];
       };
+      const baseline = run({});
+      const accelerated = run({ [factionId]: [{ actionId: 'accelerate_timeline', openness: 'open' }] });
 
-      resolveTurn(state, choices, rng);
-
-      expect(state.factions[factionId].capabilityScore).toBeGreaterThan(initialCap);
-      expect(state.factions[factionId].safetyScore).toBeLessThan(initialSafety);
+      expect(accelerated.capabilityScore).toBeGreaterThan(baseline.capabilityScore);
+      expect(accelerated.safetyScore).toBeLessThan(baseline.safetyScore);
     });
   });
 

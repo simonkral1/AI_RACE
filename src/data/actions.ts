@@ -4,20 +4,23 @@ import { BALANCE } from '../core/constants.js';
 export const ACTIONS: ActionDefinition[] = [
   {
     id: 'research_capabilities',
-    name: 'Capabilities Research',
+    // Sprint (spec R2): pays capital, adds a share of the capability track's quarterly output.
+    // The research itself is applied by the engine (see BALANCE.research.sprint), not through baseResearch.
+    name: 'Capabilities Sprint',
     kind: 'research_capabilities',
     allowedFor: ['lab'],
-    baseResearch: { capabilities: 12 },
-    baseResourceDelta: {},
+    baseResearch: {},
+    baseResourceDelta: { capital: -BALANCE.research.sprint.capitalCost },
     exposure: 1,
   },
   {
     id: 'research_safety',
-    name: 'Safety Research',
+    // Sprint (spec R2): pays capital, adds a share of the safety track's quarterly output. No flat assurance.
+    name: 'Safety Sprint',
     kind: 'research_safety',
     allowedFor: ['lab', 'government'],
-    baseResearch: { safety: 12 },
-    baseResourceDelta: {},
+    baseResearch: {},
+    baseResourceDelta: { capital: -BALANCE.research.sprint.capitalCost },
     exposure: 1,
   },
   {

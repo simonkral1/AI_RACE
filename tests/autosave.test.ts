@@ -64,11 +64,12 @@ const buildMidGameState = (): GameState => {
     player.opsec = 42;
     player.publicOpinion = 67;
     player.securityLevel = 3;
-    player.research.capabilities = 120;
-    player.research.safety = 95;
-    player.research.ops = 45;
-    player.research.hardPower = 20;
-    player.research.policy = 30;
+    // Premise changed (overhaul R2): two research pools replace per-branch values; the legacy
+    // per-branch record only mirrors them.
+    player.researchPools = { capability: 120, safety: 95 };
+    player.posture = { capability: 55, safety: 30, products: 15 };
+    player.postureBase = { capability: 50, safety: 35, products: 15 };
+    player.researchTargets = { capability: 'cap_agi_breakthrough', safety: 'safe_scalable_oversight' };
     player.unlockedTechs.add('interpretability_tools');
     player.unlockedTechs.add('scalable_oversight');
     player.unlockedTechs.add('constitutional_ai');
@@ -128,11 +129,12 @@ describe('P0.2 autosave: serialize/deserialize round-trip', () => {
     expect(player.securityLevel).toBe(3);
 
     // Research pool
+    expect(player.researchPools).toEqual({ capability: 120, safety: 95 });
+    expect(player.posture).toEqual({ capability: 55, safety: 30, products: 15 });
+    expect(player.postureBase).toEqual({ capability: 50, safety: 35, products: 15 });
+    expect(player.researchTargets).toEqual({ capability: 'cap_agi_breakthrough', safety: 'safe_scalable_oversight' });
     expect(player.research.capabilities).toBe(120);
     expect(player.research.safety).toBe(95);
-    expect(player.research.ops).toBe(45);
-    expect(player.research.hardPower).toBe(20);
-    expect(player.research.policy).toBe(30);
 
     // Unlocked techs (must restore as Set)
     expect(player.unlockedTechs).toBeInstanceOf(Set);

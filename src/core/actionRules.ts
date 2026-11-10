@@ -5,6 +5,7 @@ import { formatBand, getLaunchRiskBand } from './risk.js';
 import { computeResearchGain } from './stats.js';
 import { getResearchPerks } from './researchStrategy.js';
 import { BALANCE, OPENNESS_MULTIPLIERS } from './constants.js';
+import { getSprintGain } from './research.js';
 
 const TARGETED = new Set(['espionage', 'subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'form_alliance', 'share_safety', 'injunction', 'sabotage']);
 const LAB_TARGETED = new Set(['subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'share_safety', 'injunction', 'sabotage']);
@@ -55,8 +56,12 @@ export function describeActionPlan(state: GameState, factionId: string, choice: 
   if (!action || !faction) return { name: 'Unavailable action', cost: '', effect: '', risk: '', issue: 'Choose an action.' };
   const cost = Object.entries(action.baseResourceDelta).filter(([, d]) => d! < 0).map(([k, d]) => `${-d!} ${k}`).join(', ') || 'One action slot';
   const research = Object.entries(action.baseResearch).reduce((n, [b, base]) => n + computeResearchGain(faction, b as keyof ActionDefinition['baseResearch'], base! > 0 ? base! * effectBoost : base!) * OPENNESS_MULTIPLIERS[choice.openness].research * (base! > 0 ? getResearchPerks(faction).researchMultiplier : 1), 0);
-  const effects = [research ? `About ${Math.round(research)} RP toward your research plan` : '', ...Object.entries(action.baseResourceDelta).filter(([, d]) => d! > 0).map(([k, d]) => `+${d} ${k}`)];
-  if (action.kind === 'research_safety') effects.push('+3 immediate safety');
+  const effects: string[] = [research ? `About ${Math.round(research)} RP toward your research plan` : '', ...Object.entries(action.baseResourceDelta).filter(([, d]) => d! > 0).map(([k, d]) => `+${d} ${k}`)];
+  if (action.kind === 'research_capabilities' || action.kind === 'research_safety') {
+    const track = action.kind === 'research_safety' ? 'safety' : 'capability';
+    const gain = getSprintGain(state, factionId, track, effectBoost, choice.openness);
+    effects.push(`Sprint: about ${Math.round(gain)} RP into the ${track} track this quarter (${Math.round(BALANCE.research.sprint.share * 100)}% of its quarterly output)${action.kind === 'research_safety' && faction.type === 'lab' ? ', which also counts toward validation' : ''}`);
+  }
   if (action.scoreEffects?.safetyDelta) effects.push(`${action.scoreEffects.safetyDelta > 0 ? '+' : ''}${action.scoreEffects.safetyDelta} safety`);
   if (action.scoreEffects?.capabilityDelta) effects.push(`${action.scoreEffects.capabilityDelta > 0 ? '+' : ''}${action.scoreEffects.capabilityDelta} capability`);
   const specific: Record<string, string> = {
@@ -73,6 +78,7 @@ export function describeActionPlan(state: GameState, factionId: string, choice: 
     regulate: 'Inspection coverage for three quarters; reduce capability growth and improve safety',
     executive_order: 'Enforce a three-quarter inspection order within your jurisdiction',
   };
+  const sprintEffect = effects.find((e) => e.startsWith('Sprint:'));
   let risk = choice.openness === 'secret' ? 'Secrecy erodes reputation and can breach inspection agreements.' : 'Public research can benefit rivals.';
   if (action.id === 'deploy_agi') {
     const band = getLaunchRiskBand(state, factionId);
@@ -80,7 +86,7 @@ export function describeActionPlan(state: GameState, factionId: string, choice: 
   }
   if (action.id === 'sabotage') risk = 'Detection raises tension and costs trust.';
   if (['move_fast', 'accelerate_timeline'].includes(action.id)) risk = 'Raises safety deficit; breaks an active deployment pause.';
-  return { name: action.name, cost, effect: specific[action.id] ?? (effects.filter(Boolean).join('; ') || 'Apply the selected policy.'), risk, issue: getActionIssue(state, factionId, choice, state.turn + 1) };
+  return { name: action.name, cost, effect: specific[action.id] ?? sprintEffect ?? (effects.filter(Boolean).join('; ') || 'Apply the selected policy.'), risk, issue: getActionIssue(state, factionId, choice, state.turn + 1) };
 }
 
 /** Reserve the shared budget in slot order, without executing a forecast. */

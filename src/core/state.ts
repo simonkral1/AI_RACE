@@ -3,6 +3,8 @@ import { TURN_START_QUARTER, TURN_START_YEAR } from './constants.js';
 import { FactionState, GameState } from './types.js';
 import { computeGlobalSafety } from './stats.js';
 import { ensureCampaignState } from './campaign.js';
+import { defaultPostureFor } from './posture.js';
+import { ensureResearchGoals } from './tech.js';
 
 export const createInitialState = (): GameState => {
   const factions: Record<string, FactionState> = {};
@@ -26,12 +28,17 @@ export const createInitialState = (): GameState => {
         hardPower: 0,
         policy: 0,
       },
+      researchPools: { capability: 0, safety: 0 },
+      researchTargets: {},
+      posture: defaultPostureFor(template.id, template.type),
+      postureBase: defaultPostureFor(template.id, template.type),
       canDeployAgi: false,
       // New expanded resources - use template values or defaults
       publicOpinion: template.publicOpinion ?? (template.type === 'government' ? 50 : template.resources.trust),
       securityLevel: template.securityLevel ?? (template.type === 'government' ? 3 : 2),
       hardPower: template.hardPower ?? (template.type === 'government' ? 70 : 25),
     };
+    ensureResearchGoals(factions[template.id]);
   }
 
   const state: GameState = {

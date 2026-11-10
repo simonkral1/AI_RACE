@@ -1,4 +1,6 @@
 import { FactionState, GameState } from './types.js';
+import { ensureResearchState } from './research.js';
+import { ensureResearchGoals, setResearchTarget } from './tech.js';
 
 /**
  * Serializable version of GameState (Sets and Maps converted to arrays)
@@ -131,13 +133,26 @@ export const deserializeState = (json: SerializedGameState): GameState => {
       trust: legacyResources.trust ?? 50,
     };
 
-    factions[id] = {
+    const legacyPools = (serializedFaction as { researchPools?: Partial<FactionState['researchPools']> }).researchPools;
+    // Saves from before research tracks had one shared pool mirrored into every branch: split it 60/40.
+    const migratedPools: FactionState['researchPools'] = legacyPools
+      ? { capability: legacyPools.capability ?? 0, safety: legacyPools.safety ?? 0 }
+      : { capability: researchFallback * 0.6, safety: researchFallback * 0.4 };
+    const legacyTarget = (serializedFaction as { researchTarget?: string }).researchTarget;
+    const restored: FactionState = {
       ...serializedFaction,
       research: migratedResearch,
+      researchPools: migratedPools,
+      researchTargets: serializedFaction.researchTargets ?? {},
       resources: migratedResources,
       hardPower: serializedFaction.hardPower ?? (serializedFaction.type === 'government' ? 70 : 25),
       unlockedTechs: new Set(serializedFaction.unlockedTechs),
     };
+    // Old saves have no posture (defaults are filled in) and one goal (it becomes the capability goal).
+    ensureResearchState(restored);
+    if (!serializedFaction.researchTargets && legacyTarget) setResearchTarget(restored, legacyTarget);
+    ensureResearchGoals(restored);
+    factions[id] = restored;
   }
 
   // Restore Maps from serialized data (arrays of key-value pairs)

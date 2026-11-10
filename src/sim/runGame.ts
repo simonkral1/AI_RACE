@@ -14,6 +14,7 @@ import { resolveTurn } from '../core/engine.js';
 import { createInitialState } from '../core/state.js';
 import { mulberry32 } from '../core/utils.js';
 import type { ActionChoice, GameState } from '../core/types.js';
+import { setPosture } from '../core/posture.js';
 import { heuristic, type Policy, type Posture } from './policies.js';
 
 export interface TurnSnapshot {
@@ -36,6 +37,8 @@ export interface GameRecord {
   finalGlobalSafety: number;
   rejectedActions: number;
   plannedActions: number;
+  /** Launches that failed but were contained (the game went on). */
+  containedFailures: number;
   agiUnlockTurns: Record<string, number>;
   launchTurns: Record<string, number>;
   /** Lab capability leader changes over the game (ties keep the incumbent). */
@@ -96,16 +99,16 @@ export const chooseEvent = (event: EventDefinition, state: GameState, factionId:
 };
 
 /**
- * POSTURE HOOK. The posture mechanic (research tracks) is added by another
- * package. Once `FactionState.posture` exists, apply the policy's request here
- * (e.g. via `setPosture(faction, posture)`); until then the request is ignored.
+ * Apply a policy's posture request. `setPosture` normalises it and enforces the 30-point inertia limit
+ * against last quarter's posture, so a policy cannot swing further than a player could. A policy that
+ * returns no posture (passive, randomLegal) keeps whatever the faction already runs.
  */
 const applyPosture = (state: GameState, factionId: string, posture: Posture | undefined): void => {
-  void state;
-  void factionId;
-  void posture;
-  // if (posture && (state.factions[factionId] as any).posture !== undefined) setPosture(state.factions[factionId], posture);
+  if (posture) setPosture(state, factionId, posture);
 };
+
+/** Matches the event-log line `describeLaunch` writes for a contained launch failure. */
+const CONTAINED_LOG = 'the failure was contained';
 
 const labLeader = (state: GameState, incumbent: string | undefined): string | undefined => {
   const labs = Object.values(state.factions).filter((f) => f.type === 'lab');
@@ -129,6 +132,7 @@ export const runGame = async (options: RunGameOptions): Promise<GameRecord> => {
   let maxCapabilityAt8 = 0;
   let maxCapability = 0;
   let plannedActions = 0;
+  let containedFailures = 0;
   let leadChanges = 0;
   let leader = labLeader(state, undefined);
   const agiUnlockTurns: Record<string, number> = {};
@@ -150,7 +154,9 @@ export const runGame = async (options: RunGameOptions): Promise<GameRecord> => {
       choices[factionId] = result.actions;
     }
     plannedActions += Object.values(choices).reduce((sum, plan) => sum + plan.length, 0);
+    const logStart = state.log.length;
     resolveTurn(state, choices, rng);
+    containedFailures += state.log.slice(logStart).filter((entry) => entry.includes(CONTAINED_LOG)).length;
 
     for (const faction of Object.values(state.factions)) {
       if (faction.canDeployAgi && !hadAgi[faction.id]) agiUnlockTurns[faction.id] = state.turn;
@@ -193,6 +199,7 @@ export const runGame = async (options: RunGameOptions): Promise<GameRecord> => {
     finalGlobalSafety: state.globalSafety,
     rejectedActions: getDecisionDiagnostics().rejectedActions,
     plannedActions,
+    containedFailures,
     agiUnlockTurns,
     launchTurns,
     leadChanges,

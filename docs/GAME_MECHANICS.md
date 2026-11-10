@@ -59,7 +59,15 @@ Launch Revenue Product costs 8 capital up front, adds trust, and counts toward t
 
 ### Research and technology
 
-Research is one shared pool per faction. Actions generate research in a branch, and a selected research goal determines which prerequisite is pursued next. Technology costs research points, requires its prerequisites, and normally unlocks at most one technology per faction per quarter.
+### Posture and research tracks
+
+Each faction runs a standing posture: three integer shares summing to 100 (capability, safety, products). For labs these are frontier research, assurance research and product serving; governments reuse them as national program, oversight and diplomacy (which pays influence). At most 30 points can be reallocated per quarter, measured against the posture that ran last quarter. Defaults: OpenBrain 50/35/15, Nexus 60/15/25, DeepCent 65/20/15, US Executive 20/45/35, PRC Executive 40/25/35.
+
+Research comes only from posture. Each quarter a faction produces `(8 + free compute x 0.9) x research multiplier` (x0.8 in a crisis); the capability and safety shares go into two pools. The capability track covers the capabilities, operations and hard-power branches; the safety track covers safety and policy. Each track has one research goal, always set (a default exists for every faction, the player included). Technology costs points from its track's pool, needs its prerequisites, and at most one technology per track unlocks automatically each quarter. The products share pays capital (influence for governments): `free compute x share x 0.10 x (1 + 0.25 x products)`.
+
+Validation: each quarter a lab's assurance rises by `safety output x 0.6 x (1 - assurance/100) / (1 + 0.4 x generation)`. It is not paid from the pool, is slower when assurance is already high and at later generations, and is the main source of assurance. Governments get no validation.
+
+Capabilities Sprint and Safety Sprint cost 5 capital and add 35% of that track's quarterly output this quarter (open sprints are scaled by the usual 0.9 openness factor, secret ones by 1.1). A safety sprint also counts toward validation. Open sprints diffuse a share to rivals' pool on the same track.
 
 The five branches are capabilities, safety, operations, policy, and government hard power. Capability milestones lead from Foundation Model through Reliable Agent and Automated AI Research to the deployment-ready AGI breakthrough. Government milestones build evaluation authority, incident reporting, treaty verification, and a global safety backstop.
 

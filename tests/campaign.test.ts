@@ -8,6 +8,8 @@ import { computeGlobalSafety, computeResearchGain } from '../src/core/stats.js';
 import { serializeState, deserializeState } from '../src/core/persistence.js';
 import { selectCampaignEvent, resolveCampaignEvent } from '../src/core/campaignEvents.js';
 import { mulberry32 } from '../src/core/utils.js';
+import { setResearchPool } from '../src/core/research.js';
+import { setResearchTarget } from '../src/core/tech.js';
 import { makeGenerationComplete } from './helpers/launch.js';
 
 describe('campaign commitments', () => {
@@ -117,14 +119,16 @@ describe('campaign commitments', () => {
 
   it('preserves commitments, victory countdowns and pending events through save/load', () => {
     const s = createInitialState();
-    s.factions.us_lab_a.researchTarget = 'cap_agi_breakthrough';
+    setResearchTarget(s.factions.us_lab_a, 'cap_ai_researcher');
+    setResearchTarget(s.factions.us_lab_a, 'safe_scalable_oversight');
     s.victoryWatch = { factionId: 'us_gov', type: 'alliance', turns: 1 };
     proposeAgreement(s, 'us_gov', 'us_lab_a', 'compute_access');
     const event = selectCampaignEvent(s, 'us_lab_a', () => 0)!;
     const loaded = deserializeState(serializeState(s));
     expect(loaded.campaign).toEqual(s.campaign);
     expect(loaded.victoryWatch).toEqual(s.victoryWatch);
-    expect(loaded.factions.us_lab_a.researchTarget).toBe('cap_agi_breakthrough');
+    expect(loaded.factions.us_lab_a.researchTargets).toEqual({ capability: 'cap_ai_researcher', safety: 'safe_scalable_oversight' });
+    expect(loaded.factions.us_lab_a.researchTarget).toBe('cap_ai_researcher');
     expect(selectCampaignEvent(loaded, 'us_lab_a', () => 0.99)?.id).toBe(event.id);
     resolveCampaignEvent(loaded, event, event.choices[0], 'us_lab_a');
     expect(loaded.eventState?.pending?.us_lab_a).toBeUndefined();
@@ -155,16 +159,21 @@ describe('campaign commitments', () => {
     expect(getVisibleLog(loaded, 'cn_lab').some(entry => entry.includes('obtained verified intelligence'))).toBe(false);
   });
 
-  it('completes an explicit player goal without automatically choosing another', () => {
+  // Premise changed (overhaul R2): every faction, the player included, always has a goal per track, so
+  // completing a goal falls back to the default goal instead of leaving the track idle; and at most one
+  // automatic unlock happens per track per quarter.
+  it('completes an explicit player goal and falls back to the default goal', () => {
     const s = createInitialState(), f = s.factions.us_lab_a;
-    f.researchTarget = 'cap_foundation_model';
-    for (const branch of Object.keys(f.research)) f.research[branch as keyof typeof f.research] = 200;
+    setResearchTarget(f, 'cap_foundation_model');
+    setResearchPool(f, 'capability', 200);
     resolveTurn(s, {}, mulberry32(42), f.id);
     expect(f.unlockedTechs.has('cap_foundation_model')).toBe(true);
-    expect(f.researchTarget).toBeUndefined();
+    expect(f.researchTargets.capability).toBe('cap_agi_breakthrough');
     const completed = f.unlockedTechs.size;
     resolveTurn(s, {}, mulberry32(43), f.id);
-    expect(f.unlockedTechs.size).toBe(completed);
+    // One capability and at most one safety unlock per quarter.
+    expect(f.unlockedTechs.size).toBeGreaterThan(completed);
+    expect(f.unlockedTechs.size - completed).toBeLessThanOrEqual(2);
   });
 
   it('gives every simultaneous safe launcher initiative across different seeds', () => {

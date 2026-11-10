@@ -89,6 +89,7 @@ export interface ExpandedCommandCenterCallbacks {
   onDirectiveChange?: (text: string) => void;
   onRetryDirective?: () => void;
   onResearchGoal?: (techId: string) => void;
+  onPostureChange?: (posture: import('../../core/types.js').Posture) => void;
   onAgreementOffer?: (targetId: string, kind: AgreementKind) => void;
   onAgreementRespond?: (id: string, accept: boolean) => void;
   onWithdrawDeployment?: () => void;
@@ -1086,6 +1087,7 @@ export function renderExpandedCommandCenter(
   }, {
     onRetryDirective: callbacks.onRetryDirective,
     onResearchGoal: callbacks.onResearchGoal,
+    onPostureChange: callbacks.onPostureChange,
     onAgreementOffer: callbacks.onAgreementOffer,
     onAgreementRespond: callbacks.onAgreementRespond,
     onWithdrawDeployment: callbacks.onWithdrawDeployment,

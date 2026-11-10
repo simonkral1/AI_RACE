@@ -134,4 +134,59 @@ export const BALANCE = {
       publicationSpilloverCap: 1,
     },
   },
+  /** R1: posture, the standing allocation of compute (package E1). Integers summing to 100. */
+  posture: {
+    /** Starting posture per faction: capability / safety / products. */
+    defaults: {
+      us_lab_a: { capability: 50, safety: 35, products: 15 },
+      us_lab_b: { capability: 60, safety: 15, products: 25 },
+      cn_lab: { capability: 65, safety: 20, products: 15 },
+      us_gov: { capability: 20, safety: 45, products: 35 },
+      cn_gov: { capability: 40, safety: 25, products: 35 },
+    } as Record<string, { capability: number; safety: number; products: number }>,
+    /** Used for a faction id with no entry above (custom or legacy factions). */
+    fallbackLab: { capability: 50, safety: 30, products: 20 },
+    fallbackGovernment: { capability: 30, safety: 35, products: 35 },
+    /** At most this many points may be reallocated per quarter (sum of increases). */
+    inertia: 30,
+  },
+  /** R2: research tracks, validation and sprints (package E1). */
+  research: {
+    /** Quarterly output R = (base + freeCompute * perCompute) * researchMultiplier * (crisis ? crisisMultiplier : 1). */
+    base: 8,
+    perCompute: 0.9,
+    crisisMultiplier: 0.8,
+    /** Products share: freeCompute * share * perCompute * (1 + productBonus * products); capital for labs, influence for governments. */
+    products: {
+      labYield: 0.10,
+      governmentYield: 0.04,
+      productBonus: 0.25,
+    },
+    /** Validation (labs): V = safetyOutput * perOutput * (1 - assurance / 100) / (1 + generationDrag * generation). */
+    validation: {
+      perOutput: 0.6,
+      generationDrag: 0.4,
+    },
+    /** research_capabilities / research_safety: pay capital, add a share of that track's quarterly output. */
+    sprint: {
+      capitalCost: 5,
+      share: 0.35,
+    },
+    /** Automatic purchases per track per quarter. */
+    autoUnlocksPerTrack: 1,
+    /** Forecast horizon: ETAs beyond this many quarters are reported as null. */
+    etaHorizon: 99,
+    /** Scripted-AI posture policy (src/ai/posturePolicy.ts). */
+    ai: {
+      /** Points shifted toward safety after a milestone drops assurance, and while the launch band is above tolerance. */
+      assuranceShift: 15,
+      bandShift: 15,
+      /** Points shifted toward capability when this far behind the best rival (capability score). */
+      behindGap: 15,
+      behindShift: 12,
+      /** Products share is cut to this floor when capital is healthy enough to spare it. */
+      productsFloor: 10,
+      richCapital: 70,
+    },
+  },
 };

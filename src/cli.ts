@@ -1,4 +1,5 @@
 import { decideActions } from './ai/decideActions.js';
+import { choosePosture } from './ai/posturePolicy.js';
 import { round1 } from './core/utils.js';
 import { mean, median, winnersOf } from './sim/metrics.js';
 import { runGame, type GameRecord } from './sim/runGame.js';
@@ -18,7 +19,7 @@ const seed = Number(getArgValue('--seed', '42')) || 42;
 const runs = Math.max(1, Math.floor(Number(getArgValue('--runs', '1')) || 1));
 const showLog = args.includes('--log');
 
-const livePolicy: Policy = async (state, factionId, rng) => ({ actions: await decideActions(state, factionId, rng) });
+const livePolicy: Policy = async (state, factionId, rng) => ({ posture: choosePosture(state, factionId), actions: await decideActions(state, factionId, rng) });
 
 const runOne = (runSeed: number): Promise<GameRecord> =>
   runGame({
@@ -37,6 +38,7 @@ const printSingle = (result: GameRecord): void => {
   }
   console.log(`Global Safety: ${round1(result.finalGlobalSafety)}`);
   console.log(`Outcome: ${result.outcome}${result.winnerId ? ` (${state.factions[result.winnerId]?.name ?? result.winnerId})` : ''}`);
+  console.log(`Contained launch failures: ${result.containedFailures}`);
   console.log(`Rejected planned actions: ${result.rejectedActions}/${result.plannedActions} (${round1(result.rejectedActions / Math.max(1, result.plannedActions) * 100)}%)`);
 };
 
@@ -69,6 +71,8 @@ const run = async (): Promise<void> => {
   }]));
   console.log(`--- Aggregate (${runs} runs, seeds ${seed}-${seed + runs - 1}) ---`);
   console.log(`Outcomes: ${Array.from(counts.entries()).map(([key, value]) => `${key}=${value}`).join(', ')}`);
+  const containedGames = results.filter((result) => result.containedFailures > 0).length;
+  console.log(`Contained launch failures: ${results.reduce((sum, result) => sum + result.containedFailures, 0)} in ${containedGames}/${runs} games; catastrophes ${counts.get('catastrophe') ?? 0}/${runs}`);
   console.log(`Mean turns: ${round1(mean(results.map((result) => result.turns)))}`);
   console.log(`Mean final global safety: ${round1(mean(results.map((result) => result.finalGlobalSafety)))}`);
   console.log(`Mean max capability: ${round1(mean(results.map((result) => result.maxCapability)))}`);
