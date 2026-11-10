@@ -18,6 +18,8 @@ export interface ProjectInfo {
   cost: number;
   progress: number;
   etaQuarters: number | null;
+  /** A lab milestone whose pool is covered: the training run (R4). `text` is ready to show. */
+  run?: { text: string; phase: 'running' | 'starting' | 'waiting' } | null;
 }
 
 export interface TrackStatus {
@@ -64,6 +66,8 @@ export interface OptionView {
   canChoose: boolean;
   /** Quarters to finish if started now at current income; null when income is zero. */
   eta: number | null;
+  /** Training run line for a milestone being built: "Training run: 2 quarters left, 25 compute locked" or "Waiting for 55 free compute (you have 48)". */
+  runText: string | null;
   /** Fork options only: the other options this one closes. */
   closes: string[];
   /** Plain statement of what choosing commits the player to. */
@@ -119,7 +123,7 @@ export interface TrackView {
   label: string;
   pool: number;
   income: number;
-  project: { option: OptionView; progress: number; cost: number; eta: number | null; cancellable: boolean } | null;
+  project: { option: OptionView; progress: number; cost: number; eta: number | null; cancellable: boolean; runText: string | null } | null;
   /** Something could be started on this track right now. */
   decisionNeeded: boolean;
 }
@@ -250,6 +254,7 @@ export function buildBoardModel(input: BoardInput): BoardModel {
       busyWith,
       canChoose: state === 'available' && !project,
       eta: etaFor(bet.cost, status[bet.track]),
+      runText: project?.betId === bet.id ? project.run?.text ?? null : null,
       closes,
       commitment,
       rivals: (input.rivals ?? [])
@@ -332,7 +337,7 @@ export function buildBoardModel(input: BoardInput): BoardModel {
       label: trackLabel(type, t),
       pool: status[t].pool,
       income: status[t].income,
-      project: p && o ? { option: o, progress: p.progress, cost: p.cost, eta: p.etaQuarters, cancellable: o.kind === 'bet' || o.kind === 'project' } : null,
+      project: p && o ? { option: o, progress: p.progress, cost: p.cost, eta: p.etaQuarters, cancellable: o.kind === 'bet' || o.kind === 'project', runText: p.run?.text ?? null } : null,
       decisionNeeded,
     };
   }

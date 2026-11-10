@@ -4,6 +4,7 @@ import { addResearch, branchTrack, ensureResearchState, getOpennessResearchMulti
 import { computeGlobalSafety, applyResourceDelta, applyScoreDelta, applyStatDelta, computeResearchGain } from './stats.js';
 import { ensureResearchGoals } from './tech.js';
 import { completeDueProjects } from './researchChoice.js';
+import { advanceTrainingRuns } from './trainingRuns.js';
 import { getResearchPerks } from './researchStrategy.js';
 import { getBet } from './researchBets.js';
 import { getActionIssue } from './actionRules.js';
@@ -758,7 +759,7 @@ export const resolveTurn = (
   }
 
   for (const faction of Object.values(state.factions)) {
-    const unlocked = completeDueProjects(state, faction);
+    const unlocked = [...completeDueProjects(state, faction), ...advanceTrainingRuns(state, faction)];
     if (unlocked.length) ensureCampaignState(state).factions[faction.id].lastResearchPurchaseTurn = state.turn;
     for (const techId of unlocked) {
       const entry = `${faction.name} completed ${getBet(techId)?.name ?? techId}.`;

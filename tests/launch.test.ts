@@ -5,7 +5,7 @@ import { resolveSabotage, resolveTurn } from '../src/core/engine.js';
 import { changeBilateralTrust, ensureCampaignState, recordIntelligence } from '../src/core/campaign.js';
 import { getActionIssue } from '../src/core/actionRules.js';
 import { getLaunchRisk, getObservedLaunchRisk } from '../src/core/risk.js';
-import { BALANCE } from '../src/core/constants.js';
+import { BALANCE, OPENNESS_MULTIPLIERS } from '../src/core/constants.js';
 import { chooseWindowMove, decideLaunch } from '../src/ai/launchPolicy.js';
 import { decideActionsHeuristic } from '../src/ai/decideActions.js';
 import type { ActionChoice, GameState } from '../src/core/types.js';
@@ -49,7 +49,11 @@ describe('launch resolution in the engine', () => {
     lab.unlockedTechs.add('safe_evals_1'); // foreign-market eligibility: markets beyond home need Evaluations I
     for (const id of ['us_lab_b', 'cn_lab']) trusted.factions[id].capabilityScore = 80;
     ensureCampaignState(trusted).factions.us_lab_a.products = 3;
-    resolveTurn(trusted, LAUNCH, () => 0.99);
+    // Premise changed (scarcity): trust now erodes toward its anchor each quarter, so a lab must keep earning it. This test
+    // is about the classification, not the drift, so the lab is given the trust it would have kept earning.
+    const drift = BALANCE.economy.trustDrift;
+    BALANCE.economy.trustDrift = 0;
+    try { resolveTurn(trusted, LAUNCH, () => 0.99); } finally { BALANCE.economy.trustDrift = drift; }
     expect(trusted.winnerId).toBe('us_lab_a');
     expect(trusted.victoryType).toBe('public_trust');
   });
@@ -83,8 +87,8 @@ describe('launch resolution in the engine', () => {
     expect(hit.winnerId).toBeUndefined();
     const a = hit.factions.us_lab_a, b = baseline.factions.us_lab_a;
     expect(a.capabilityScore - b.capabilityScore).toBeCloseTo(-10);
-    // The launching action is public, which carries its usual +2 trust, so -25 shows as -23 here.
-    expect(a.resources.trust - b.resources.trust).toBeCloseTo(-25 + 2);
+    // The launching action is public, which carries its usual open-action trust, so -25 shows as -24 here.
+    expect(a.resources.trust - b.resources.trust).toBeCloseTo(-25 + OPENNESS_MULTIPLIERS.open.trustDelta);
     expect(a.resources.capital - b.resources.capital).toBeCloseTo(-20);
     expect(hit.campaign!.factions.us_lab_a.deployment).toBeNull();
     expect(hit.campaign!.factions.us_lab_a.cooldowns.deploy_agi).toBe(hit.turn + 4);

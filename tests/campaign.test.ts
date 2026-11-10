@@ -167,7 +167,8 @@ describe('campaign commitments', () => {
     const s = createInitialState(), f = s.factions.us_lab_a;
     setResearchTarget(f, 'cap_foundation_model');
     setResearchPool(f, 'capability', 200);
-    resolveTurn(s, {}, mulberry32(42), f.id);
+    resolveTurn(s, {}, mulberry32(42), f.id); // the training run starts (R4)
+    resolveTurn(s, {}, mulberry32(44), f.id); // and completes one quarter later
     expect(f.unlockedTechs.has('cap_foundation_model')).toBe(true);
     expect(f.researchTargets.capability).toBeUndefined();
     const completed = f.unlockedTechs.size;

@@ -8,6 +8,8 @@ import { getEconomyBreakdown } from './campaign.js';
 import { getFreeCompute } from './compute.js';
 import { RESEARCH_TRACKS, getResearchOutput, getResearchPool, getProductIncome, techTrack } from './research.js';
 import { getNextStep, getResearchPath, getResearchTarget } from './tech.js';
+import { getRunStatus } from './trainingRuns.js';
+import type { RunStatus } from './trainingRuns.js';
 import type { GameState, ResearchTrack } from './types.js';
 
 export interface TrackForecast {
@@ -26,6 +28,11 @@ export interface TrackForecast {
    * one tech is bought per quarter. 0 when there is no goal, null when it cannot finish within the horizon.
    */
   etaQuarters: number | null;
+  /**
+   * Lab milestone goals only, once the pool covers the cost: the training run that is running, about to start,
+   * or waiting. `run.text` says exactly what is missing ("Waiting for 55 free compute (you have 48)").
+   */
+  run: RunStatus | null;
 }
 
 export interface EconomyForecast {
@@ -42,7 +49,7 @@ export interface EconomyForecast {
 }
 
 const emptyForecast = (track: ResearchTrack): TrackForecast => ({
-  track, pool: 0, incomePerQuarter: 0, targetId: null, nextTechId: null, nextTechCost: 0, etaQuarters: 0,
+  track, pool: 0, incomePerQuarter: 0, targetId: null, nextTechId: null, nextTechCost: 0, etaQuarters: 0, run: null,
 });
 
 export const getResearchForecast = (state: GameState, factionId: string): Record<ResearchTrack, TrackForecast> => {
@@ -55,14 +62,18 @@ export const getResearchForecast = (state: GameState, factionId: string): Record
     const pool = getResearchPool(faction, track);
     const targetId = getResearchTarget(faction, track) ?? null;
     const next = getNextStep(faction, track);
+    const run = targetId ? getRunStatus(state, factionId, targetId) : null;
     let eta: number | null = 0;
-    if (targetId) {
+    // A run in progress has been paid from the pool already: the goal completes with the run.
+    if (run?.phase === 'running') eta = Math.max(1, run.quartersLeft);
+    else if (targetId) {
       const path = getResearchPath(faction, targetId);
       // Each step is paid from the pool of its own track; a few government goals cross tracks, so count this track's steps.
       eta = quartersToFinish(path.filter((node) => techTrack(node) === track).map((node) => node.cost), pool, income);
     }
     result[track] = {
       track, pool, incomePerQuarter: income, targetId, nextTechId: next?.id ?? null, nextTechCost: next?.cost ?? 0, etaQuarters: eta,
+      run,
     };
   }
   return result;

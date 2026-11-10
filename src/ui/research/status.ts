@@ -49,6 +49,7 @@ export function renderResearchStatus(
       row.append(span({ className: 'rs__name', text: t.project.option.name }));
       row.append(progressBar(t.project.progress, t.project.cost));
       row.append(span({ className: 'rs__eta', text: quartersText(t.project.eta) }));
+      if (t.project.runText) row.append(span({ className: 'rs__run', text: t.project.runText, attrs: { 'data-run': 'true' } }));
     } else {
       row.append(span({ className: 'rs__idle', text: t.decisionNeeded ? 'Idle. Choose a project.' : 'Nothing to start yet' }));
       row.append(span({ className: 'rs__eta', text: `${Math.round(t.pool)} RP` }));

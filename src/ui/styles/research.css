@@ -160,6 +160,7 @@
 .rb-station__name { font-family: var(--display); font-weight: 600; font-size: var(--text-base); line-height: 1.2; white-space: nowrap; }
 .rb-station__state { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-on-dark-secondary); }
 .rb-station__state .ic { width: 12px; height: 12px; }
+.rb-station__run { display: block; margin-top: 2px; max-width: 26ch; font-size: 11px; line-height: 1.25; white-space: normal; color: var(--rb-accent); text-align: left; }
 .rb-station.rb-opt--owned { border-color: var(--rb-done); background: #15271f; }
 .rb-station.rb-opt--owned .rb-station__state { color: var(--rb-done); }
 .rb-station.rb-opt--building { border-color: var(--rb-accent); border-style: dashed; }
@@ -337,6 +338,7 @@
 .rs__row .rb-bar { grid-area: bar; }
 .rs__label { grid-area: label; color: var(--text-on-dark-secondary); }
 .rs__name { grid-area: name; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rs__run { grid-column: 1 / -1; color: var(--text-on-dark-secondary); line-height: 1.25; }
 .rs__idle { grid-area: name; color: var(--text-on-dark-secondary); }
 .rs__eta { grid-area: eta; text-align: right; color: var(--text-on-dark-secondary); font-family: var(--display); }
 

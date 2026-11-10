@@ -10,6 +10,8 @@ import type { ResearchBet } from './researchBets.js';
 import { RESEARCH_TRACKS, addResearch, getResearchOutput, getResearchPool, spendResearch } from './research.js';
 import { firstMilestoneId } from './researchStrategy.js';
 import { applyResourceDelta, applyScoreDelta, applyStatDelta } from './stats.js';
+import { getRunStatus, getTrainingRun, isRunMilestone } from './trainingRuns.js';
+import type { RunStatus } from './trainingRuns.js';
 import type { FactionState, GameState, ResearchProject, ResearchTrack, TechEffect } from './types.js';
 
 export type ChooseResult = { ok: true } | { ok: false; reason: string };
@@ -21,6 +23,11 @@ export interface CurrentProject {
   progress: number;
   /** Quarters until it completes at the current output: 1 means at the end of the coming quarter. null when output is zero. */
   etaQuarters: number | null;
+  /**
+   * Lab milestones only, once the pool covers the cost: the training run that is running, about to start, or
+   * waiting for compute or capital (`run.text` says exactly what is missing). Null otherwise.
+   */
+  run: RunStatus | null;
 }
 
 const fail = (reason: string): ChooseResult => ({ ok: false, reason });
@@ -155,7 +162,13 @@ export const getCurrentProject = (state: GameState, factionId: string, track: Re
   const bet = project && getBet(project.betId);
   if (!faction || !bet || bet.track !== track || faction.unlockedTechs.has(bet.id) || isClosed(faction.unlockedTechs, bet.id)) return null;
   const pool = getResearchPool(faction, track);
-  return { betId: bet.id, cost: bet.cost, progress: Math.min(pool, bet.cost), etaQuarters: projectEta(state, factionId, track, bet.cost, pool) };
+  const run = isRunMilestone(faction, bet.id) ? getRunStatus(state, factionId, bet.id) : null;
+  // A run in progress has already been paid from the pool: the project is fully funded and finishes with the run.
+  if (run?.phase === 'running') return { betId: bet.id, cost: bet.cost, progress: bet.cost, etaQuarters: Math.max(1, run.quartersLeft), run };
+  const eta = projectEta(state, factionId, track, bet.cost, pool);
+  // A funded milestone that cannot start waits on compute or capital, not on research.
+  const etaQuarters = run?.phase === 'waiting' ? null : run?.phase === 'starting' && eta !== null ? eta + run.requirements.duration : eta;
+  return { betId: bet.id, cost: bet.cost, progress: Math.min(pool, bet.cost), etaQuarters, run };
 };
 
 /** Tracks with no project and at least one bet that could be started. */
@@ -173,6 +186,7 @@ export const cancelProject = (state: GameState, factionId: string, track: Resear
   const bet = project && getBet(project.betId);
   if (!project || !bet) return fail('No project is running on this track.');
   if (bet.kind === 'fork') return fail('A fork choice is locked once it is made.');
+  if (getTrainingRun(state, factionId)?.techId === bet.id) return fail('The training run is under way and cannot be cancelled.');
   writeProject(faction, track, undefined);
   return { ok: true };
 };
@@ -194,7 +208,7 @@ export const completeBet = (state: GameState | undefined, faction: FactionState,
   if (bet.kind === 'milestone' && faction.type === 'lab') {
     if (perks.capabilityPerLaterMilestone) applyScoreDelta(faction, 'capabilityScore', perks.capabilityPerLaterMilestone);
     if (bet.id === 'cap_agi_breakthrough') {
-      // Until training runs exist, completing the deployment-ready system is the end of the final run.
+      // This is called when the final training run completes (src/core/trainingRuns.ts).
       if (perks.finalRunAssurance) applyScoreDelta(faction, 'safetyScore', perks.finalRunAssurance);
       if (state && perks.stagedRelease) ensureCampaignState(state).factions[faction.id].stagedReleaseSince = state.turn;
     }
@@ -230,6 +244,8 @@ export const completeDueProjects = (state: GameState | undefined, faction: Facti
     const project = projectOf(faction, track);
     const bet = project && getBet(project.betId);
     if (!bet) continue;
+    // A lab milestone completes through a training run (src/core/trainingRuns.ts) when a game state exists.
+    if (state && isRunMilestone(faction, bet.id)) continue;
     if (getResearchPool(faction, track) < bet.cost) continue;
     if (!spendResearch(faction, track, bet.cost)) continue;
     writeProject(faction, track, undefined);

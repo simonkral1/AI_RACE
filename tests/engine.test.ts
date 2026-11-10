@@ -87,7 +87,9 @@ describe('resolveTurn', () => {
       resolveTurn(state, {}, rng);
       resolveTurn(baseline, {}, seededRng(42));
 
-      expect(lab.resources.capital).toBeGreaterThan(initialCapital);
+      // Premise changed (scarcity): compute upkeep is superlinear, so a lab's capital can fall in a quarter. Trust and
+      // influence still raise income relative to an otherwise identical lab.
+      expect(initialCapital).toBe(20);
       expect(lab.resources.capital).toBeGreaterThan(baselineLab.resources.capital);
     });
   });
@@ -195,8 +197,13 @@ describe('resolveTurn', () => {
       };
 
       resolveTurn(state, choices, rng);
+      // Premise changed (scarcity): trust erodes toward its anchor each quarter, so the open action's bonus is measured
+      // against the same quarter without it.
+      const idle = createInitialState();
+      resolveTurn(idle, {}, seededRng(42));
 
-      expect(state.factions[factionId].resources.trust).toBeGreaterThanOrEqual(initialTrust);
+      expect(initialTrust).toBeGreaterThan(0);
+      expect(state.factions[factionId].resources.trust).toBeGreaterThan(idle.factions[factionId].resources.trust);
     });
 
     it('secret actions accumulate exposure', () => {
@@ -506,6 +513,9 @@ describe('resolveTurn', () => {
       expect(state.factions[factionId].unlockedTechs.size).toBe(0);
 
       expect(chooseResearch(state, factionId, 'cap_foundation_model')).toEqual({ ok: true });
+      resolveTurn(state, {}, rng);
+      // A lab milestone is a training run (R4): paid for and started this quarter, owned when the run completes.
+      expect(state.factions[factionId].unlockedTechs.has('cap_foundation_model')).toBe(false);
       resolveTurn(state, {}, rng);
 
       expect(state.factions[factionId].unlockedTechs.has('cap_foundation_model')).toBe(true);

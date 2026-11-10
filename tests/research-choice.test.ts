@@ -21,6 +21,9 @@ import type { GameState } from '../src/core/types.js';
 const rich = (state: GameState, id: string): void => {
   setResearchPool(state.factions[id], 'capability', 5000);
   setResearchPool(state.factions[id], 'safety', 5000);
+  // Lab milestones complete through training runs (R4), which need free compute and capital.
+  if (state.factions[id].type === 'lab') state.factions[id].resources.compute = 100;
+  state.factions[id].resources.capital = 100;
 };
 
 /** Choose each bet in turn (one per track per quarter) with money no object, resolving a quarter after each batch. */
@@ -30,7 +33,11 @@ const drive = (state: GameState, id: string, picks: string[], seed = 1): void =>
     rich(state, id);
     const result = chooseResearch(state, id, pick);
     expect(result, `${id} choosing ${pick}`).toEqual({ ok: true });
-    resolveTurn(state, {}, rng);
+    // A lab milestone takes its training run's quarters; everything else completes in one.
+    for (let quarter = 0; quarter < 8 && !state.factions[id].unlockedTechs.has(pick); quarter += 1) {
+      rich(state, id);
+      resolveTurn(state, {}, rng);
+    }
     expect(state.factions[id].unlockedTechs.has(pick), `${id} completed ${pick}`).toBe(true);
   }
 };
@@ -52,7 +59,8 @@ describe('choosing research', () => {
     setResearchPool(lab, 'capability', 7);
     expect(getCurrentProject(state, lab.id, 'capability')).toMatchObject({ progress: 7 });
     setResearchPool(lab, 'capability', 700);
-    expect(getCurrentProject(state, lab.id, 'capability')).toMatchObject({ progress: 20, etaQuarters: 1 });
+    // A funded milestone is a training run: it starts at the end of this quarter and completes one quarter later.
+    expect(getCurrentProject(state, lab.id, 'capability')).toMatchObject({ progress: 20, etaQuarters: 2, run: { phase: 'starting' } });
     // The forecast sees the project too.
     expect(getResearchForecast(state, lab.id).capability).toMatchObject({ targetId: 'cap_foundation_model', nextTechCost: 20, etaQuarters: 1 });
   });
@@ -299,7 +307,8 @@ describe('scripted research choices', () => {
     for (let i = 0; i < rounds; i += 1) {
       rich(state, id);
       const started = chooseAiResearch(state, id, rng);
-      if (started.length === 0 && pendingResearchChoices(state, id).length === 0) break;
+      const running = state.campaign?.factions[id]?.trainingRun != null;
+      if (started.length === 0 && pendingResearchChoices(state, id).length === 0 && !running) break;
       picked.push(...started);
       resolveTurn(state, {}, rng);
       if (state.gameOver) break;

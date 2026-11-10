@@ -101,7 +101,7 @@ describe('economy perks', () => {
 
     const reasoning = createInitialState(); withProducts(reasoning, 'us_lab_a', 2); own(reasoning, 'us_lab_a', 'cap_reasoning');
     const r = economy(reasoning, 'us_lab_a');
-    const productPart = 2 * (3 + marketAccess(base, 'us_lab_a')) + b.product.amount;
+    const productPart = 2 * (BALANCE.economy.productIncome + marketAccess(base, 'us_lab_a')) + b.product.amount;
     expect(r.income - b.income).toBeCloseTo(-0.2 * productPart);
     expect(r.upkeep - b.upkeep).toBeCloseTo(2);
 
@@ -115,7 +115,7 @@ describe('economy perks', () => {
     expect(economy(sec, 'us_lab_a').upkeep - economy(base, 'us_lab_a').upkeep).toBeCloseTo(2);
 
     const dc = createInitialState(); own(dc, 'us_lab_a', 'ops_datacenter_engineering');
-    expect(economy(dc, 'us_lab_a').upkeep).toBeCloseTo(economy(base, 'us_lab_a').upkeep - base.factions.us_lab_a.resources.compute * 0.035 * 0.15);
+    expect(economy(dc, 'us_lab_a').upkeep).toBeCloseTo(economy(base, 'us_lab_a').upkeep - Math.pow(base.factions.us_lab_a.resources.compute, BALANCE.economy.computeUpkeepExponent) * BALANCE.economy.computeUpkeepCoefficient * 0.15);
 
     for (const [state, expected] of [[base, 12], [dc, 18]] as const) {
       const lab = state.factions.us_lab_a;
@@ -137,14 +137,19 @@ describe('economy perks', () => {
     const lab = shop.factions.us_lab_a;
     const before = lab.resources.influence;
     tickEconomy(shop, lab);
-    expect(lab.resources.influence - before).toBeCloseTo(2);
+    const noShop = createInitialState();
+    const plainLab = noShop.factions.us_lab_a;
+    const plainBefore = plainLab.resources.influence;
+    tickEconomy(noShop, plainLab);
+    // Influence now also erodes toward its anchor; the perk adds its +2 on top of that.
+    expect((lab.resources.influence - before) - (plainLab.resources.influence - plainBefore)).toBeCloseTo(2 * (1 - BALANCE.economy.influenceDrift));
 
     const dip = createInitialState();
     own(dip, 'us_gov', 'gov_diplomacy_1');
     const dipGov = dip.factions.us_gov;
     const dipBefore = dipGov.resources.influence;
     tickEconomy(dip, dipGov);
-    expect(dipGov.resources.influence - dipBefore).toBeCloseTo(plain + 2);
+    expect(dipGov.resources.influence - dipBefore).toBeCloseTo(plain + 2 * (1 - BALANCE.economy.influenceDrift));
 
     // Agreement costs: base 2, Policy shop -1 for every agreement, Diplomacy I -1 more for foreign partners only.
     const s = createInitialState();

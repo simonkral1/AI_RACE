@@ -8,6 +8,8 @@ import { observedCapability } from '../core/intelligence.js';
 import { explainPosture } from './posturePolicy.js';
 import { chooseAiResearch } from './researchPolicy.js';
 import { ActionChoice, ActionDefinition, FactionState, GameState, Openness } from '../core/types.js';
+import { BALANCE } from '../core/constants.js';
+import { getNextRunPlan } from '../core/trainingRuns.js';
 import { decideActionsWithLlm, type DecisionContext } from './llmDecision.js';
 
 const ACTION_MAP = new Map(ACTIONS.map((action) => [action.id, action]));
@@ -176,8 +178,9 @@ const chooseLabResearch = (state: GameState, faction: FactionState, strategy: Re
 
   // Occasional sprints, staggered by faction so rivals do not all sprint in the same quarter.
   const stagger = FACTION_TEMPLATES.findIndex((item) => item.id === faction.id);
-  const slot = (state.turn + stagger) % 3 === 0;
-  if (faction.resources.capital >= 15) {
+  // A lab with spare capital (beyond what its next run needs) turns it into research every quarter.
+  const slot = (state.turn + stagger) % 3 === 0 || faction.resources.capital >= BALANCE.economy.aiSurplusCapital + runNeeds(state, faction).reserve;
+  if (faction.resources.capital >= 15 + runNeeds(state, faction).reserve) {
     if (needAssurance && (state.turn + stagger) % 2 === 0) return action('research_safety', 'open');
     if (slot && safetyDue) return action('research_safety', getOpenness(strategy.opennessPreference, () => 0.25));
     if (slot) return action('research_capabilities', getOpenness(strategy.opennessPreference, () => 0.25));
@@ -185,19 +188,37 @@ const chooseLabResearch = (state: GameState, faction: FactionState, strategy: Re
   return null;
 };
 
+/**
+ * Training-run awareness for scripted labs (R4). Compute grows toward the next run's threshold (and no further than
+ * a modest margin past it: owned compute is expensive), and capital for a run that is nearly funded is kept back
+ * so builds, leases and sprints do not starve it.
+ */
+export const runNeeds = (state: GameState, faction: FactionState): { computeWanted: number; reserve: number } => {
+  const plan = getNextRunPlan(state, faction.id);
+  if (!plan) return { computeWanted: 60, reserve: 0 };
+  const computeWanted = Math.max(60, plan.requirements.threshold + BALANCE.runs.aiComputeMargin);
+  const reserve = !plan.running && plan.funded >= 0.6 ? plan.requirements.capital : 0;
+  return { computeWanted, reserve };
+};
+
 const chooseLabSecondary = (state: GameState, faction: FactionState, strategy: ReturnType<typeof getStrategy>, rng: () => number): ActionChoice => {
   const campaign = campaignFor(state, faction.id);
   const lowRunway = campaign.netIncome < 0 && campaign.runway !== null && campaign.runway <= 3;
   const productReady = (campaign.cooldowns.deploy_products ?? -1) <= state.turn + 1;
+  const { computeWanted, reserve } = runNeeds(state, faction);
+  const spendable = faction.resources.capital - reserve;
+  const needCompute = faction.resources.compute < computeWanted;
+  const stateResourcesReady = (campaign.cooldowns.state_resources ?? -1) <= state.turn;
+  // Revenue first when capital is short (products pay for runs), but compute is only added while the next run needs it.
   if (faction.resources.capital < 30 || lowRunway) {
     if (campaign.products < 3 && faction.resources.capital >= 8 && productReady) return action('deploy_products', 'open');
-    if (faction.id === 'cn_lab' && faction.resources.capital >= 4) return action('state_resources', 'secret');
+    if (faction.id === 'cn_lab' && needCompute && spendable >= 4 && stateResourcesReady) return action('state_resources', 'secret');
   }
   if (faction.id === 'us_lab_b' && campaign.products < 2 && faction.resources.capital >= 8 && productReady && state.turn >= 4) return action('deploy_products', 'open');
-  if (faction.resources.compute < 50 && campaign.projects.length < 2 && faction.resources.capital >= 12) return action('build_compute', 'open');
-  if (faction.resources.compute < 70 && campaign.leases.length < 2 && faction.resources.capital >= 4) return action('hardware_partnership', getOpenness(strategy.opennessPreference, rng));
-  if (faction.id === 'cn_lab' && faction.resources.compute < 82 && faction.resources.capital >= 4 && (campaign.cooldowns.state_resources ?? -1) <= state.turn) return action('state_resources', 'secret');
-  if (faction.opsec < 45 && faction.resources.capital >= 5) return action('defensive_measures', 'open');
+  if (needCompute && campaign.projects.length < 2 && spendable >= 12) return action('build_compute', 'open');
+  if (needCompute && campaign.leases.length < 2 && spendable >= 4) return action('hardware_partnership', getOpenness(strategy.opennessPreference, rng));
+  if (faction.id === 'cn_lab' && needCompute && spendable >= 4 && stateResourcesReady) return action('state_resources', 'secret');
+  if (faction.opsec < 45 && spendable >= 5) return action('defensive_measures', 'open');
   if (faction.safetyScore < 75) return action('publish_research', 'open');
   if (faction.id === 'us_lab_a' && faction.resources.trust < 78 && (campaign.cooldowns.open_research ?? -1) <= state.turn) return action('open_research', 'open');
   if (faction.id === 'us_lab_b' && strategy.riskTolerance > 50 && faction.resources.compute > 70 && (campaign.cooldowns.move_fast ?? -1) <= state.turn && rng() < 0.25) return action('move_fast', 'secret');

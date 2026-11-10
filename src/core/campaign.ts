@@ -7,6 +7,7 @@ import { getObservedFaction, observedCapability } from './intelligence.js';
 import { getFreeCompute } from './compute.js';
 import { getProductYield } from './posture.js';
 import { bandMidpoint, getLaunchRiskBand } from './risk.js';
+import type { TrainingRun } from './trainingRuns.js';
 
 export type AgreementKind = 'compute_access' | 'joint_evaluation' | 'deployment_pause' | 'license';
 export interface Agreement {
@@ -73,6 +74,8 @@ export interface FactionCampaign {
   publicResearch: Array<{ betId: string; turn: number }>;
   /** Turn a staged release began (cap_staged_release), cleared at launch. */
   stagedReleaseSince?: number;
+  /** R4: the lab milestone run in progress, or null. Locked compute is subtracted by `getFreeCompute`. */
+  trainingRun: TrainingRun | null;
   /** Per-faction seed for scripted research choices, drawn once so games differ. */
   researchSeed?: number;
 }
@@ -149,8 +152,10 @@ export function ensureCampaignState(state: GameState): CampaignState {
       safety: { debt: 0, stage: 'stable', since: state.turn, lastIncidentTurn: -10 }, crisis: null,
       obligationUntil: -1, auditUntil: -1, regulatoryCoverage: {}, lastPublishedTurn: 0, lastIncidentResponse: -1,
       riskBias: 0, assuranceGeneration: milestoneGeneration(state.factions[id]),
-      researchOutput: { capability: 0, safety: 0 }, publicResearch: [],
+      researchOutput: { capability: 0, safety: 0 }, publicResearch: [], trainingRun: null,
     };
+    // Saves written before training runs have no run.
+    campaign.factions[id].trainingRun ??= null;
     // Saves written before the launch-risk model have neither field.
     campaign.factions[id].riskBias ??= 0;
     campaign.factions[id].assuranceGeneration ??= milestoneGeneration(state.factions[id]);
@@ -416,12 +421,15 @@ export function getEconomyBreakdown(state: GameState, faction: FactionState, atT
   const perks = getResearchPerks(faction);
   const product = getProductYield(faction, getFreeCompute(state, faction.id), f.products);
   const staged = faction.type === 'lab' && stagedReleaseIncomeActive(state, faction.id, atTurn) ? BALANCE.bets.stagedRelease.incomePerQuarter : 0;
+  const E = BALANCE.economy;
   const income = (faction.type === 'lab'
-    ? 5 + faction.resources.trust * 0.03 + f.products * (3 + marketAccess(state, faction.id) + perks.productIncomePerProduct) * perks.productIncomeMult + staged
-    : 6 + faction.resources.influence * 0.025) + (product.resource === 'capital' ? product.amount : 0);
+    ? E.labBaseIncome + faction.resources.trust * E.labTrustIncome + f.products * (E.productIncome + marketAccess(state, faction.id) + perks.productIncomePerProduct) * perks.productIncomeMult + staged
+    : E.govBaseIncome + faction.resources.influence * E.govInfluenceIncome) + (product.resource === 'capital' ? product.amount : 0);
+  // Owned compute costs more per unit the more of it a lab runs (R4): locked compute still has to be paid for.
+  const computeUpkeep = Math.pow(Math.max(0, faction.resources.compute), E.computeUpkeepExponent) * E.computeUpkeepCoefficient * perks.computeUpkeepMult;
   const upkeep = (faction.type === 'lab'
-    ? faction.resources.compute * 0.035 * perks.computeUpkeepMult + faction.resources.cybersecurity * 0.012 + f.products * 0.75 + leases.reduce((n, l) => n + l.upkeep, 0) + (f.obligationUntil >= atTurn ? 2 : 0)
-    : faction.hardPower * 0.025) + perks.upkeepPerQuarter;
+    ? computeUpkeep + faction.resources.cybersecurity * E.cybersecurityUpkeep + f.products * E.productUpkeep + leases.reduce((n, l) => n + l.upkeep, 0) + (f.obligationUntil >= atTurn ? 2 : 0)
+    : faction.hardPower * E.hardPowerUpkeep) + perks.upkeepPerQuarter;
   const agreementUpkeep = activeAgreements(state, faction.id).reduce((sum, a) => sum + agreementCostFor(state, a, faction.id), 0);
   return { income, upkeep, agreementUpkeep, net: income - upkeep - agreementUpkeep, product };
 }
@@ -468,6 +476,13 @@ export function tickEconomy(state: GameState, faction: FactionState): void {
     state.log.push(`${faction.name}'s state sponsor restricted infrastructure access.`);
   }
   if (faction.type === 'government' && faction.publicOpinion < 35) applyResourceDelta(faction, { influence: -2 });
+  // Trust and influence erode toward an anchor (BALANCE.economy), so neither piles up to 100.
+  const E = BALANCE.economy;
+  applyResourceDelta(faction, {
+    trust: -Math.max(0, faction.resources.trust - E.trustAnchor) * E.trustDrift,
+    influence: -Math.max(0, faction.resources.influence - E.influenceAnchor) * E.influenceDrift,
+    cybersecurity: -Math.max(0, faction.resources.cybersecurity - E.cyberAnchor) * E.cyberDrift,
+  });
 }
 
 /**

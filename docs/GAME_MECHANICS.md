@@ -57,13 +57,30 @@ At the start of each turn, owned compute projects that have matured are delivere
 
 Launch Revenue Product costs 8 capital up front, adds trust, and counts toward the maximum of three operating products. Products produce recurring income based on market access, add operating cost, and increase safety pressure. Agreements, leases, compute, cybersecurity, and obligations can make net income negative even when headline income is positive. The current operating net income and runway are shown in the campaign state; institutional crises can deduct additional capital.
 
+Scarcity (nothing should sit at 100). Lab capital income is `5.5 + 0.02 x trust + products x (2.2 + market access + perks) x product multiplier` plus the products share of posture. Compute upkeep is superlinear, `compute^1.25 x 0.026` (80 compute costs about 6.2 capital per quarter, 100 about 8.2), plus 0.03 per point of cybersecurity and 1.0 per product, plus leases (3 each) and agreements. A lab that builds, leases and runs three products without thought ends each quarter close to zero or below, before it pays for runs, builds or sprints. Trust, influence and cybersecurity also erode toward an anchor every quarter: trust loses 15% of what it holds above 45, influence 6% above 30, cybersecurity 8% above 70. Open actions give +1 trust each (they gave +2). All of these numbers are in `BALANCE.economy` in `src/core/constants.ts`.
+
+### Training runs
+
+A lab milestone (Foundation model, Reliable agent, AI researcher, Deployment-ready system) is not an instant purchase. Once the capability pool covers its cost it becomes eligible to run, and the run starts at the end of a quarter in which the lab has enough free compute and can pay the capital. The research points are spent when the run starts.
+
+| Milestone | Free compute needed | Capital | Quarters | Compute locked |
+| --- | --- | --- | --- | --- |
+| Foundation model | 40 | 6 | 1 | 15 |
+| Reliable agent | 55 | 12 | 2 | 25 |
+| AI researcher | 70 | 20 | 2 | 35 |
+| Deployment-ready system | 85 | 30 | 3 | 45 |
+
+Training-run perks change the compute needed, capital and quarters (the final-run variants only for the Deployment-ready system); a run never needs more than 95 compute. While a run is under way its locked compute produces no research and no product income (`getFreeCompute` is total compute minus locked compute), but it still costs upkeep. The milestone is owned, and assurance decay and the risk-bias re-roll apply, when the run completes. A run cannot be cancelled. If the pool covers the cost but the run cannot start, `getCurrentProject(...).run` and `getResearchForecast(...)[track].run` say what is missing ("Waiting for 55 free compute (you have 48)", "Waiting for 12 capital (you have 5)"); the research board station and the research status widget show that text, or "Training run: 2 quarters left, 25 compute locked" while it runs. Governments' milestones stay instant.
+
+A run on the Deployment-ready system becomes public one quarter after it starts (Staged release makes it public from its start), with a public log line. Every other run is learned only through fresh inspection or espionage intel (publication-grade intel does not show it). `getObservedFaction(...).trainingRun` carries what the observer may know, and the map and race strip read the same rule. The owner always sees its own run.
+
 ### Research and technology: research bets
 
 The old 162-technology tree is gone. Research is a short list of 47 consequential decisions called research bets (data in `src/data/researchBets.ts`, pure rules in `src/core/researchBets.ts`, the choose-and-complete flow in `src/core/researchChoice.ts`). A lab makes roughly 12 to 15 of them in a campaign. Every bet has a one-sentence summary of what it gives and a one-sentence trade-off.
 
 **Kinds of bet**
 
-- **Milestones** gate generations. Labs: Foundation model (20 RP), Reliable agent (120), AI researcher (260) and the Deployment-ready system (500, it sets `canDeployAgi`). Governments: Model evaluation authority (40), Incident reporting mandate (90), Treaty verification protocols (160) and Global safety backstop (260). Each lab milestone is one generation and drops assurance. Milestones still complete at the end of a quarter in which the pool covers the cost; a later package turns them into training runs.
+- **Milestones** gate generations. Labs: Foundation model (20 RP), Reliable agent (120), AI researcher (260) and the Deployment-ready system (500, it sets `canDeployAgi`). Governments: Model evaluation authority (40), Incident reporting mandate (90), Treaty verification protocols (160) and Global safety backstop (260). Each lab milestone is one generation and drops assurance. Lab milestones complete through a training run (see below); government milestones complete at the end of the quarter in which the pool covers the cost.
 - **Forks** are three-way choices between milestones. Taking one closes the other two for the rest of the campaign and the next milestone needs any one of them. "How you build" (Scale, Agents, Reasoning), "How you automate" (Closed loop, Supervised automation, Open collaboration), "How you finish" (Crash program, Verified build, Staged release); for governments "How you govern" (Light touch, Hard enforcement). Fork costs are 60, 160, 240 and 60.
 - **Bet lines** have three levels bought in order at 40, 90 and 160 RP. Lab assurance bets: Interpretability, Alignment, Control, Evaluations. Government bets: Oversight, Diplomacy, National program.
 - **Strategic projects** are one-offs: Security I and II, Efficient inference, Datacenter engineering, Offensive cyber, Policy shop and the irreversible Open weights.
@@ -94,9 +111,9 @@ Bets and projects (not milestones or forks) need the faction's first milestone: 
 | Espionage and sabotage | Security I and II multiply the success chance of covert action against the faction by 0.6 each; Offensive cyber adds 20 points of espionage success, one more quarter of sabotage delay, and +10 tension with every lab when detected |
 | Rival spillover, one-off rival grant, secret bonus | Open collaboration gives every rival lab 30% of the lab's capability output each quarter; Open weights gives every rival lab 40 capability research once and removes the secret-research bonus (secret research is then neutral) |
 | Government perks | Injunction cost and delay, export-control duration, licence acceptance by scripted labs, licence floor, one-off bilateral trust changes (Light touch, Hard enforcement), inspection-grade intel on licensed labs, alliance weight (Diplomacy III), National program grants |
-| Training runs | `getTrainingRunPerks(faction)` aggregates the `run*`, `finalRun*`, `stagedRelease*` and hosting perks for the later package; no training run exists yet |
+| Training runs | `getTrainingRunPerks(faction)` aggregates the `run*`, `finalRun*`, `stagedRelease*` and `windowPublicEarlyQuarters` perks; `src/core/trainingRuns.ts` applies them (Scale +15 compute and +30% capital on every run, Reasoning -10 compute, Crash program -1 quarter and -10 compute on the final run, Verified build +1 quarter and +10 assurance on its completion, Staged release makes the final run public from its start). Hosting a lab's run on government compute (`hostsLabTrainingCompute`) is stored but not used yet |
 
-Decisions on points the data left open: bets need the first milestone; "per generation" decay deltas apply at each milestone unlock using the bets owned at that moment; multipliers stack multiplicatively; the government fork costs 60; Scale's capability applies at every lab milestone completed after it; until training runs exist, completing the Deployment-ready system counts as the end of the final run (Verified build's +10 assurance is applied then, and a staged release begins then, halving the band until launch and paying 6 extra capital per quarter for two quarters).
+Decisions on points the data left open: bets need the first milestone; "per generation" decay deltas apply at each milestone unlock using the bets owned at that moment; multipliers stack multiplicatively; the government fork costs 60; Scale's capability applies at every lab milestone completed after it; Verified build's +10 assurance is applied when the final training run completes, and a staged release begins then: the band is halved until launch and the lab earns 6 extra capital per quarter for two quarters.
 
 **Old saves** keep their owned technology ids as inert history. The four lab and four government milestones keep their ids and carry over, so a lab with Reliable agent starts at generation 2 and the next decisions are open bets from there. Old research goals are dropped.
 
