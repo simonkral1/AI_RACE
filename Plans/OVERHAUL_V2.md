@@ -302,7 +302,7 @@ Design response (supersedes section 5 where they differ):
 
 | ID | Package | Owned area | Status |
 |---|---|---|---|
-| M2 | Map interaction | `WorldMapCanvas.ts`, `src/ui/map/`, map CSS | running |
+| M2 | Map interaction | `WorldMapCanvas.ts`, `src/ui/map/`, map CSS | merged c08d506 |
 | T1 | First-run tutorial | `src/ui/tutorial.ts`, tutorial CSS | running |
 | R1d | Research bets data and pure rules (not wired) | `src/data/researchBets.ts`, `src/core/researchBets.ts` | merged |
 | R1a | Research bets engine wiring: replaces the old tree in play, choose-research flow, perks, AI choices | research parts of core, AI, sim | running |
@@ -428,3 +428,7 @@ In `src/core/researchChoice.ts`:
   generation" decay deltas apply at each milestone unlock; multipliers stack multiplicatively; government
   fork costs 60; forks and `pol_open_weights` are public once taken; staged release halves the band from
   its start until launch.
+- From M2: new optional map callbacks `onOfferAgreement(kind, targetFactionId)` and `onSeedDirective(text)`;
+  `onOpenChat` now receives the faction id. Offers from the inspector currently seed a directive because
+  `panels.ts` has no direct-offer handler (U2's Talk tab should take `onOfferAgreement`). Region alignment
+  shows "Not tracked yet" until W1. Training-run rings exist but the engine has no training runs until E3.
