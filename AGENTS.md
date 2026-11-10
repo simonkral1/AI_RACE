@@ -208,6 +208,11 @@ Loop commands:
   - `npm run dev`
 - Run CLI directly (no Vite UI):
   - `npm run dev:cli`
+- Headless campaign sim (game loop lives in `src/sim/runGame.ts`; all factions use the heuristic AI):
+  - `npm run sim -- --turns 32 --seed 1 --runs 100` (aggregate; omit `--runs` for a single game; `--log`, `--live` supported)
+- Balance harness (scripted policies vs. the targets in `Plans/OVERHAUL_V2.md` section 6):
+  - `npm run balance` (200 seeds) or `npm run balance -- --runs 50 --seed 1 --turns 32 [--strict]`
+  - Prints the PASS/FAIL target table and writes `output/balance/latest.json`; exit code is 0 unless `--strict`.
 - Run gameplay suites once:
   - `npx playwright test tests/e2e/game.spec.ts tests/e2e/endgame.spec.ts --reporter=list`
 - Start continuous browser gameplay loop (detached):
