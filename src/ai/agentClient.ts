@@ -13,6 +13,7 @@
  *    AgentUnavailableError / AgentInvalidReplyError and return null only under no_llm.
  */
 import { AgentInvalidReplyError, AgentUnavailableError, isAgentLlmDisabled, postAgent, recordAgentFailure } from './agentStatus.js';
+import { setGmGameId } from './gmClient.js';
 
 export { AgentInvalidReplyError, AgentUnavailableError, getAgentStatus } from './agentStatus.js';
 export type { AgentTier, AgentTierStatus } from './agentStatus.js';
@@ -22,8 +23,11 @@ let currentGameId = `game-${Math.random().toString(36).slice(2, 10)}`;
 export const getAgentGameId = (): string => currentGameId;
 
 export const newAgentGame = (): string => {
+  const previous = currentGameId;
   currentGameId = `game-${Math.random().toString(36).slice(2, 10)}`;
-  void resetFactionAgents(currentGameId);
+  setGmGameId(currentGameId); // the analyst session belongs to the same game
+  // Stop the previous game's warm processes, then start this game's ahead of the first call.
+  void resetFactionAgents(previous).then(() => warmAgents(currentGameId));
   return currentGameId;
 };
 
@@ -56,6 +60,20 @@ export const resetFactionAgents = async (gameId: string): Promise<void> => {
     await postAgent('agents/reset', { gameId }, 'agents', 5_000);
   } catch {
     // Reset is best effort.
+  }
+};
+
+/**
+ * Ask the server to start the warm session processes for a game (faction agents, analyst, reflex lane) so the
+ * first real call does not pay process start-up. Best effort and returns at once; `factionIds` limits which
+ * faction personas are started (all five by default).
+ */
+export const warmAgents = async (gameId: string = currentGameId, factionIds?: string[]): Promise<void> => {
+  if (isAgentLlmDisabled()) return;
+  try {
+    await postAgent('agents/warm', { gameId, ...(factionIds ? { factionIds } : {}) }, 'agents', 5_000);
+  } catch {
+    // Warming is an optimisation; a real call reports unavailability.
   }
 };
 

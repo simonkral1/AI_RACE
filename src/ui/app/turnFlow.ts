@@ -7,6 +7,7 @@ import { applyEventEffects as applyEventEffectsCore } from '../../core/eventEffe
 import { autosave } from '../saveManager.js';
 import { computeGlobalSafety } from '../../core/stats.js';
 import { decideActions } from '../../ai/decideActions.js';
+import { applyDecisionOutcome, type DecisionOutcome } from '../../ai/llmDecision.js';
 import { applyAiPostures } from '../../ai/posturePolicy.js';
 import { generateDialogue } from '../../ai/dialogueAI.js';
 import { generateProactiveComms } from '../../ai/proactiveComms.js';
@@ -256,15 +257,19 @@ export const advance = async (): Promise<void> => {
     // Scripted posture for every non-player faction; the player's own posture was set with the sliders.
     applyAiPostures(app.state, app.playerFactionId);
     const aiChoices = await Promise.all(
-      aiFactionIds.map(async (factionId) => ({
-        factionId,
-        actions: await decideActions(app.state, factionId, app.rng, {
+      aiFactionIds.map(async (factionId) => {
+        // The agent may also choose its compute posture (replacing the scripted one) and decides launches itself.
+        const outcome: DecisionOutcome = {};
+        const actions = await decideActions(app.state, factionId, app.rng, {
           playerCommsContext: [
             buildFactionDecisionContext(factionId),
             buildNegotiationContext(negotiationRound, app.state, factionId),
           ].filter(Boolean).join('\n') || undefined,
-        }),
-      })),
+          outcome,
+        });
+        applyDecisionOutcome(app.state, factionId, outcome);
+        return { factionId, actions };
+      }),
     );
     for (const aiChoice of aiChoices) {
       choices[aiChoice.factionId] = aiChoice.actions;

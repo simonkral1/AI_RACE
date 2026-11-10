@@ -25,9 +25,9 @@ export const TIER_DEFAULTS: Record<TierName, { model: string; effort: Effort }> 
 
 /** Per-tier timeouts. Operational differs by family: GM calls are short, faction agents think longer. */
 export const TIER_TIMEOUT_MS: Record<TierName, { agents: number; gm: number }> = {
-  // Reflex calls are short, but each one spawns an agent process; under machine load that alone can take
-  // 15s or more, so the limit leaves room for it instead of failing the player's only input.
-  reflex: { agents: 45_000, gm: 45_000 },
+  // Per-turn limits on a warm session (process start-up is not counted: a fresh process gets AGENT_STARTUP_GRACE_MS
+  // on top, see server/warmSessions.ts). Reflex turns take 2-3s unloaded and under 10s on a busy machine.
+  reflex: { agents: 30_000, gm: 30_000 },
   operational: { agents: 90_000, gm: 45_000 },
   strategic: { agents: 120_000, gm: 120_000 },
 };
@@ -61,6 +61,28 @@ export const ENDPOINT_TIERS: Record<string, TierName> = {
   '/api/gm/adjudicate': 'strategic',
   '/api/gm/retrospective': 'strategic',
 };
+
+/**
+ * Queue priority (lower runs first): 0 = the player is waiting on it, 1 = the quarter is waiting on it,
+ * 2 = background narration and probes. Waiting items age so nothing starves (AGENT_QUEUE_AGING_MS).
+ */
+export const ENDPOINT_PRIORITY: Record<string, number> = {
+  '/api/gm/interpret-directive': 0,
+  '/api/gm/respond-directive': 0,
+  '/api/gm/ask': 0,
+  '/api/gm/advice': 0,
+  '/api/gm/explain': 0,
+  '/api/agents/comms': 0,
+  '/api/agents/decide': 1,
+  '/api/agents/negotiate': 1,
+  '/api/agents/respond': 1,
+  '/api/agents/launch-decision': 1,
+  '/api/agents/crisis-response': 1,
+  '/api/gm/adjudicate': 1,
+  '/api/gm/opening': 1,
+};
+
+export const priorityForEndpoint = (path: string): number => ENDPOINT_PRIORITY[path] ?? 2;
 
 export type ResolvedTier = { name: TierName; model: string; effort: Effort; timeoutMs: number };
 

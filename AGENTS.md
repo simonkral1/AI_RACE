@@ -119,9 +119,10 @@ The browser reaches it through the Vite proxy (`/api/agents`, `/api/gm`).
 
 - `src/ai/agentClient.ts` → `/api/agents/*`: faction agents (`decide`, `negotiate`, `respond`, `comms`), the
   strategic `launch-decision` and `crisis-response`, and stateless reflex `probe/<task>` calls used by
-  `dialogueAI`, `eventAI` and `narrativeAI`. Each faction is a persistent resumed session per game.
-- `src/ai/gmClient.ts` → `/api/gm/*`: the Gamemaster (persistent session per game, rolling history capped by
-  `GM_MAX_HISTORY_EVENTS`), including the strategic `adjudicate` and `retrospective`.
+  `dialogueAI`, `eventAI` and `narrativeAI`. Each faction is one warm session per game (see "Warm sessions").
+- `src/ai/gmClient.ts` → `/api/gm/*`: the Gamemaster (warm analyst session plus a reflex lane per game, rolling
+  history capped by `GM_MAX_HISTORY_EVENTS`), including the strategic `adjudicate` and `retrospective`. The GM
+  game id follows `newAgentGame()`.
 - `src/ai/agentStatus.ts`: `AgentUnavailableError` (network, HTTP error, timeout, server-reported timeout or agent
   error) versus `AgentInvalidReplyError` (the agent answered with something unusable), and `getAgentStatus()`
   (last success/failure per tier). The established client functions still return `null` on any failure so
@@ -130,6 +131,15 @@ The browser reaches it through the Vite proxy (`/api/agents`, `/api/gm`).
   session once and asks for corrected JSON. Wired into `gamemaster.interpretDirectiveActions` and
   `llmDecision.decideActionsWithLlm`, both validating with `getActionIssue`/`validateActionPlan`
   (`src/core/actionRules.ts`). The server also schema-checks every structured reply before returning it.
+- Prompts follow the rules in `BALANCE`: `server/gameRules.ts` builds the rules text in every faction persona;
+  `src/ai/agentContext.ts` builds the state sections (posture, research, own launch band, rivals, window moves,
+  governments); `src/ai/launchPrompt.ts` builds the strategic launch question. Agents see only the launch-risk
+  band, never the true value. The decide reply is `{ actions, posture? }` (posture: three integers summing to
+  100, validated, applied with `setPosture` in `turnFlow.advance()`; without it the scripted
+  `posturePolicy` applies). A lab that can announce or launch is asked `agentLaunchDecision` first
+  (`askLaunchDecision` in `llmDecision.ts`; one retry, then it holds this quarter and the failure is recorded
+  in `getAgentStatus().strategic`); `deploy_agi` is never part of the decide reply. The directive interpreter
+  may also return `posture` ("move 20 points to safety"); `orders` can then be empty.
 - `?no_llm=1` makes every agent client return `null` without touching the network. Use it in browser tests
   unless you are explicitly validating live agent behaviour. Mocked `/api/**` routes in `tests/e2e` work as before.
 
@@ -144,7 +154,7 @@ npm run agent-server  # Faction agents + GM :8788
 
 | Tier | Default | Timeout | Endpoints |
 |------|---------|---------|-----------|
-| `reflex` | `claude-haiku-5-5`, low | 15s | gm/interpret-directive, action-review, narrate-event, introduce-event, agents/probe/* |
+| `reflex` | `claude-haiku-5-5`, low | 30s | gm/interpret-directive, action-review, narrate-event, introduce-event, agents/probe/* |
 | `operational` | `claude-sonnet-5-5`, low | 45s gm / 90s agents | agents/decide, negotiate, respond, comms; gm/advice, ask, explain, turn-summary, opening, summary, respond-directive |
 | `strategic` | `claude-opus-5-5`, medium | 120s | agents/launch-decision, agents/crisis-response, gm/adjudicate, gm/retrospective |
 
@@ -155,6 +165,28 @@ Override per tier with `AGENT_TIER_<NAME>_MODEL`, `AGENT_TIER_<NAME>_EFFORT` (`l
 
 The tier models need a recent bundled Claude Code CLI: `@anthropic-ai/claude-agent-sdk` must be `^0.3.322` or newer
 (0.3.170 answers `claude-opus-5-5` with "Claude Code 2.1.170 does not support this model"). Run `npm install` after pulling.
+
+### Warm sessions (`server/warmSessions.ts`)
+
+A call used to spawn a fresh `claude` process (3s unloaded, 15-30s on a busy machine). The server now keeps one
+long-lived process per session key through the SDK's streaming input mode (`query({ prompt: <async iterable> })`)
+and sends it successive user messages. Keys per game: `game:faction` (five), `gm:game` (analyst: operational and
+strategic), `gmfast:game` (GM reflex calls: directive interpretation, narration), `probe:game:0|1` (stateless
+probes, fresh conversation every 24 turns).
+
+- Model and effort are switched per call with `Query.setModel()` / `applyFlagSettings({ effortLevel })`, so one
+  faction session answers operational and strategic calls.
+- Streaming input cannot change `outputFormat` per message, so structured replies are requested in the prompt text,
+  parsed and schema-checked on the server, with one repair turn in the same session. Replies stay `{ output }`.
+- Queue: at most `AGENT_MAX_CONCURRENCY` turns run at once (default 4), one per session. Priority 0 = the player is
+  waiting (directive interpretation, ask, advice, comms), 1 = the quarter is waiting (decide, negotiate,
+  launch-decision, ...), 2 = background narration and probes. Waiting items age (`AGENT_QUEUE_AGING_MS`).
+- Per-call timeout (tier timeout) interrupts the turn and keeps the process; a fresh process gets
+  `AGENT_STARTUP_GRACE_MS` extra on its first turn. A process that dies is restarted with `resume` (the agent keeps
+  its memory), then clean. Idle processes close after `AGENT_SESSION_IDLE_MS` (10 min) and resume on next use;
+  at most `AGENT_MAX_LIVE_SESSIONS` (10) live at once. `POST /api/agents/reset` stops and forgets a game;
+  `POST /api/agents/warm` starts a game's processes ahead of use (the client calls it from `newAgentGame()`).
+- `GET /api/agents/health` includes `pool` (live sessions, queue, process starts, calls).
 
 Server replies are `{ output }` (faction) or `{ content }` (GM, plus `output` for structured endpoints). On failure
 the payload is null with `error`: `timeout`, `agent_error` or `invalid_reply`.

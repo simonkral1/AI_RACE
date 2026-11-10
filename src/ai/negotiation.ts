@@ -3,6 +3,7 @@ import { getObservedFaction, observedCapability } from '../core/intelligence.js'
 import { activeAgreements, bilateralTrust } from '../core/campaign.js';
 import { FACTION_TEMPLATES } from '../data/factions.js';
 import { agentNegotiate, agentRespond } from './agentClient.js';
+import { ownRiskSection, windowSection } from './agentContext.js';
 
 /**
  * Negotiation phase: each turn, before factions decide actions, every AI
@@ -77,6 +78,7 @@ const buildNegotiationPrompt = (state: GameState, factionId: string): string => 
       'message: 1-2 sentences, in-world, no markdown.',
       'Pick the counterpart where diplomacy matters most this quarter (high tension, alliance upkeep, safety risk, or strategic opportunity).',
       'Stay true to faction incentives; do not promise what the faction would not do.',
+      'Launch risk is only ever a band, never an exact number: argue from the band, not from invented figures.',
     ],
     turn: { year: state.year, quarter: state.quarter, index: state.turn },
     globalSafety: round(state.globalSafety),
@@ -86,10 +88,14 @@ const buildNegotiationPrompt = (state: GameState, factionId: string): string => 
       type: faction.type,
       strategy,
       capabilityScore: round(faction.capabilityScore),
-      safetyScore: round(faction.safetyScore),
+      assurance: round(faction.safetyScore),
       trust: round(faction.resources.trust),
       influence: round(faction.resources.influence),
+      ...(faction.type === 'lab' ? { launchRisk: ownRiskSection(state, factionId) } : {}),
     },
+    // Deployment windows are the moments diplomacy matters most: a launch is a gamble shown as a band, and
+    // while a window is open labs can share safety work and governments can seek an injunction.
+    deploymentWindows: windowSection(state, factionId).openWindows,
     counterparts,
     activeAgreements: activeAgreements(state, factionId),
   };

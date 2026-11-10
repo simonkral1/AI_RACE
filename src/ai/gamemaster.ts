@@ -4,6 +4,7 @@ import {
   GameState,
   ResourceKey,
   BranchId,
+  Posture,
 } from '../core/types.js';
 import { EventDefinition, EventChoice } from '../data/events.js';
 import {
@@ -22,6 +23,10 @@ import {
 import { extractJsonSnippet } from './llmParsing.js';
 import { requestWithRepair, type RepairValidation } from './agentRepair.js';
 import { validateActionPlan } from '../core/actionRules.js';
+import { BALANCE } from '../core/constants.js';
+import { clampPostureShift } from '../core/posture.js';
+import { TARGET_REQUIRED, ownRiskSection, postureSection, windowSection } from './agentContext.js';
+import { validatePostureReply } from './llmDecision.js';
 import { getObservedFaction } from '../core/intelligence.js';
 
 const GENERIC_TEXT_FALLBACK = 'The AGI race continues. Choose your path wisely.';
@@ -86,7 +91,14 @@ export type DirectiveActionTarget = {
 };
 
 export type DirectiveActionInterpretation = {
+  /** Orders for the action slots. May be empty when the directive only asks for a compute-posture shift. */
   orders: ActionChoice[];
+  /**
+   * Present when the directive asks to move compute between capability, safety and products (for example
+   * "move 20 points to safety"): the requested absolute posture, three integers summing to 100. The interface
+   * shows it and applies it with `setPosture`, which cuts a move larger than the inertia limit back.
+   */
+  posture?: Posture;
   source: 'llm' | 'error';
   note: string;
 };
@@ -217,14 +229,7 @@ type SanitizeOptions = {
 const DIRECTIVE_FALLBACK_NARRATIVE = 'Directive acknowledged, but no additional effects were applied.';
 const UNAVAILABLE_RESPONSE = '[AI Error] LLM response failed — check proxy connection and model config.';
 const DIRECTIVE_ACTION_ERROR_NOTE = '[AI Error] Unable to interpret directive. Check LLM connection and retry.';
-const TARGET_REQUIRED_ACTIONS = new Set([
-  'espionage',
-  'subsidize',
-  'regulate',
-  'form_alliance',
-  'executive_order',
-  'strategic_initiative',
-]);
+const TARGET_REQUIRED_ACTIONS = TARGET_REQUIRED;
 const SECRET_DIRECTIVE_HINTS = [
   'secret',
   'covert',
@@ -245,8 +250,8 @@ const OPEN_DIRECTIVE_HINTS = [
 // Smart template-based responses when LLM is unavailable
 const TEMPLATE_RESPONSES = {
   mechanic: {
-    safety: 'Safety score represents your alignment research progress. Higher safety reduces catastrophe risk when deploying AGI. Balance capability gains with adequate safety investment.',
-    capability: 'Capability score tracks your AI advancement. Higher capability brings you closer to AGI but increases global risk. The first to deploy safe AGI wins.',
+    safety: 'Assurance is how well your current frontier system is validated. It comes mainly from the safety share of your compute and drops at each capability milestone. Higher assurance narrows and lowers the launch-risk band you see before a launch; a launch is still a gamble.',
+    capability: 'Capability score tracks your AI advancement. Higher capability brings you closer to AGI but increases global risk. The first lab whose launch holds wins; a catastrophic launch ends the game for everyone.',
     actions: 'Each turn you can research capabilities, invest in safety, build compute, or deploy products. Choose wisely — every action has trade-offs.',
     trust: 'Soft power affects your funding and freedom to operate. Scandals or unsafe practices erode soft power. Open research and safety focus build it.',
     default: 'This mechanic affects how your faction competes in the AGI race. Balance short-term gains against long-term safety.',
@@ -256,7 +261,7 @@ const TEMPLATE_RESPONSES = {
     if (!faction) return 'Focus on building a balanced portfolio of capability and safety research.';
 
     const safetyGap = faction.capabilityScore - faction.safetyScore;
-    if (safetyGap > 20) return 'Warning: Your capability far outpaces safety. Prioritize alignment research or risk catastrophe.';
+    if (safetyGap > 20) return 'Warning: Your capability far outpaces safety. Raise your safety share of compute or accept a wider launch-risk band.';
     if (faction.resources.trust < 40) return 'Your soft power is dangerously low. Consider open research or a PR campaign.';
     if (faction.resources.compute < 30) return 'Compute constraints are limiting progress. Invest in infrastructure.';
     if (state.globalSafety < 40) return 'Global safety is critical. Consider coordinating with other factions on safety standards.';
@@ -901,6 +906,12 @@ Rules:
       name: action.name,
       requiresTarget: TARGET_REQUIRED_ACTIONS.has(action.id),
     }));
+    const focus = state.factions[factionId];
+    // Rule-aware context: the compute posture the player may shift, and the deployment-window moves that are
+    // legal right now (share_safety, injunction and sabotage are never legal without an open window).
+    const postureFacts = focus ? postureSection(focus) : null;
+    const windowFacts = windowSection(state, factionId);
+    const riskFacts = focus?.type === 'lab' ? ownRiskSection(state, factionId) : null;
 
     const prompt = `Game snapshot:
 ${stateJson}
@@ -912,6 +923,15 @@ Max action slots: ${Math.max(1, maxActions)}
 Allowed actions:
 ${JSON.stringify(actionCatalog, null, 2)}
 
+Compute posture (three integers summing to 100: capability, safety, products):
+${JSON.stringify(postureFacts, null, 2)}
+
+Deployment window (legal window moves right now):
+${JSON.stringify(windowFacts, null, 2)}
+${riskFacts ? `
+Your launch situation (the risk is only ever a band, never a single number):
+${JSON.stringify(riskFacts, null, 2)}
+` : ''}
 Valid targets:
 ${JSON.stringify(targets, null, 2)}
 
@@ -919,27 +939,33 @@ Return JSON only with this exact shape:
 {
   "orders": [
     {"actionId":"<allowed action id>","openness":"open|secret","targetFactionId":"<target id if required>"}
-  ]
+  ],
+  "posture": {"capability":N,"safety":N,"products":N}
 }
+"posture" is optional: include it only when the directive explicitly asks to shift compute between capability, safety and products (for example "move 20 points to safety").
 
 Rules:
-- Choose between one and ${Math.max(1, maxActions)} orders that directly express the directive.
+- Choose between one and ${Math.max(1, maxActions)} orders that directly express the directive. If the directive only asks to shift compute, "orders" may be an empty list.
 - Do not add unrelated actions or duplicate an order just to fill unused slots.
 - Preserve the player's stated targets, priorities, and constraints.
 - Use only allowed action ids.
+- share_safety, injunction and sabotage are only legal against a target listed in legalWindowMoves; never order them when no window is open.
 - Use a targetFactionId only for actions that require a target.
 - If a target is required, it must be one of the valid targets.
-- Use "secret" only when the directive clearly implies covert/private behavior.`;
+- Use "secret" only when the directive clearly implies covert/private behavior.
+- A posture is an absolute allocation built from the current "defaultThisQuarter" posture: take the points from the slot the player names (or evenly from the other two) and give them to the slot they name. At most ${BALANCE.posture.inertia} points may differ from "ranLastQuarter"; ask for what the player said and the game will cut it back if needed.`;
 
     const slots = Math.max(1, maxActions);
     const targetIds = targets.map((target) => target.id).join(', ') || 'none';
 
+    type Interpreted = { orders: ActionChoice[]; posture?: Posture };
+
     // Structurally sound orders from the latest reply; kept so a reply that is only illegal (for example
     // unaffordable) still yields a plan after the repair round-trip, as the player's own plan review
     // (validateActionPlan in the UI) will catch it. Structural failures stay errors.
-    let lastStructural: ActionChoice[] | null = null;
+    let lastStructural: Interpreted | null = null;
 
-    const validateReply = (raw: string): RepairValidation<ActionChoice[]> => {
+    const validateReply = (raw: string): RepairValidation<Interpreted> => {
       const snippet = extractJsonSnippet(raw, 'object');
       if (!snippet) return { ok: false, message: 'Reply was not a JSON object.' };
       let parsed: Record<string, unknown>;
@@ -948,12 +974,23 @@ Rules:
       } catch {
         return { ok: false, message: 'Reply was not valid JSON.' };
       }
+      const postureCheck = validatePostureReply(parsed);
+      if (!postureCheck.ok) {
+        lastStructural = null;
+        return postureCheck;
+      }
+      const posture = postureCheck.value ?? undefined;
       const rawOrders = Array.isArray(parsed.orders)
         ? parsed.orders
         : Array.isArray(parsed.actions)
           ? parsed.actions
           : [];
       const orders = normalizeInterpretedOrders(rawOrders, directive, factionId, allowedActions, targets, maxActions);
+      // A directive that only shifts compute is valid with no orders.
+      if (posture && rawOrders.length === 0) {
+        lastStructural = { orders: [], posture };
+        return { ok: true, value: { orders: [], posture } };
+      }
       if (!orders.length || orders.length !== Math.min(rawOrders.length, slots)) {
         lastStructural = null;
         return {
@@ -961,24 +998,33 @@ Rules:
           message: `Some orders were unusable. Return exactly ${slots} order(s) using only these action ids: ${allowedActions.map((a) => a.id).join(', ')}. Actions that need a target must name one of: ${targetIds}.`,
         };
       }
-      lastStructural = orders;
+      lastStructural = { orders, posture };
       const issue = validateActionPlan(state, factionId, orders);
-      return issue ? { ok: false, message: issue } : { ok: true, value: orders };
+      return issue ? { ok: false, message: issue } : { ok: true, value: { orders, posture } };
     };
 
     try {
-      const repaired = await requestWithRepair<string, ActionChoice[]>(
+      const repaired = await requestWithRepair<string, Interpreted>(
         (repairPrompt) => withTimeout(gmInterpretDirective(repairPrompt ?? prompt), DEFAULT_GAMEMASTER_TIMEOUT_MS, null),
         validateReply,
         { tier: 'reflex', endpoint: 'gm/interpret-directive' },
       );
-      const orders = repaired ?? lastStructural;
-      if (!orders) return { orders: [], source: 'error', note: DIRECTIVE_ACTION_ERROR_NOTE };
+      const result = repaired ?? lastStructural;
+      if (!result) return { orders: [], source: 'error', note: DIRECTIVE_ACTION_ERROR_NOTE };
 
+      const parts: string[] = [];
+      if (result.orders.length) parts.push(describeInterpretedOrders(result.orders, allowedActions, targets));
+      if (result.posture && focus) {
+        const requested = result.posture;
+        const reachable = clampPostureShift(focus.postureBase, requested);
+        const clamped = (['capability', 'safety', 'products'] as const).some((key) => reachable[key] !== requested[key]);
+        parts.push(`Compute posture ${requested.capability}/${requested.safety}/${requested.products}${clamped ? ` (limited to ${reachable.capability}/${reachable.safety}/${reachable.products} by the ${BALANCE.posture.inertia}-point limit)` : ''}`);
+      }
       return {
-        orders,
+        orders: result.orders,
+        ...(result.posture ? { posture: result.posture } : {}),
         source: 'llm',
-        note: `Plan: ${describeInterpretedOrders(orders, allowedActions, targets)}`,
+        note: `Plan: ${parts.join('  ')}`,
       };
     } catch {
       return { orders: [], source: 'error', note: DIRECTIVE_ACTION_ERROR_NOTE };
