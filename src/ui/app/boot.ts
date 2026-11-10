@@ -2,7 +2,7 @@ import { IntroSequence } from '../components/IntroSequence.js';
 import { clearAutosave, probeAutosave } from '../saveManager.js';
 import { createInitialState } from '../../core/state.js';
 import { ensureCampaignState } from '../../core/campaign.js';
-import { hasTutorialCompleted, startTutorial } from '../tutorial.js';
+import { installTutorialReplay, maybeStartTutorial } from '../tutorial.js';
 import { injectFactionChatModalStyles } from '../components/FactionChatModal.js';
 import { injectGamemasterModalStyles } from '../components/GamemasterModal.js';
 import { loadFromLocalStorage } from '../../core/persistence.js';
@@ -115,6 +115,9 @@ export const startCampaign = async (): Promise<void> => {
   // Record game start for statistics
   recordGameStart(app.playerFactionId);
 
+  // First-run tutorial: starts now, runs beside the game, and never waits for the analyst.
+  maybeStartTutorial();
+
   // Generate opening briefing from the analyst
   app.gamemasterLoading = true;
   renderGamemasterPanelUI();
@@ -138,11 +141,6 @@ export const startCampaign = async (): Promise<void> => {
   app.gamemasterLoading = false;
   renderGamemasterPanelUI();
   updateGamemasterModalState();
-
-  // Start tutorial for new players
-  if (!hasTutorialCompleted()) {
-    setTimeout(() => startTutorial(), 500);
-  }
 };
 
 /**
@@ -301,6 +299,7 @@ export const bootApp = (): void => {
   installDebugHooks();
   initTheme();
   bindGearMenu();
+  installTutorialReplay();
   injectGamemasterModalStyles();
   injectFactionChatModalStyles();
   injectCommandCenterStyles();

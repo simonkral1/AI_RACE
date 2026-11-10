@@ -26,7 +26,7 @@ import { chromium } from 'playwright';
 // ---------------------------------------------------------------------------
 const BASE_URL = process.env.BASE_URL || 'http://localhost:5173';
 const OUT_DIR = path.resolve(process.env.OUT_DIR || 'output/overnight/smoke');
-const GAME_URL = `${BASE_URL}/?no_llm=1`;
+const GAME_URL = `${BASE_URL}/?no_llm=1&tutorial=0`;
 
 // Generous-but-bounded waits (ms)
 const SHORT = 800;
