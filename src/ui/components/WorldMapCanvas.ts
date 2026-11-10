@@ -3,15 +3,32 @@ import { icon as svgIcon } from '../icons.js';
 import type { NegotiationExchange } from '../../ai/negotiation.js';
 import { ensureCampaignState } from '../../core/campaign.js';
 import { getObservedFaction } from '../../core/intelligence.js';
+import {
+  CONTESTED_REGIONS,
+  WORLD_H,
+  alignmentLabel,
+  alignmentRgb,
+  getWorldGeometry,
+  projectWorld,
+  regionAlignments,
+  regionForAsset,
+  type ContestedRegionId,
+  type WorldGeometry,
+} from '../map/geography.js';
+import { ASSET_GLYPHS, ASSET_KINDS, assetGlyphSvg, drawAssetGlyph, glyphSpec } from '../map/glyphs.js';
+import { layoutLabels, type LabelItem, type PlacedLabel, type Rect, type Side } from '../map/labels.js';
+import { DEFAULT_THEME, readMapTheme, renderStaticLayer, type Glow, type MapTheme } from '../map/staticLayer.js';
 
 /**
- * WorldMapCanvas — cinematic satellite world map (canvas 2D).
+ * WorldMapCanvas: the political "situation room" map (canvas 2D).
  *
- * Renders NASA Blue Marble imagery with night-light city glow, a dark
- * command-room treatment, glowing faction markers, animated tension /
- * alliance / diplomatic arcs, and smooth pan/zoom. DOM overlays provide
- * the dossier, legend, diplomacy feed, and accessible marker hit areas
- * (which also keep test selectors stable).
+ * Layout: a map band (canvas + DOM overlays) above a bottom console with tabs
+ * for diplomatic traffic, world relations and events. The base map (ocean,
+ * countries, bloc tints, contested-region hatching, glows) is rendered to an
+ * offscreen canvas and only redrawn when the camera or state changes; each
+ * frame draws animated overlays on top (arcs, markers, labels). DOM overlays
+ * provide the dossier, legend and accessible marker hit areas (which also
+ * keep test selectors stable).
  */
 
 export type MapTargetAction = {
@@ -35,18 +52,18 @@ export type WorldMapCallbacks = {
 };
 
 // ---------------------------------------------------------------------------
-// Geography
+// Static data
 // ---------------------------------------------------------------------------
 
-const FACTION_GEO: Record<string, { lon: number; lat: number; align: 'left' | 'right' }> = {
-  us_lab_a: { lon: -122.4, lat: 37.8, align: 'right' },   // OpenBrain — San Francisco
-  us_lab_b: { lon: -97.7, lat: 30.3, align: 'right' },    // Nexus Labs — Austin
-  us_gov: { lon: -77.0, lat: 38.9, align: 'left' },       // US Executive — Washington DC
-  cn_lab: { lon: 120.2, lat: 30.3, align: 'left' },       // DeepCent — Hangzhou
-  cn_gov: { lon: 116.4, lat: 39.9, align: 'right' },      // PRC Executive — Beijing
+const FACTION_GEO: Record<string, { lon: number; lat: number; prefer: Side }> = {
+  us_lab_a: { lon: -122.4, lat: 37.8, prefer: 'left' },   // OpenBrain, San Francisco
+  us_lab_b: { lon: -97.7, lat: 30.3, prefer: 'below' },   // Nexus Labs, Austin
+  us_gov: { lon: -77.0, lat: 38.9, prefer: 'right' },     // US Executive, Washington DC
+  cn_lab: { lon: 120.2, lat: 30.3, prefer: 'right' },     // DeepCent, Hangzhou
+  cn_gov: { lon: 116.4, lat: 39.9, prefer: 'left' },      // PRC Executive, Beijing
 };
 
-// Bright palette tuned for the dark satellite backdrop
+// Bright palette tuned for the dark political backdrop
 export const FACTION_MAP_COLORS: Record<string, string> = {
   us_lab_a: '#4da3ff',
   us_lab_b: '#b78aff',
@@ -69,110 +86,116 @@ const INTENT_LABELS: Record<string, string> = {
 const escapeHtmlWM = (t: string): string =>
   t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-// World coordinates: u in [0,1] (lon), v in [0,0.5] (lat, 2:1 equirect)
-const WORLD_H = 0.5;
-
-const projectWorld = (lon: number, lat: number): { x: number; y: number } => ({
-  x: (lon + 180) / 360,
-  y: ((90 - lat) / 180) * WORLD_H,
-});
-
 const tensionKeyFor = (a: string, b: string): string => [a, b].sort().join(':');
+
+const hexToRgb = (hex: string): string => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return '216, 230, 255';
+  const n = parseInt(m[1], 16);
+  return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
+};
+
+type AssetView = {
+  id: string;
+  name: string;
+  kind: string;
+  ownerId: string;
+  region?: string;
+  longitude: number;
+  latitude: number;
+  description: string;
+  alignment?: number;
+  contested?: boolean;
+};
+
+const assetsOf = (state: GameState): AssetView[] =>
+  ensureCampaignState(state).assets as unknown as AssetView[];
 
 // ---------------------------------------------------------------------------
 // Singleton instance (survives re-renders; main.ts calls mountWorldMap often)
 // ---------------------------------------------------------------------------
 
 type View = { cx: number; cy: number; zoom: number };
+type ConsoleTab = 'traffic' | 'relations' | 'events';
+
+type Dock = { x: number; y: number; w: number; h: number; wide: boolean; outside?: boolean };
 
 type Instance = {
   root: HTMLElement;
+  band: HTMLElement;
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
+  staticCanvas: HTMLCanvasElement;
+  staticKey: string;
   hitLayer: HTMLElement;
   hudLayer: HTMLElement;
+  legendEl: HTMLElement;
+  dossierEl: HTMLElement | null;
+  dossierSizes: { normal: { w: number; h: number }; wide: { w: number; h: number } } | null;
+  dossierDock: Dock | null;
   cameraControls: HTMLElement;
-  feedEl: HTMLElement;
+  consoleEl: HTMLElement;
+  consoleTabs: HTMLElement;
+  consoleBody: HTMLElement;
   statusEl: HTMLElement;
   props: WorldMapProps;
   callbacks: WorldMapCallbacks;
   view: View;
   targetView: View;
+  homed: boolean;
   raf: number;
   dayImg: HTMLImageElement;
-  nightImg: HTMLImageElement;
   dayReady: boolean;
-  nightReady: boolean;
+  geometry: WorldGeometry | null;
+  theme: MapTheme;
   resizeObserver: ResizeObserver;
   destroyed: boolean;
   lastPropsKey: string;
 };
 
 let instance: Instance | null = null;
+let activeTab: ConsoleTab = 'traffic';
+let legendOpenPref: boolean | null = null;
 
 export const resetWorldMapView = (): void => {
-  if (instance) {
-    instance.targetView = { ...HOME_VIEW };
-  }
+  if (!instance) return;
+  const rect = instance.canvas.getBoundingClientRect();
+  instance.targetView = homeView(rect.width || 1000, rect.height || 600);
+  instance.homed = true;
 };
 
-// Centered between the US west coast and eastern China so all five faction
-// HQs are on screen at game start; vertical letterboxing is allowed.
-// cx is nudged right so the action centers in the area left of the floating
-// command rail (which covers the right ~430px of the full-bleed canvas).
-const HOME_VIEW: View = { cx: 0.52, cy: 0.21, zoom: 1.05 };
+// Home view: fit the longitudes that matter (US west coast to eastern China)
+// into the area beside the command rail, so every faction HQ is on screen.
+const HOME_LON_MIN = -138;
+const HOME_LON_MAX = 150;
 const MAP_RAIL_SAFE = 452;
 
 /** Width available to the map before the floating command rail begins. */
 const mapViewportWidth = (width: number): number =>
   width > 980 ? Math.max(320, width - MAP_RAIL_SAFE) : width;
 
-const ASSET_OFFSETS: Record<string, { x: number; y: number }> = {
-  virginia_compute: { x: 38, y: -42 },
-  shanghai_compute: { x: 42, y: 58 },
-  chip_supply: { x: -26, y: -22 },
-  us_market: { x: 30, y: 24 },
-  cn_market: { x: -28, y: -42 },
-};
-
-const assetScreenPosition = (inst: Instance, asset: { id: string; longitude: number; latitude: number }, w: number, h: number): { x: number; y: number } => {
-  const position = worldToScreen(inst, projectWorld(asset.longitude, asset.latitude).x, projectWorld(asset.longitude, asset.latitude).y, w, h);
-  const offset = ASSET_OFFSETS[asset.id] ?? { x: 0, y: 0 };
-  return { x: position.x + offset.x, y: position.y + offset.y };
+const homeView = (w: number, _h: number): View => {
+  const usableW = mapViewportWidth(w);
+  const span = (HOME_LON_MAX - HOME_LON_MIN) / 360;
+  const pad = usableW < 600 ? 22 : 40;
+  const scale = (usableW - pad * 2) / span;
+  return {
+    cx: (HOME_LON_MIN + HOME_LON_MAX) / 2 / 360 + 0.5,
+    cy: projectWorld(0, 24).y,
+    zoom: Math.max(1, scale / usableW),
+  };
 };
 
 const factionLabel = (faction: FactionState, canvasWidth: number): string => {
-  if (canvasWidth >= 700) return faction.name;
-  if (canvasWidth >= 500) {
-    const medium: Record<string, string> = {
-      us_lab_a: 'OpenBrain',
-      us_lab_b: 'Nexus',
-      us_gov: 'US Gov',
-      cn_lab: 'DeepCent',
-      cn_gov: 'PRC Gov',
-    };
-    return medium[faction.id] ?? faction.name;
-  }
-  const compact: Record<string, string> = {
-    us_lab_a: 'OB',
+  if (canvasWidth >= 640) return faction.name;
+  const medium: Record<string, string> = {
+    us_lab_a: 'OpenBrain',
     us_lab_b: 'Nexus',
     us_gov: 'US Gov',
-    cn_lab: 'DC',
+    cn_lab: 'DeepCent',
     cn_gov: 'PRC Gov',
   };
-  return compact[faction.id] ?? faction.name;
-};
-
-const factionLabelOffset = (factionId: string, canvasWidth: number): number => {
-  if (canvasWidth >= 700) return 0;
-  const denseRows: Record<string, number> = {
-    us_lab_a: -20,
-    us_lab_b: 18,
-    us_gov: 0,
-    cn_lab: 18,
-    cn_gov: -18,
-  };
-  return denseRows[factionId] ?? 0;
+  return medium[faction.id] ?? faction.name;
 };
 
 // ---------------------------------------------------------------------------
@@ -199,29 +222,39 @@ export const mountWorldMap = (
   const root = document.createElement('div');
   root.className = 'world-map world-map--cinematic';
 
+  const band = document.createElement('div');
+  band.className = 'world-map__band';
+  root.appendChild(band);
+
   const canvas = document.createElement('canvas');
   canvas.className = 'world-map__canvas';
-  root.appendChild(canvas);
+  band.appendChild(canvas);
 
   const hitLayer = document.createElement('div');
   hitLayer.className = 'world-map__hit-layer';
-  root.appendChild(hitLayer);
+  band.appendChild(hitLayer);
 
   const hudLayer = document.createElement('div');
   hudLayer.className = 'world-map__hud-layer';
-  root.appendChild(hudLayer);
+  band.appendChild(hudLayer);
 
   const cameraControls = document.createElement('div');
   cameraControls.className = 'world-map__camera-controls';
-  root.appendChild(cameraControls);
+  band.appendChild(cameraControls);
 
   const statusEl = document.createElement('div');
   statusEl.className = 'world-map__status';
-  root.appendChild(statusEl);
+  band.appendChild(statusEl);
 
-  const feedEl = document.createElement('div');
-  feedEl.className = 'world-map__feed world-map__feed--hud';
-  root.appendChild(feedEl);
+  const consoleEl = document.createElement('div');
+  consoleEl.className = 'world-map__console';
+  const consoleTabs = document.createElement('div');
+  consoleTabs.className = 'world-map__console-tabs';
+  consoleTabs.setAttribute('role', 'tablist');
+  const consoleBody = document.createElement('div');
+  consoleBody.className = 'world-map__console-body';
+  consoleEl.append(consoleTabs, consoleBody);
+  root.appendChild(consoleEl);
 
   const ctx = canvas.getContext('2d');
   if (!ctx) {
@@ -230,44 +263,57 @@ export const mountWorldMap = (
   }
 
   const dayImg = new Image();
-  const nightImg = new Image();
+  const initial = homeView(1000, 600);
 
   const inst: Instance = {
     root,
+    band,
     canvas,
     ctx,
+    staticCanvas: document.createElement('canvas'),
+    staticKey: '',
     hitLayer,
     hudLayer,
+    legendEl: buildLegend(),
+    dossierEl: null,
+    dossierSizes: null,
+    dossierDock: null,
     cameraControls,
-    feedEl,
+    consoleEl,
+    consoleTabs,
+    consoleBody,
     statusEl,
     props,
     callbacks,
-    view: { ...HOME_VIEW },
-    targetView: { ...HOME_VIEW },
+    view: { ...initial },
+    targetView: { ...initial },
+    homed: true,
     raf: 0,
     dayImg,
-    nightImg,
     dayReady: false,
-    nightReady: false,
+    geometry: null,
+    theme: DEFAULT_THEME,
     resizeObserver: new ResizeObserver(() => resizeCanvas(inst)),
     destroyed: false,
     lastPropsKey: '',
   };
 
-  dayImg.onload = () => { inst.dayReady = true; };
-  nightImg.onload = () => { inst.nightReady = true; };
-  // 8192x4096 textures; fall back to the smaller NASA set if missing
-  dayImg.onerror = () => { dayImg.onerror = null; dayImg.src = '/assets/earth-day.jpg'; };
-  nightImg.onerror = () => { nightImg.onerror = null; nightImg.src = '/assets/earth-night.jpg'; };
-  dayImg.src = '/assets/earth-day-8k.jpg';
-  nightImg.src = '/assets/earth-night-8k.jpg';
+  dayImg.onload = () => { inst.dayReady = true; inst.staticKey = ''; };
+  dayImg.src = '/assets/earth-day.jpg';
 
+  try {
+    inst.geometry = getWorldGeometry();
+  } catch {
+    inst.geometry = null;
+  }
+
+  hudLayer.appendChild(inst.legendEl);
   attachInteractions(inst);
   createCameraControls(inst);
-  inst.resizeObserver.observe(root);
+  inst.resizeObserver.observe(band);
 
   container.replaceChildren(root);
+  inst.theme = readMapTheme(root);
   resizeCanvas(inst);
   syncOverlays(inst);
 
@@ -289,22 +335,29 @@ const destroyInstance = (inst: Instance): void => {
 };
 
 const resizeCanvas = (inst: Instance): void => {
-  const rect = inst.root.getBoundingClientRect();
+  const rect = inst.band.getBoundingClientRect();
   if (rect.width < 2 || rect.height < 2) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   inst.canvas.width = Math.round(rect.width * dpr);
   inst.canvas.height = Math.round(rect.height * dpr);
   inst.canvas.style.width = `${rect.width}px`;
   inst.canvas.style.height = `${rect.height}px`;
+  inst.staticKey = '';
+  inst.dossierDock = null;
+  if (inst.homed) {
+    const home = homeView(rect.width, rect.height);
+    inst.view = { ...home };
+    inst.targetView = { ...home };
+  }
 };
 
 // ---------------------------------------------------------------------------
 // View math
 // ---------------------------------------------------------------------------
 
-const viewScale = (inst: Instance, width: number): number => width * inst.view.zoom;
-
 const viewWidth = (width: number): number => mapViewportWidth(width);
+
+const viewScale = (inst: Instance, width: number): number => width * inst.view.zoom;
 
 const worldToScreen = (inst: Instance, wx: number, wy: number, w: number, h: number): { x: number; y: number } => {
   const usableW = viewWidth(w);
@@ -331,12 +384,35 @@ const clampView = (view: View, w: number, h: number): void => {
   const halfW = (usableW / 2) / s;
   view.cx = Math.min(1 - halfW, Math.max(halfW, view.cx));
   if (s * WORLD_H <= h) {
-    // Whole world height fits: letterbox against the space backdrop
+    // Whole world height fits: centre it; ocean fills the rest of the band
     view.cy = WORLD_H / 2;
   } else {
     const halfH = (h / 2) / s;
     view.cy = Math.min(WORLD_H - halfH, Math.max(halfH, view.cy));
   }
+};
+
+const panByPixels = (inst: Instance, dx: number, dy: number, rect: DOMRect): void => {
+  inst.homed = false;
+  const s = viewScale(inst, viewWidth(rect.width));
+  inst.targetView.cx -= dx / s;
+  inst.targetView.cy -= dy / s;
+  inst.view.cx -= dx / s;
+  inst.view.cy -= dy / s;
+  clampView(inst.targetView, rect.width, rect.height);
+  clampView(inst.view, rect.width, rect.height);
+};
+
+const zoomAt = (inst: Instance, factor: number, sx: number, sy: number, rect: DOMRect): void => {
+  inst.homed = false;
+  const before = screenToWorld(inst, sx, sy, rect.width, rect.height);
+  inst.targetView.zoom *= factor;
+  clampView(inst.targetView, rect.width, rect.height);
+  const s = viewScale(inst, viewWidth(rect.width)) * (inst.targetView.zoom / inst.view.zoom);
+  const usableW = viewWidth(rect.width);
+  inst.targetView.cx = before.x - (sx - usableW / 2) / s;
+  inst.targetView.cy = before.y - (sy - rect.height / 2) / s;
+  clampView(inst.targetView, rect.width, rect.height);
 };
 
 // ---------------------------------------------------------------------------
@@ -352,27 +428,6 @@ const attachInteractions = (inst: Instance): void => {
   const pointers = new Map<number, { x: number; y: number }>();
   let pinchDistance = 0;
   let pinchCenter = { x: 0, y: 0 };
-
-  const panByPixels = (dx: number, dy: number, rect: DOMRect): void => {
-    const s = viewScale(inst, viewWidth(rect.width));
-    inst.targetView.cx -= dx / s;
-    inst.targetView.cy -= dy / s;
-    inst.view.cx -= dx / s;
-    inst.view.cy -= dy / s;
-    clampView(inst.targetView, rect.width, rect.height);
-    clampView(inst.view, rect.width, rect.height);
-  };
-
-  const zoomAt = (factor: number, sx: number, sy: number, rect: DOMRect): void => {
-    const before = screenToWorld(inst, sx, sy, rect.width, rect.height);
-    inst.targetView.zoom *= factor;
-    clampView(inst.targetView, rect.width, rect.height);
-    const s = viewScale(inst, viewWidth(rect.width)) * (inst.targetView.zoom / inst.view.zoom);
-    const usableW = viewWidth(rect.width);
-    inst.targetView.cx = before.x - (sx - usableW / 2) / s;
-    inst.targetView.cy = before.y - (sy - rect.height / 2) / s;
-    clampView(inst.targetView, rect.width, rect.height);
-  };
 
   el.addEventListener('pointerdown', (event) => {
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -396,8 +451,8 @@ const attachInteractions = (inst: Instance): void => {
       const [a, b] = [...pointers.values()];
       const distance = Math.hypot(a.x - b.x, a.y - b.y);
       const center = { x: (a.x + b.x) / 2 - rect.left, y: (a.y + b.y) / 2 - rect.top };
-      if (pinchDistance > 0) zoomAt(distance / pinchDistance, center.x, center.y, rect);
-      panByPixels(center.x - (pinchCenter.x - rect.left), center.y - (pinchCenter.y - rect.top), rect);
+      if (pinchDistance > 0) zoomAt(inst, distance / pinchDistance, center.x, center.y, rect);
+      panByPixels(inst, center.x - (pinchCenter.x - rect.left), center.y - (pinchCenter.y - rect.top), rect);
       pinchDistance = distance;
       pinchCenter = { x: center.x + rect.left, y: center.y + rect.top };
       moved = true;
@@ -406,7 +461,7 @@ const attachInteractions = (inst: Instance): void => {
     const dx = event.clientX - lastX;
     const dy = event.clientY - lastY;
     if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
-    panByPixels(dx, dy, rect);
+    panByPixels(inst, dx, dy, rect);
     lastX = event.clientX;
     lastY = event.clientY;
   });
@@ -435,7 +490,7 @@ const attachInteractions = (inst: Instance): void => {
     const mx = event.clientX - rect.left;
     const my = event.clientY - rect.top;
     const factor = event.deltaY > 0 ? 1 / 1.18 : 1.18;
-    zoomAt(factor, mx, my, rect);
+    zoomAt(inst, factor, mx, my, rect);
   }, { passive: false });
 
   el.tabIndex = 0;
@@ -445,10 +500,10 @@ const attachInteractions = (inst: Instance): void => {
     const rect = el.getBoundingClientRect();
     if (event.key === '+' || event.key === '=') {
       event.preventDefault();
-      zoomAt(1.18, viewWidth(rect.width) / 2, rect.height / 2, rect);
+      zoomAt(inst, 1.18, viewWidth(rect.width) / 2, rect.height / 2, rect);
     } else if (event.key === '-' || event.key === '_') {
       event.preventDefault();
-      zoomAt(1 / 1.18, viewWidth(rect.width) / 2, rect.height / 2, rect);
+      zoomAt(inst, 1 / 1.18, viewWidth(rect.width) / 2, rect.height / 2, rect);
     } else if (event.key === '0' || event.key.toLowerCase() === 'r') {
       event.preventDefault();
       resetWorldMapView();
@@ -457,21 +512,12 @@ const attachInteractions = (inst: Instance): void => {
       const distance = event.shiftKey ? 60 : 24;
       const dx = event.key === 'ArrowLeft' ? distance : event.key === 'ArrowRight' ? -distance : 0;
       const dy = event.key === 'ArrowUp' ? distance : event.key === 'ArrowDown' ? -distance : 0;
-      panByPixels(dx, dy, rect);
+      panByPixels(inst, dx, dy, rect);
     }
   });
 };
 
 const createCameraControls = (inst: Instance): void => {
-  const style = document.createElement('style');
-  style.textContent = `
-    .world-map__camera-controls { position:absolute; top:54px; left:14px; z-index:3; display:flex; align-items:center; gap:4px; padding:4px; border:1px solid rgba(120,180,255,.18); border-radius:10px; background:rgba(8,16,28,.72); backdrop-filter:blur(8px); pointer-events:auto; }
-    .world-map__camera-btn { min-width:40px; height:36px; padding:0 9px; border:1px solid rgba(120,180,255,.25); border-radius:6px; background:rgba(20,36,58,.82); color:#cfe4ff; font:600 11px "IBM Plex Mono",monospace; cursor:pointer; }
-    .world-map__camera-btn:hover, .world-map__camera-btn:focus-visible { border-color:#5fd4ff; background:rgba(35,60,95,.9); outline:none; }
-    .world-map__camera-hint { margin-left:5px; padding:0 5px; color:rgba(160,190,225,.7); font:9px "IBM Plex Mono",monospace; white-space:nowrap; }
-    @media (max-width:520px) { .world-map__camera-hint { display:none; } .world-map__camera-controls { top:52px; left:10px; } }
-  `;
-  inst.cameraControls.appendChild(style);
   const makeButton = (label: string, visibleLabel: string, action: () => void): HTMLButtonElement => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -486,32 +532,13 @@ const createCameraControls = (inst: Instance): void => {
     });
     return button;
   };
-  const rect = (): DOMRect => inst.canvas.getBoundingClientRect();
+  const zoomCentre = (factor: number): void => {
+    const bounds = inst.canvas.getBoundingClientRect();
+    zoomAt(inst, factor, viewWidth(bounds.width) / 2, bounds.height / 2, bounds);
+  };
   inst.cameraControls.append(
-    makeButton('Zoom in', '+', () => {
-      const bounds = rect();
-      const usableW = viewWidth(bounds.width);
-      const factor = 1.18;
-      const before = screenToWorld(inst, usableW / 2, bounds.height / 2, bounds.width, bounds.height);
-      inst.targetView.zoom *= factor;
-      clampView(inst.targetView, bounds.width, bounds.height);
-      const scale = viewScale(inst, usableW);
-      inst.targetView.cx = before.x - (usableW / 2 - usableW / 2) / scale;
-      inst.targetView.cy = before.y - (bounds.height / 2 - bounds.height / 2) / scale;
-      clampView(inst.targetView, bounds.width, bounds.height);
-    }),
-    makeButton('Zoom out', '−', () => {
-      const bounds = rect();
-      const usableW = viewWidth(bounds.width);
-      const factor = 1 / 1.18;
-      const before = screenToWorld(inst, usableW / 2, bounds.height / 2, bounds.width, bounds.height);
-      inst.targetView.zoom *= factor;
-      clampView(inst.targetView, bounds.width, bounds.height);
-      const scale = viewScale(inst, usableW);
-      inst.targetView.cx = before.x - (usableW / 2 - usableW / 2) / scale;
-      inst.targetView.cy = before.y - (bounds.height / 2 - bounds.height / 2) / scale;
-      clampView(inst.targetView, bounds.width, bounds.height);
-    }),
+    makeButton('Zoom in', '+', () => zoomCentre(1.18)),
+    makeButton('Zoom out', '−', () => zoomCentre(1 / 1.18)),
     makeButton('Reset map view', 'Reset', () => resetWorldMapView()),
   );
   const hint = document.createElement('span');
@@ -575,6 +602,98 @@ const drawArc = (
   ctx.restore();
 };
 
+type Pt = { x: number; y: number };
+
+const MARKER_MIN_GAP = 28;
+
+/**
+ * Faction marker positions: true geography, nudged apart only where two
+ * markers would sit on top of each other (Beijing and Hangzhou at low zoom).
+ */
+const factionPositions = (inst: Instance, w: number, h: number): Map<string, Pt> => {
+  const out = new Map<string, Pt>();
+  for (const [id, geo] of Object.entries(FACTION_GEO)) {
+    const wp = projectWorld(geo.lon, geo.lat);
+    out.set(id, worldToScreen(inst, wp.x, wp.y, w, h));
+  }
+  const pts = [...out.values()];
+  for (let pass = 0; pass < 6; pass++) {
+    let moved = false;
+    for (let i = 0; i < pts.length; i++) {
+      for (let j = i + 1; j < pts.length; j++) {
+        let dx = pts[j].x - pts[i].x;
+        let dy = pts[j].y - pts[i].y;
+        let d = Math.hypot(dx, dy);
+        if (d >= MARKER_MIN_GAP) continue;
+        if (d < 0.01) { dx = 0; dy = 1; d = 1; }
+        const push = (MARKER_MIN_GAP - d) / 2;
+        const ux = dx / d;
+        const uy = dy / d;
+        pts[i].x -= ux * push;
+        pts[i].y -= uy * push;
+        pts[j].x += ux * push;
+        pts[j].y += uy * push;
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  return out;
+};
+
+type AssetPlacement = { asset: AssetView; anchor: Pt; pos: Pt; visible: boolean };
+
+const ICON_CLEARANCE = 24;
+
+/**
+ * Asset icons sit on their true location unless that would stack them on a
+ * faction marker or another asset; then they step out to the nearest free
+ * spot and the renderer draws a thin leader line back to the anchor.
+ */
+const placeAssets = (inst: Instance, factions: Map<string, Pt>, w: number, h: number): AssetPlacement[] => {
+  const usableW = viewWidth(w);
+  const occupied: Pt[] = [...factions.values()];
+  const result: AssetPlacement[] = [];
+  const dirs = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => (i * Math.PI) / 4 - Math.PI / 4);
+  for (const asset of assetsOf(inst.props.state)) {
+    const wp = projectWorld(asset.longitude, asset.latitude);
+    const anchor = worldToScreen(inst, wp.x, wp.y, w, h);
+    const free = (p: Pt): boolean => occupied.every((o) => Math.hypot(o.x - p.x, o.y - p.y) >= ICON_CLEARANCE);
+    let pos = anchor;
+    if (!free(pos)) {
+      search: for (const dist of [30, 44, 58]) {
+        for (const a of dirs) {
+          const candidate = { x: anchor.x + Math.cos(a) * dist, y: anchor.y + Math.sin(a) * dist };
+          if (candidate.x < 14 || candidate.x > usableW - 14 || candidate.y < 14 || candidate.y > h - 14) continue;
+          if (free(candidate)) { pos = candidate; break search; }
+        }
+      }
+    }
+    occupied.push(pos);
+    const visible = pos.x > -30 && pos.x < w + 30 && pos.y > -30 && pos.y < h + 30;
+    result.push({ asset, anchor, pos, visible });
+  }
+  return result;
+};
+
+const textWidthCache = new Map<string, number>();
+const measure = (ctx: CanvasRenderingContext2D, font: string, text: string): number => {
+  const key = `${font}|${text}`;
+  let width = textWidthCache.get(key);
+  if (width === undefined) {
+    ctx.save();
+    ctx.font = font;
+    width = ctx.measureText(text).width;
+    ctx.restore();
+    textWidthCache.set(key, width);
+  }
+  return width;
+};
+
+const FACTION_FONT = '600 12px "IBM Plex Mono", monospace';
+const ASSET_FONT = '500 10px "IBM Plex Mono", monospace';
+const REGION_FONT = '600 9px "IBM Plex Mono", monospace';
+
 const drawFrame = (inst: Instance): void => {
   const { ctx, canvas } = inst;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -582,80 +701,71 @@ const drawFrame = (inst: Instance): void => {
   const h = canvas.height / dpr;
   if (w < 2 || h < 2) return;
 
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
   easeView(inst, w, h);
 
   const now = performance.now();
-  const s = viewScale(inst, viewWidth(w));
+  const usableW = viewWidth(w);
+  const s = viewScale(inst, usableW);
   const origin = worldToScreen(inst, 0, 0, w, h);
-  const mapW = s;
-  const mapH = s * WORLD_H;
-
-  // Space backdrop
-  ctx.fillStyle = '#04070d';
-  ctx.fillRect(0, 0, w, h);
-
-  // Earth day texture
-  if (inst.dayReady) {
-    ctx.drawImage(inst.dayImg, origin.x, origin.y, mapW, mapH);
-  } else {
-    ctx.fillStyle = '#0a1626';
-    ctx.fillRect(origin.x, origin.y, mapW, mapH);
-  }
-
-  // Night lights — additive city glow
-  if (inst.nightReady) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    ctx.globalAlpha = 0.5;
-    ctx.drawImage(inst.nightImg, origin.x, origin.y, mapW, mapH);
-    ctx.restore();
-  }
-
-  // Cinematic dark-blue grade
-  ctx.save();
-  ctx.globalCompositeOperation = 'multiply';
-  ctx.fillStyle = 'rgb(158, 182, 215)';
-  ctx.fillRect(origin.x, origin.y, mapW, mapH);
-  ctx.restore();
-  ctx.fillStyle = 'rgba(4, 10, 22, 0.12)';
-  ctx.fillRect(origin.x, origin.y, mapW, mapH);
-
-  // Faint graticule
-  ctx.save();
-  ctx.strokeStyle = 'rgba(120, 180, 255, 0.07)';
-  ctx.lineWidth = 1;
-  for (let lon = -150; lon <= 180; lon += 30) {
-    const p = worldToScreen(inst, (lon + 180) / 360, 0, w, h);
-    if (p.x < -2 || p.x > w + 2) continue;
-    ctx.beginPath();
-    ctx.moveTo(p.x, Math.max(0, origin.y));
-    ctx.lineTo(p.x, Math.min(h, origin.y + mapH));
-    ctx.stroke();
-  }
-  for (let lat = -60; lat <= 80; lat += 30) {
-    const p = worldToScreen(inst, 0, ((90 - lat) / 180) * WORLD_H, w, h);
-    if (p.y < -2 || p.y > h + 2) continue;
-    ctx.beginPath();
-    ctx.moveTo(Math.max(0, origin.x), p.y);
-    ctx.lineTo(Math.min(w, origin.x + mapW), p.y);
-    ctx.stroke();
-  }
-  ctx.restore();
-
   const { state, negotiations, playerFactionId, selectedFactionId } = inst.props;
-  const screenPos = new Map<string, { x: number; y: number }>();
-  for (const [id, geo] of Object.entries(FACTION_GEO)) {
-    const wp = projectWorld(geo.lon, geo.lat);
-    screenPos.set(id, worldToScreen(inst, wp.x, wp.y, w, h));
+
+  const screenPos = factionPositions(inst, w, h);
+  const assetPlacements = placeAssets(inst, screenPos, w, h);
+  const assets = assetPlacements.map((p) => p.asset);
+  const alignments = regionAlignments(assets);
+
+  // Static base layer: redrawn only when something it depends on changes
+  const glows: Glow[] = [];
+  const glowScale = Math.sqrt(s / 1100);
+  for (const faction of Object.values(state.factions)) {
+    const pos = screenPos.get(faction.id);
+    if (!pos) continue;
+    const compute = Math.max(0, Math.min(100, faction.resources.compute));
+    const rgb = hexToRgb(FACTION_MAP_COLORS[faction.id] ?? '#ffffff');
+    if (faction.type === 'lab') {
+      glows.push({ x: pos.x, y: pos.y, radius: (26 + compute * 0.62) * glowScale, rgb, alpha: 0.14 + (compute / 100) * 0.3 });
+    } else {
+      glows.push({ x: pos.x, y: pos.y, radius: 26 * glowScale, rgb, alpha: 0.1 });
+    }
   }
+  const key = [
+    w, h, dpr,
+    origin.x.toFixed(1), origin.y.toFixed(1), s.toFixed(1),
+    inst.geometry ? 1 : 0, inst.dayReady ? 1 : 0,
+    glows.map((g) => `${Math.round(g.x)},${Math.round(g.y)},${Math.round(g.radius)},${g.alpha.toFixed(2)}`).join(';'),
+    [...alignments.entries()].map(([id, v]) => `${id}:${Math.round(v)}`).join(','),
+  ].join('|');
+  if (key !== inst.staticKey) {
+    const sc = inst.staticCanvas;
+    if (sc.width !== canvas.width || sc.height !== canvas.height) {
+      sc.width = canvas.width;
+      sc.height = canvas.height;
+    }
+    const sctx = sc.getContext('2d');
+    if (sctx) {
+      renderStaticLayer(sctx, {
+        w, h, dpr,
+        ox: origin.x,
+        oy: origin.y,
+        s,
+        geometry: inst.geometry,
+        dayImg: inst.dayReady ? inst.dayImg : null,
+        theme: inst.theme,
+        alignments,
+        glows,
+      });
+      inst.staticKey = key;
+    }
+  }
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(inst.staticCanvas, 0, 0, w, h);
 
   // Tension arcs
-  for (const [key, tension] of state.tensions.entries()) {
+  for (const [k, tension] of state.tensions.entries()) {
     if (tension < 12) continue;
-    const [a, b] = key.split(':');
+    const [a, b] = k.split(':');
     const pa = screenPos.get(a);
     const pb = screenPos.get(b);
     if (!pa || !pb) continue;
@@ -672,9 +782,9 @@ const drawFrame = (inst: Instance): void => {
   const allianceDrawn = new Set<string>();
   for (const [factionId, allies] of state.alliances.entries()) {
     for (const allyId of allies) {
-      const key = tensionKeyFor(factionId, allyId);
-      if (allianceDrawn.has(key)) continue;
-      allianceDrawn.add(key);
+      const k = tensionKeyFor(factionId, allyId);
+      if (allianceDrawn.has(k)) continue;
+      allianceDrawn.add(k);
       const pa = screenPos.get(factionId);
       const pb = screenPos.get(allyId);
       if (!pa || !pb) continue;
@@ -682,7 +792,7 @@ const drawFrame = (inst: Instance): void => {
     }
   }
 
-  // Diplomatic comms arcs — animated dashes
+  // Diplomatic comms arcs: animated dashes
   for (const exchange of negotiations) {
     const pa = screenPos.get(exchange.fromFactionId);
     const pb = screenPos.get(exchange.toFactionId);
@@ -698,98 +808,159 @@ const drawFrame = (inst: Instance): void => {
     });
   }
 
-  // The camera projects the world into the usable map viewport. Markers use
-  // that same projection, so China and the US remain geographically correct
-  // instead of being independently pushed away from the command rail.
-  const MARKER_MARGIN = 32; // px clearance from each edge
-  const usableW = viewWidth(w);
-  for (const faction of Object.values(state.factions)) {
-    const rawPos = screenPos.get(faction.id);
-    const geo = FACTION_GEO[faction.id];
-    if (!rawPos || !geo) continue;
-    const clampedPos = {
-      x: Math.max(MARKER_MARGIN, Math.min(usableW - MARKER_MARGIN, rawPos.x)),
-      y: Math.max(MARKER_MARGIN, Math.min(h - MARKER_MARGIN, rawPos.y)),
-    };
-    drawMarker(ctx, faction, clampedPos, geo.align, {
-      color: FACTION_MAP_COLORS[faction.id] ?? '#ffffff',
-      isPlayer: faction.id === playerFactionId,
-      isSelected: faction.id === selectedFactionId,
-      time: now,
-      canvasWidth: usableW,
-      labelYOffset: factionLabelOffset(faction.id, usableW),
-    });
-  }
-
-  // Strategic assets give the map a small number of concrete stakes without
-  // turning it into a territory layer. Their labels and descriptions live in
-  // DOM hit areas so they remain accessible and inspectable.
-  const assets = ensureCampaignState(state).assets.slice(0, 6);
-  for (const asset of assets) {
-    const projected = projectWorld(asset.longitude, asset.latitude);
-    const anchor = worldToScreen(inst, projected.x, projected.y, w, h);
-    const pos = assetScreenPosition(inst, asset, w, h);
-    if (pos.x < 0 || pos.x > w || pos.y < 0 || pos.y > h) continue;
+  // Asset icons
+  for (const placement of assetPlacements) {
+    if (!placement.visible) continue;
+    const { asset, anchor, pos } = placement;
     const color = FACTION_MAP_COLORS[asset.ownerId] ?? '#d8e6ff';
-    if (Math.abs(pos.x - anchor.x) > 1 || Math.abs(pos.y - anchor.y) > 1) {
+    if (Math.hypot(pos.x - anchor.x, pos.y - anchor.y) > 2) {
       ctx.save();
-      ctx.strokeStyle = `${color}88`;
+      ctx.strokeStyle = `rgba(${hexToRgb(color)}, 0.6)`;
       ctx.lineWidth = 1;
-      ctx.setLineDash([3, 3]);
+      ctx.setLineDash([2, 3]);
       ctx.beginPath();
       ctx.moveTo(anchor.x, anchor.y);
       ctx.lineTo(pos.x, pos.y);
       ctx.stroke();
       ctx.restore();
+      ctx.fillStyle = `rgba(${hexToRgb(color)}, 0.9)`;
+      ctx.beginPath();
+      ctx.arc(anchor.x, anchor.y, 2, 0, Math.PI * 2);
+      ctx.fill();
     }
-    ctx.save();
-    ctx.fillStyle = `${color}cc`;
-    ctx.strokeStyle = 'rgba(240,248,255,.9)';
-    ctx.lineWidth = 1;
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 7;
-    ctx.beginPath();
-    ctx.rect(anchor.x - 4, anchor.y - 4, 8, 8);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
+    const aligned = typeof asset.alignment === 'number' ? alignmentRgb(asset.alignment) : null;
+    drawAssetGlyph(ctx, asset.kind, pos.x, pos.y, 7, color, { alignmentRgb: aligned });
   }
 
-  // Vignette
-  const vignette = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.42, w / 2, h / 2, Math.max(w, h) * 0.75);
-  vignette.addColorStop(0, 'rgba(0,0,0,0)');
-  vignette.addColorStop(1, 'rgba(0, 2, 8, 0.55)');
-  ctx.fillStyle = vignette;
-  ctx.fillRect(0, 0, w, h);
+  // Faction markers
+  for (const faction of Object.values(state.factions)) {
+    const pos = screenPos.get(faction.id);
+    if (!pos) continue;
+    drawMarker(ctx, faction, pos, {
+      color: FACTION_MAP_COLORS[faction.id] ?? '#ffffff',
+      isPlayer: faction.id === playerFactionId,
+      isSelected: faction.id === selectedFactionId,
+      time: now,
+    });
+  }
 
-  syncHitAreas(inst, screenPos, w, h);
+  // Labels with collision avoidance
+  const items: LabelItem[] = [];
+  const obstacles: Rect[] = [];
+  for (const pos of screenPos.values()) obstacles.push({ x: pos.x - 15, y: pos.y - 15, w: 30, h: 30 });
+  for (const p of assetPlacements) if (p.visible) obstacles.push({ x: p.pos.x - 11, y: p.pos.y - 11, w: 22, h: 22 });
+
+  const factionLabels = new Map<string, string>();
+  for (const faction of Object.values(state.factions)) {
+    const pos = screenPos.get(faction.id);
+    const geo = FACTION_GEO[faction.id];
+    if (!pos || !geo) continue;
+    const text = factionLabel(faction, usableW) + (faction.id === playerFactionId ? ' · you' : '');
+    factionLabels.set(faction.id, text);
+    items.push({
+      id: `f:${faction.id}`,
+      anchor: pos,
+      gap: 19,
+      w: measure(ctx, FACTION_FONT, text) + 2,
+      h: 16,
+      priority: faction.id === playerFactionId ? 100 : faction.id === selectedFactionId ? 95 : 80,
+      required: true,
+      prefer: geo.prefer,
+    });
+  }
+  for (const p of assetPlacements) {
+    if (!p.visible) continue;
+    items.push({
+      id: `a:${p.asset.id}`,
+      anchor: p.pos,
+      gap: 12,
+      w: measure(ctx, ASSET_FONT, p.asset.name) + 2,
+      h: 13,
+      priority: 40,
+      required: false,
+      prefer: 'below',
+    });
+  }
+  for (const region of CONTESTED_REGIONS) {
+    const wp = projectWorld(region.anchor.lon, region.anchor.lat);
+    const pos = worldToScreen(inst, wp.x, wp.y, w, h);
+    if (pos.x < 0 || pos.x > usableW || pos.y < 0 || pos.y > h) continue;
+    const text = region.label.toUpperCase();
+    const tw = measure(ctx, REGION_FONT, text) + 2;
+    items.push({
+      id: `r:${region.id}`,
+      anchor: pos,
+      gap: -5.5,
+      w: tw,
+      h: 11,
+      priority: 10,
+      required: false,
+      prefer: 'below',
+    });
+  }
+  const placed = layoutLabels(items, obstacles, { x: 6, y: 6, w: usableW - 12, h: h - 12 });
+  drawLabels(ctx, placed, factionLabels, assets, selectedFactionId, playerFactionId, alignments);
+
+  syncHitAreas(inst, screenPos, assetPlacements, w, h);
+  dockDossier(inst, screenPos, placed, w, h);
+};
+
+const drawLabels = (
+  ctx: CanvasRenderingContext2D,
+  placed: Map<string, PlacedLabel>,
+  factionLabels: Map<string, string>,
+  assets: AssetView[],
+  selectedFactionId: string | null,
+  playerFactionId: string,
+  alignments: Map<ContestedRegionId, number>,
+): void => {
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.lineJoin = 'round';
+  const halo = (text: string, x: number, y: number, fill: string, width: number): void => {
+    ctx.lineWidth = width;
+    ctx.strokeStyle = 'rgba(3, 8, 15, 0.88)';
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = fill;
+    ctx.fillText(text, x, y);
+  };
+  for (const [id, label] of placed) {
+    const [kind, ref] = [id.slice(0, 1), id.slice(2)];
+    if (kind === 'f') {
+      ctx.font = FACTION_FONT;
+      const strong = ref === selectedFactionId || ref === playerFactionId;
+      halo(factionLabels.get(ref) ?? ref, label.x, label.y, strong ? '#ffffff' : '#e3eefc', 3.5);
+    } else if (kind === 'a') {
+      ctx.font = ASSET_FONT;
+      halo(assets.find((a) => a.id === ref)?.name ?? ref, label.x, label.y, 'rgba(206, 224, 246, 0.82)', 3);
+    } else {
+      ctx.font = REGION_FONT;
+      const alignment = alignments.get(ref as ContestedRegionId);
+      const [r, g, b] = alignmentRgb(alignment);
+      halo(CONTESTED_REGIONS.find((c) => c.id === ref)?.label.toUpperCase() ?? ref, label.x, label.y, `rgba(${r}, ${g}, ${b}, 0.9)`, 3);
+    }
+  }
+  ctx.restore();
 };
 
 const drawMarker = (
   ctx: CanvasRenderingContext2D,
   faction: FactionState,
-  pos: { x: number; y: number },
-  align: 'left' | 'right',
-  opts: { color: string; isPlayer: boolean; isSelected: boolean; time: number; canvasWidth: number; labelYOffset: number },
+  pos: Pt,
+  opts: { color: string; isPlayer: boolean; isSelected: boolean; time: number },
 ): void => {
-  const { color, isPlayer, isSelected, time, canvasWidth, labelYOffset } = opts;
+  const { color, isPlayer, isSelected, time } = opts;
   const pulse = 1 + 0.12 * Math.sin(time / 320);
-
-  // Outer glow
-  ctx.save();
-  const glow = ctx.createRadialGradient(pos.x, pos.y, 0, pos.x, pos.y, 26);
-  glow.addColorStop(0, `${color}55`);
-  glow.addColorStop(1, `${color}00`);
-  ctx.fillStyle = glow;
-  ctx.beginPath();
-  ctx.arc(pos.x, pos.y, 26, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
 
   // Capability ring
   const ringR = 12;
   const capShare = Math.max(0.02, Math.min(1, faction.capabilityScore / 100));
   ctx.save();
+  ctx.fillStyle = 'rgba(4, 9, 16, 0.55)';
+  ctx.beginPath();
+  ctx.arc(pos.x, pos.y, ringR + 1, 0, Math.PI * 2);
+  ctx.fill();
   ctx.strokeStyle = 'rgba(255,255,255,0.18)';
   ctx.lineWidth = 2.4;
   ctx.beginPath();
@@ -840,37 +1011,16 @@ const drawMarker = (
     ctx.stroke();
     ctx.restore();
   }
-
-  // Label with dark halo. Draw on the preferred side of the marker, but flip
-  // sides (and finally clamp) if the text would run off the canvas edge.
-  ctx.save();
-  ctx.font = '600 12px "IBM Plex Mono", monospace';
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-  const label = factionLabel(faction, canvasWidth) + (isPlayer ? ' · you' : '');
-  const labelW = ctx.measureText(label).width;
-  const EDGE = 6;
-  let lx = align === 'right' ? pos.x - 20 - labelW : pos.x + 20;
-  if (lx < EDGE) lx = pos.x + 20; // flip to right side
-  if (lx + labelW > canvasWidth - EDGE) lx = pos.x - 20 - labelW; // flip to left side
-  lx = Math.max(EDGE, Math.min(lx, canvasWidth - labelW - EDGE)); // last-resort clamp
-  ctx.shadowColor = 'rgba(0,0,0,0.9)';
-  ctx.shadowBlur = 6;
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = 'rgba(2, 8, 16, 0.85)';
-  ctx.strokeText(label, lx, pos.y + labelYOffset);
-  ctx.fillStyle = '#e8f2ff';
-  ctx.fillText(label, lx, pos.y + labelYOffset);
-  ctx.restore();
 };
 
 // ---------------------------------------------------------------------------
-// DOM overlays: hit areas, dossier, legend, feed
+// DOM overlays: hit areas, dossier docking, legend
 // ---------------------------------------------------------------------------
 
 const syncHitAreas = (
   inst: Instance,
-  screenPos: Map<string, { x: number; y: number }>,
+  screenPos: Map<string, Pt>,
+  assetPlacements: AssetPlacement[],
   w: number,
   h: number,
 ): void => {
@@ -905,9 +1055,8 @@ const syncHitAreas = (
     if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
   }
 
-  const assets = ensureCampaignState(inst.props.state).assets.slice(0, 6);
-  const usableW = viewWidth(w);
-  for (const asset of assets) {
+  for (const placement of assetPlacements) {
+    const { asset, pos, visible } = placement;
     let marker = inst.hitLayer.querySelector<HTMLButtonElement>(
       `.world-map__asset-marker[data-asset-id="${asset.id}"]`,
     );
@@ -916,31 +1065,122 @@ const syncHitAreas = (
       marker.type = 'button';
       marker.className = 'world-map__asset-marker';
       marker.dataset.assetId = asset.id;
-      marker.textContent = asset.kind.toUpperCase();
-      marker.style.position = 'absolute';
-      marker.style.width = '36px';
-      marker.style.height = '18px';
-      marker.style.padding = '0';
-      marker.style.border = '1px solid rgba(210,230,255,.65)';
-      marker.style.borderRadius = '4px';
-      marker.style.background = 'rgba(4,12,24,.82)';
-      marker.style.color = '#dcecff';
-      marker.style.font = '8px "IBM Plex Mono", monospace';
-      marker.style.cursor = 'help';
       marker.addEventListener('click', (event) => event.stopPropagation());
       inst.hitLayer.appendChild(marker);
     }
-    marker.title = `${asset.name}: ${asset.description}`;
-    marker.setAttribute('aria-label', `${asset.name}. ${asset.description}`);
-    const pos = assetScreenPosition(inst, asset, w, h);
-    const x = Math.max(18, Math.min(usableW - 18, pos.x));
-    const y = Math.max(18, Math.min(h - 18, pos.y));
-    const transform = `translate(${Math.round(x - 18)}px, ${Math.round(y - 9)}px)`;
+    marker.dataset.kind = asset.kind;
+    const alignmentNote = typeof asset.alignment === 'number'
+      ? ` Alignment: ${alignmentLabel(asset.alignment)} (${Math.round(asset.alignment)}).`
+      : '';
+    const region = regionForAsset(asset);
+    const regionNote = region ? ` Contested region: ${CONTESTED_REGIONS.find((r) => r.id === region)?.label}.` : '';
+    const text = `${asset.name} (${glyphSpec(asset.kind).label}). ${asset.description}${regionNote}${alignmentNote}`;
+    if (marker.title !== text) {
+      marker.title = text;
+      marker.setAttribute('aria-label', text);
+    }
+    const transform = `translate(${Math.round(pos.x - 13)}px, ${Math.round(pos.y - 13)}px)`;
     if (marker.dataset.t !== transform) {
       marker.dataset.t = transform;
       marker.style.transform = transform;
     }
-    marker.style.display = pos.x > -30 && pos.x < w + 30 && pos.y > -30 && pos.y < h + 30 ? 'block' : 'none';
+    const display = visible ? 'block' : 'none';
+    if (marker.style.display !== display) marker.style.display = display;
+  }
+};
+
+const rectOverlap = (a: Rect, b: Rect): number => {
+  const ow = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const oh = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return ow > 0 && oh > 0 ? ow * oh : 0;
+};
+
+/**
+ * Dock the dossier in the free corner that covers the fewest markers, never
+ * the selected one. Re-evaluated only when the current dock starts to collide
+ * (camera moved) so it does not wander.
+ */
+const dockDossier = (
+  inst: Instance,
+  screenPos: Map<string, Pt>,
+  placed: Map<string, PlacedLabel>,
+  w: number,
+  h: number,
+): void => {
+  const el = inst.dossierEl;
+  if (!el) return;
+  if (!inst.dossierSizes) {
+    el.classList.remove('world-map__dossier--wide');
+    const normal = { w: el.offsetWidth, h: el.offsetHeight };
+    el.classList.add('world-map__dossier--wide');
+    const wide = { w: el.offsetWidth, h: el.offsetHeight };
+    el.classList.remove('world-map__dossier--wide');
+    inst.dossierSizes = { normal, wide };
+  }
+  const usableW = viewWidth(w);
+  const { normal, wide } = inst.dossierSizes;
+  if (normal.w < 10 || normal.h < 10) return;
+  const margin = 12;
+  const selected = inst.props.selectedFactionId;
+
+  const obstacles: Array<{ rect: Rect; weight: number }> = [];
+  for (const [id, pos] of screenPos) {
+    obstacles.push({ rect: { x: pos.x - 18, y: pos.y - 18, w: 36, h: 36 }, weight: id === selected ? 1e5 : 60 });
+    const label = placed.get(`f:${id}`);
+    if (label) obstacles.push({ rect: label.rect, weight: id === selected ? 1e4 : 20 });
+  }
+  // Camera controls (top-left) and legend (bottom-left)
+  const legendH = inst.legendEl.offsetHeight || 36;
+  const legendW = inst.legendEl.offsetWidth || 120;
+  obstacles.push({ rect: { x: 0, y: 0, w: 260, h: 60 }, weight: 1e3 });
+  obstacles.push({ rect: { x: 0, y: h - legendH - margin, w: legendW + margin, h: legendH + margin }, weight: 5 });
+
+  const dock = (x: number, y: number, size: { w: number; h: number }, isWide: boolean): Dock => ({
+    x: Math.round(x), y: Math.round(y), w: size.w, h: size.h, wide: isWide,
+  });
+  const right = usableW - normal.w - margin;
+  const bottom = h - normal.h - margin;
+  const wideX = (usableW - wide.w) / 2;
+  const candidates: Dock[] = [
+    dock(right, margin, normal, false),
+    dock(right, bottom, normal, false),
+    dock(margin, bottom, normal, false),
+    dock(margin, 64, normal, false),
+    dock((usableW - normal.w) / 2, bottom, normal, false),
+    dock((usableW - normal.w) / 2, margin, normal, false),
+    // Short and wide when no tall column is free (narrow or low panels)
+    dock(wideX, h - wide.h - margin, wide, true),
+    dock(wideX, 64, wide, true),
+  ];
+  // Stacked layout (map above the rail): last resort is to slide over the
+  // console just below the band, which never hides a marker.
+  const roomBelow = inst.root.clientHeight - h - 8;
+  if (w <= 980 && roomBelow > 120) {
+    const d = dock(wideX, h + 6, { w: wide.w, h: Math.min(wide.h, roomBelow) }, true);
+    d.outside = true;
+    candidates.push(d);
+  }
+  const cost = (d: Dock): number => {
+    let total = 0;
+    for (const o of obstacles) total += rectOverlap(d, o.rect) > 0 ? o.weight : 0;
+    if (!d.outside && (d.x < 0 || d.y < 0 || d.x + d.w > usableW + 1 || d.y + d.h > h + 1)) total += 5e3;
+    return total;
+  };
+  let best = candidates[0];
+  let bestCost = Infinity;
+  for (const c of candidates) {
+    const cc = cost(c);
+    if (cc < bestCost) { best = c; bestCost = cc; }
+  }
+  const current = inst.dossierDock;
+  const keep = current && cost(current) <= bestCost + 0.5 ? current : best;
+  if (keep !== current) {
+    inst.dossierDock = keep;
+    el.classList.toggle('world-map__dossier--wide', keep.wide);
+    el.style.left = `${keep.x}px`;
+    el.style.top = `${keep.y}px`;
+    el.style.maxHeight = keep.outside ? `${keep.h}px` : '';
+    el.style.visibility = 'visible';
   }
 };
 
@@ -977,6 +1217,8 @@ const buildDossier = (inst: Instance): HTMLElement | null => {
   const dossier = document.createElement('aside');
   dossier.className = 'world-map__dossier world-map__dossier--hud';
   dossier.dataset.factionId = factionId;
+  // Hidden until docked so it never flashes over its own marker
+  dossier.style.visibility = 'hidden';
 
   const header = document.createElement('div');
   header.className = 'world-map__dossier-header';
@@ -994,7 +1236,8 @@ const buildDossier = (inst: Instance): HTMLElement | null => {
   const closeBtn = document.createElement('button');
   closeBtn.className = 'world-map__dossier-close';
   closeBtn.type = 'button';
-  closeBtn.textContent = '×';
+  closeBtn.setAttribute('aria-label', 'Close dossier');
+  closeBtn.innerHTML = svgIcon('x');
   closeBtn.addEventListener('click', () => callbacks.onSelectFaction(null));
   header.append(swatch, titleWrap, closeBtn);
   dossier.appendChild(header);
@@ -1050,25 +1293,51 @@ const buildDossier = (inst: Instance): HTMLElement | null => {
   return dossier;
 };
 
+const LEGEND_LINES: Array<[string, string]> = [
+  ['tension', 'Tension'],
+  ['alliance', 'Alliance'],
+  ['comms', 'Diplomatic traffic'],
+];
+
 const buildLegend = (): HTMLElement => {
-  const legend = document.createElement('div');
+  const legend = document.createElement('details');
   legend.className = 'world-map__legend world-map__legend--hud';
-  legend.innerHTML = [
-    '<span class="world-map__legend-item"><span class="world-map__legend-line world-map__legend-line--tension"></span>Tension</span>',
-    '<span class="world-map__legend-item"><span class="world-map__legend-line world-map__legend-line--alliance"></span>Alliance</span>',
-    '<span class="world-map__legend-item"><span class="world-map__legend-line world-map__legend-line--comms"></span>Diplomatic traffic</span>',
-  ].join('');
+  legend.open = legendOpenPref ?? (typeof window !== 'undefined' && window.innerWidth > 1100);
+  legend.addEventListener('toggle', () => { legendOpenPref = legend.open; });
+  const summary = document.createElement('summary');
+  summary.textContent = 'Legend';
+  legend.appendChild(summary);
+
+  const body = document.createElement('div');
+  body.className = 'world-map__legend-body';
+  const group = (title: string, entries: string[]): string =>
+    `<div class="world-map__legend-group"><span class="world-map__legend-heading">${title}</span>${entries.join('')}</div>`;
+  const lines = LEGEND_LINES.map(
+    ([cls, label]) =>
+      `<span class="world-map__legend-item"><span class="world-map__legend-line world-map__legend-line--${cls}"></span>${label}</span>`,
+  );
+  const kinds = ASSET_KINDS.map(
+    (kind) => `<span class="world-map__legend-item world-map__legend-item--asset" data-kind="${kind}">${assetGlyphSvg(kind)}${ASSET_GLYPHS[kind].label}</span>`,
+  );
+  const regions = [
+    '<span class="world-map__legend-item"><span class="world-map__legend-swatch world-map__legend-swatch--contested"></span>Contested region</span>',
+    '<span class="world-map__legend-item"><span class="world-map__legend-swatch world-map__legend-swatch--us"></span>US bloc</span>',
+    '<span class="world-map__legend-item"><span class="world-map__legend-swatch world-map__legend-swatch--cn"></span>PRC bloc</span>',
+    '<span class="world-map__legend-item"><span class="world-map__legend-swatch world-map__legend-swatch--glow"></span>Lab glow = compute</span>',
+  ];
+  body.innerHTML = group('Relations', lines) + group('Assets', kinds) + group('Regions', regions);
+  legend.appendChild(body);
   return legend;
 };
 
-const buildFeed = (inst: Instance): void => {
-  const { props, feedEl } = inst;
-  feedEl.replaceChildren();
+// ---------------------------------------------------------------------------
+// Console: diplomatic traffic, world relations, events
+// ---------------------------------------------------------------------------
 
-  const title = document.createElement('div');
-  title.className = 'world-map__feed-title';
-  title.textContent = 'Diplomatic traffic';
-  feedEl.appendChild(title);
+const buildTrafficPanel = (inst: Instance): HTMLElement => {
+  const { props } = inst;
+  const feed = document.createElement('div');
+  feed.className = 'world-map__feed';
 
   if (!props.negotiations.length) {
     const empty = document.createElement('div');
@@ -1076,8 +1345,8 @@ const buildFeed = (inst: Instance): void => {
     empty.textContent = props.campaignStarted
       ? 'No intercepts this quarter. Advance the turn to open the diplomatic phase.'
       : 'Start the campaign to see factions negotiate.';
-    feedEl.appendChild(empty);
-    return;
+    feed.appendChild(empty);
+    return feed;
   }
 
   for (const exchange of props.negotiations.slice(0, 10)) {
@@ -1093,12 +1362,17 @@ const buildFeed = (inst: Instance): void => {
     body.className = 'world-map__feed-message';
     body.textContent = exchange.message;
     item.append(meta, body);
-    feedEl.appendChild(item);
+    feed.appendChild(item);
   }
+  return feed;
 };
 
-/** Compact relations readout: active alliances + hottest tensions. */
-const buildRelationsCard = (inst: Instance): HTMLElement | null => {
+const relationsSection = (title: string, rows: string[], empty: string): string =>
+  `<section class="world-map__relations-col"><div class="world-map__relations-title">${title}</div>` +
+  (rows.length ? rows.join('') : `<div class="world-map__relations-empty">${empty}</div>`) +
+  '</section>';
+
+const buildRelationsPanel = (inst: Instance): HTMLElement => {
   const { state } = inst.props;
   const name = (id: string): string => state.factions[id]?.name ?? id;
 
@@ -1109,44 +1383,134 @@ const buildRelationsCard = (inst: Instance): HTMLElement | null => {
       const key = tensionKeyFor(factionId, allyId);
       if (seen.has(key)) continue;
       seen.add(key);
-      allianceRows.push(`${name(factionId)} + ${name(allyId)}`);
+      allianceRows.push(
+        `<div class="world-map__relations-row world-map__relations-row--alliance">${svgIcon('handshake')} ${escapeHtmlWM(`${name(factionId)} + ${name(allyId)}`)}</div>`,
+      );
     }
   }
 
   const tensionRows = [...state.tensions.entries()]
     .filter(([, value]) => value >= 15)
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 3)
+    .slice(0, 4)
     .map(([key, value]) => {
       const [a, b] = key.split(':');
-      return { label: `${name(a)} ↔ ${name(b)}`, value: Math.round(value) };
+      return `<div class="world-map__relations-row world-map__relations-row--tension">${svgIcon('zap')} ${escapeHtmlWM(`${name(a)} ↔ ${name(b)}`)}<span class="world-map__relations-value">${Math.round(value)}</span></div>`;
     });
 
-  if (!allianceRows.length && !tensionRows.length) return null;
+  const alignments = regionAlignments(assetsOf(state));
+  const regionRows = CONTESTED_REGIONS.filter((r) => alignments.has(r.id)).map((r) => {
+    const a = alignments.get(r.id) as number;
+    const [cr, cg, cb] = alignmentRgb(a);
+    const signed = `${a > 0 ? '+' : ''}${Math.round(a)}`;
+    return `<div class="world-map__relations-row"><span class="world-map__relations-dot" style="background:rgb(${cr},${cg},${cb})"></span>${escapeHtmlWM(r.label)} <span class="world-map__relations-note">${alignmentLabel(a)}</span><span class="world-map__relations-value">${signed}</span></div>`;
+  });
 
-  const card = document.createElement('div');
-  card.className = 'world-map__relations';
-  const title = document.createElement('div');
-  title.className = 'world-map__relations-title';
-  title.textContent = 'World relations';
-  card.appendChild(title);
-
-  for (const row of allianceRows) {
-    const el = document.createElement('div');
-    el.className = 'world-map__relations-row world-map__relations-row--alliance';
-    el.innerHTML = `${svgIcon('handshake')} ${escapeHtmlWM(row)}`;
-    card.appendChild(el);
-  }
-  for (const row of tensionRows) {
-    const el = document.createElement('div');
-    el.className = 'world-map__relations-row world-map__relations-row--tension';
-    el.innerHTML = `${svgIcon('zap')} ${escapeHtmlWM(`${row.label} — ${row.value}`)}`;
-    card.appendChild(el);
-  }
-  return card;
+  const panel = document.createElement('div');
+  panel.className = 'world-map__relations';
+  panel.innerHTML =
+    relationsSection('Alliances', allianceRows, 'No active alliances.') +
+    relationsSection('Hottest tensions', tensionRows, 'No tension above background level.') +
+    (regionRows.length ? relationsSection('Contested regions', regionRows, '') : '');
+  return panel;
 };
 
-/** Show a transient phase-status line on the map HUD (e.g. "Factions negotiating…"). */
+const buildEventsPanel = (inst: Instance): HTMLElement => {
+  const log = inst.props.state.log ?? [];
+  const panel = document.createElement('div');
+  panel.className = 'world-map__events';
+  if (!log.length) {
+    const empty = document.createElement('div');
+    empty.className = 'world-map__feed-empty';
+    empty.textContent = 'No events recorded yet.';
+    panel.appendChild(empty);
+    return panel;
+  }
+  for (const line of log.slice(-14).reverse()) {
+    const row = document.createElement('div');
+    row.className = 'world-map__event-row';
+    row.textContent = line;
+    panel.appendChild(row);
+  }
+  return panel;
+};
+
+const TAB_LABELS: Array<[ConsoleTab, string]> = [
+  ['traffic', 'Diplomatic traffic'],
+  ['relations', 'World relations'],
+  ['events', 'Events'],
+];
+
+const buildConsole = (inst: Instance): void => {
+  const { props, consoleTabs, consoleBody } = inst;
+  consoleTabs.replaceChildren();
+  consoleBody.replaceChildren();
+
+  const counts: Record<ConsoleTab, number | null> = {
+    traffic: props.negotiations.length,
+    relations: null,
+    events: props.state.log?.length ?? 0,
+  };
+
+  const select = (tab: ConsoleTab, focus = false): void => {
+    activeTab = tab;
+    consoleTabs.querySelectorAll<HTMLButtonElement>('.world-map__console-tab').forEach((btn) => {
+      const on = btn.dataset.tab === tab;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-selected', String(on));
+      btn.tabIndex = on ? 0 : -1;
+      if (on && focus) btn.focus();
+    });
+    consoleBody.querySelectorAll<HTMLElement>('.world-map__console-panel').forEach((panel) => {
+      panel.hidden = panel.dataset.tab !== tab;
+    });
+  };
+
+  const panels: Record<ConsoleTab, HTMLElement> = {
+    traffic: buildTrafficPanel(inst),
+    relations: buildRelationsPanel(inst),
+    events: buildEventsPanel(inst),
+  };
+
+  TAB_LABELS.forEach(([tab, label], index) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'world-map__console-tab';
+    btn.dataset.tab = tab;
+    btn.id = `worldMapTab-${tab}`;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-controls', `worldMapPanel-${tab}`);
+    btn.textContent = label;
+    const count = counts[tab];
+    if (count !== null && count > 0) {
+      const badge = document.createElement('span');
+      badge.className = 'world-map__console-count';
+      badge.textContent = String(count);
+      btn.appendChild(badge);
+    }
+    btn.addEventListener('click', () => select(tab));
+    btn.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      event.preventDefault();
+      const next = (index + (event.key === 'ArrowRight' ? 1 : TAB_LABELS.length - 1)) % TAB_LABELS.length;
+      select(TAB_LABELS[next][0], true);
+    });
+    consoleTabs.appendChild(btn);
+
+    const panel = panels[tab];
+    const wrap = document.createElement('div');
+    wrap.className = 'world-map__console-panel';
+    wrap.dataset.tab = tab;
+    wrap.id = `worldMapPanel-${tab}`;
+    wrap.setAttribute('role', 'tabpanel');
+    wrap.setAttribute('aria-labelledby', btn.id);
+    wrap.appendChild(panel);
+    consoleBody.appendChild(wrap);
+  });
+  select(activeTab);
+};
+
+/** Show a transient phase-status line on the map HUD (e.g. "Factions negotiating..."). */
 export const setWorldMapStatus = (text: string | null): void => {
   if (!instance) return;
   instance.statusEl.textContent = text ?? '';
@@ -1154,19 +1518,21 @@ export const setWorldMapStatus = (text: string | null): void => {
 };
 
 const syncOverlays = (inst: Instance): void => {
+  const state = inst.props.state;
   const propsKey = JSON.stringify({
     sel: inst.props.selectedFactionId,
     neg: inst.props.negotiations.map((n) => `${n.fromFactionId}>${n.toFactionId}:${n.intent}:${n.message}`),
     started: inst.props.campaignStarted,
     actions: inst.props.targetActions.map((a) => a.id),
-    alliances: [...inst.props.state.alliances.entries()].map(([k, v]) => `${k}:${v.join(',')}`),
-    tensions: [...inst.props.state.tensions.entries()].map(([k, v]) => `${k}:${Math.round(v)}`),
-    assets: ensureCampaignState(inst.props.state).assets.map((asset) => `${asset.id}:${asset.ownerId}:${asset.longitude}:${asset.latitude}`),
+    alliances: [...state.alliances.entries()].map(([k, v]) => `${k}:${v.join(',')}`),
+    tensions: [...state.tensions.entries()].map(([k, v]) => `${k}:${Math.round(v)}`),
+    assets: assetsOf(state).map((a) => `${a.id}:${a.ownerId}:${a.longitude}:${a.latitude}:${a.alignment ?? ''}`),
+    log: [state.log?.length ?? 0, state.log?.[state.log.length - 1] ?? ''],
     stats: inst.props.selectedFactionId
       ? (() => {
-        const f = inst.props.state.factions[inst.props.selectedFactionId!];
+        const f = state.factions[inst.props.selectedFactionId!];
         const observed = f && f.id !== inst.props.playerFactionId
-          ? getObservedFaction(inst.props.state, inst.props.playerFactionId, f.id)
+          ? getObservedFaction(state, inst.props.playerFactionId, f.id)
           : null;
         return f ? [f.capabilityScore, f.safetyScore, f.resources.trust, observed] : [];
       })()
@@ -1175,11 +1541,10 @@ const syncOverlays = (inst: Instance): void => {
   if (propsKey === inst.lastPropsKey) return;
   inst.lastPropsKey = propsKey;
 
-  inst.hudLayer.replaceChildren();
-  inst.hudLayer.appendChild(buildLegend());
-  const dossier = buildDossier(inst);
-  if (dossier) inst.hudLayer.appendChild(dossier);
-  const relations = buildRelationsCard(inst);
-  if (relations) inst.hudLayer.appendChild(relations);
-  buildFeed(inst);
+  inst.dossierEl?.remove();
+  inst.dossierEl = buildDossier(inst);
+  inst.dossierSizes = null;
+  inst.dossierDock = null;
+  if (inst.dossierEl) inst.hudLayer.appendChild(inst.dossierEl);
+  buildConsole(inst);
 };

@@ -32,6 +32,8 @@
   "devDependencies": {
     "@playwright/test": "^1.58.1",
     "@types/node": "^25.2.0",
+    "@types/topojson-client": "^3.1.5",
+    "@types/topojson-specification": "^1.0.5",
     "dotenv": "^16.4.5",
     "jsdom": "^27.0.1",
     "playwright": "^1.58.1",
@@ -41,6 +43,8 @@
     "vitest": "^3.2.4"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.322"
+    "@anthropic-ai/claude-agent-sdk": "^0.3.322",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2"
   }
 }
