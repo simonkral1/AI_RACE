@@ -38,7 +38,9 @@ export type CampaignPanelCallbacks = {
   onWithdrawDeployment?: () => void;
 };
 
-const AGREEMENT_KINDS: AgreementKind[] = ['compute_access', 'joint_evaluation', 'deployment_pause'];
+const AGREEMENT_KINDS: AgreementKind[] = ['compute_access', 'joint_evaluation', 'deployment_pause', 'license'];
+/** Kinds only a government can offer, and only to a lab. */
+const GOVERNMENT_TO_LAB_KINDS: AgreementKind[] = ['compute_access', 'license'];
 
 const safeRound = (value: number): string => Number.isFinite(value) ? String(Math.round(value * 10) / 10) : '0';
 const nameFor = (state: GameState, id: string): string => state.factions[id]?.name ?? id;
@@ -361,13 +363,13 @@ const renderAgreements = (options: CampaignPanelOptions, callbacks: CampaignPane
     const targets = Object.values(options.state.factions).filter((faction) => faction.id !== player.id);
     const target = targets[0];
     const targetSelect = makeSelect('campaign-panel__select', targets.map((faction) => ({ value: faction.id, label: faction.name })), target?.id ?? '', Boolean(options.busy));
-    const availableKinds = AGREEMENT_KINDS.filter((kind) => kind !== 'compute_access' || (player.type === 'government' && target?.type === 'lab'));
+    const availableKinds = AGREEMENT_KINDS.filter((kind) => !GOVERNMENT_TO_LAB_KINDS.includes(kind) || (player.type === 'government' && target?.type === 'lab'));
     const kindSelect = makeSelect('campaign-panel__select', availableKinds.map((kind) => ({ value: kind, label: AGREEMENT_LABELS[kind] })), availableKinds[0] ?? '', Boolean(options.busy));
     const offerBtn = button({ className: 'campaign-panel__button campaign-panel__button--offer', text: 'Offer agreement' }) as HTMLButtonElement;
     offerBtn.disabled = Boolean(options.busy) || !target || !availableKinds.length;
     targetSelect.addEventListener('change', () => {
       const selectedTarget = options.state.factions[targetSelect.value];
-      if (kindSelect.value === 'compute_access' && selectedTarget?.type !== 'lab') {
+      if (GOVERNMENT_TO_LAB_KINDS.includes(kindSelect.value as AgreementKind) && selectedTarget?.type !== 'lab') {
         kindSelect.value = availableKinds.find((kind) => kind !== 'compute_access') ?? '';
       }
       offerBtn.disabled = Boolean(options.busy)

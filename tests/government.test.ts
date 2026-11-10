@@ -143,6 +143,9 @@ describe('license agreement', () => {
     s.globalSafety = 100;
     const license = sign(s);
     openLaunchWindow(s, 'us_lab_a');
+    // No safety share this quarter, so validation (package E1) cannot lift assurance and move the
+    // band under the governed limit before the launch resolves.
+    (s.factions.us_lab_a as any).posture = { capability: 100, safety: 0, products: 0 };
     const mid = bandMidpoint(getLaunchRiskBand(s, 'us_lab_a'));
     expect(mid).toBeGreaterThan(L.governedMidpoint);
     expect(mid).toBeLessThanOrEqual(L.breachMidpoint);
@@ -284,11 +287,12 @@ describe('state mobilisation', () => {
     expect(getActionIssue(s, 'cn_gov', choice)).not.toBeNull();
   });
 
-  it('is a no-op on posture while the posture field does not exist', () => {
+  it('does not throw on a faction saved before posture existed', () => {
+    // Posture now exists on every new faction (package E1); only legacy states can lack it.
     const s = createInitialState();
+    delete (s.factions.cn_lab as any).posture;
     s.campaign!.mobilization = { until: s.turn + 2, by: 'cn_gov', labId: 'cn_lab' };
     expect(() => enforcePostureDirectives(s)).not.toThrow();
-    expect((s.factions.cn_lab as any).posture).toBeUndefined();
   });
 
   it('forces capability posture to at least 70 while active, keeping the sum at 100, then lets go', () => {
