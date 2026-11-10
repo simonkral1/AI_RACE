@@ -2,6 +2,8 @@ import { TECH_TREE } from '../../data/techTree.js';
 import { clearDirectiveQueue } from '../app/directives.js';
 import { handleResearchGoal } from '../app/modals.js';
 import { app, hooks } from '../app/appState.js';
+import { availableChoices } from '../../core/researchBets.js';
+import { chooseBet, getProject } from '../research/engineAdapter.js';
 import { researchSignature } from './steps.js';
 import type { GameActions, TourState } from './types.js';
 
@@ -66,7 +68,24 @@ export const gameActions: GameActions = {
   closeResearch() {
     if (queryVisible('.techtree')) click('.techtree [aria-label^="Close"], .techtree .tt-close');
   },
+  hasResearchProject() {
+    return (['capability', 'safety'] as const).some((track) => getProject(app.state, app.playerFactionId, track) !== null);
+  },
   setResearchGoal() {
+    // Start the first project that is not a fork: the tour must not make an exclusive choice for the player.
+    const faction = app.state.factions[app.playerFactionId];
+    if (faction) {
+      const choices = availableChoices(faction.unlockedTechs, faction.type);
+      for (const track of ['capability', 'safety'] as const) {
+        for (const choice of choices[track]) {
+          if (choice.type !== 'node') continue;
+          if (chooseBet(app.state, app.playerFactionId, choice.bet.id).ok) {
+            hooks.render(app.state);
+            return;
+          }
+        }
+      }
+    }
     const before = researchSignature(readGameState());
     const ids = [...GOAL_CANDIDATES, ...TECH_TREE.map((t) => t.id)];
     for (const id of ids) {

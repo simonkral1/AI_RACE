@@ -40,7 +40,7 @@ export const researchSignature = (state: TourState | null): string => {
 };
 
 const RESEARCH_BUTTON = ['[data-tutorial="research-button"]', '.command-center__action-btn--tech'];
-const RESEARCH_SCREEN_ANCHORS = ['[data-tutorial="research-focus"]', '.tt-goals', '.techtree'];
+const RESEARCH_SCREEN_ANCHORS = ['[data-tutorial="research-focus"]', '.rb-status', '.techtree'];
 const PREPARED_MOVES = [
   '[data-tutorial="prepared-moves"]',
   '.campaign-panel__orders',
@@ -124,18 +124,19 @@ export const TOUR_STEPS: readonly TutorialStep[] = [
     body: (ctx) =>
       ctx.has('.techtree')
         ? [
-            'Choose a goal or focus here. Your compute funds the route to it each quarter, so you never buy techs one by one.',
+            'Each option says what you get and what it costs you. Pick one to start it; your compute pays for it over the coming quarters.',
+            'At a fork you can take one approach, and the others close for this campaign.',
           ]
         : [
-            'Research runs on two tracks, capability and safety. You choose goals, and your compute funds the route to them each quarter.',
-            'Open research and set a goal or focus.',
+            'Research is a small number of big choices on two tracks, capability and safety. Your compute pays for whatever you choose.',
+            'Open research and start a project.',
           ],
     task: {
-      hint: (ctx) => (ctx.has('.techtree') ? 'Set a research goal or focus.' : 'Open research.'),
+      hint: (ctx) => (ctx.has('.techtree') ? 'Choose a project and confirm it.' : 'Open research.'),
       begin(ctx) {
         ctx.data.signature = researchSignature(ctx.state());
       },
-      done: (ctx) => researchSignature(ctx.state()) !== ctx.data.signature,
+      done: (ctx) => (ctx.has('.techtree') && ctx.game.hasResearchProject()) || researchSignature(ctx.state()) !== ctx.data.signature,
       assist: {
         run(ctx) {
           if (ctx.has('.techtree')) ctx.game.setResearchGoal();

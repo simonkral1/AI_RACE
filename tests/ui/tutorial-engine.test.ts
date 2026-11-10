@@ -29,6 +29,7 @@ const noopGame = (): GameActions & { calls: string[] } => {
     openResearch: () => void calls.push('openResearch'),
     closeResearch: () => void calls.push('closeResearch'),
     setResearchGoal: () => void calls.push('setResearchGoal'),
+    hasResearchProject: () => false,
     prefillDirective: (t) => void calls.push(`prefill:${t}`),
     prepareDirective: () => void calls.push('prepare'),
     advanceQuarter: () => void calls.push('advance'),

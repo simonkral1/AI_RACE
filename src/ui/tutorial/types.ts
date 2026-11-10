@@ -22,6 +22,8 @@ export interface GameActions {
   openResearch(): void;
   closeResearch(): void;
   setResearchGoal(): void;
+  /** True once the player has a research project under way on either track. */
+  hasResearchProject(): boolean;
   prefillDirective(text: string): void;
   prepareDirective(fallbackText: string): void;
   advanceQuarter(): void;

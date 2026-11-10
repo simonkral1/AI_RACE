@@ -74,13 +74,19 @@ test.describe('First-run tutorial', () => {
     await page.locator('.world-map__marker[data-faction-id="us_lab_b"] .world-map__marker-core').click();
     await expect(step(page)).toHaveAttribute('data-task', 'done', { timeout: 5000 });
 
-    // Research: open it, then set a goal.
+    // Your numbers, the race and compute posture are informational.
+    for (const id of ['numbers', 'race', 'posture']) {
+      await expectStep(page, id);
+      await page.locator('[data-act=next]').click();
+    }
+
+    // Research: open the board, then start a project and confirm it.
     await expectStep(page, 'research');
     await page.locator('.command-center__action-btn--tech').click();
     await expect(page.locator('.techtree')).toBeVisible();
-    await page.locator('.tut__task-text', { hasText: 'goal' }).waitFor();
-    await page.locator('.tt-node[data-status="available"]').first().click();
-    await page.locator('.tt-goal-btn').click();
+    await page.locator('.tut__task-text', { hasText: 'project' }).waitFor();
+    await page.locator('.rb [data-bet-id="cap_foundation_model"]').first().click();
+    await page.locator('.rb-confirm [data-action="confirm"]').click();
     await expectStep(page, 'orders');
     // Leaving the research step closed the research screen again.
     await expect(page.locator('.techtree')).toHaveCount(0, { timeout: 5000 });
@@ -214,6 +220,10 @@ test.describe('First-run tutorial', () => {
     await page.locator('[data-act=next]').click();
     await expectStep(page, 'map');
     await page.locator('.world-map__marker[data-faction-id="cn_lab"] .world-map__marker-core').click();
+    for (const id of ['numbers', 'race', 'posture']) {
+      await expectStep(page, id);
+      await page.locator('[data-act=next]').click();
+    }
     await expectStep(page, 'research');
     await page.waitForTimeout(600);
     const geometry = await page.evaluate(() => {
