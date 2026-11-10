@@ -24,6 +24,7 @@ import { updateGamemasterModalState } from './modals.js';
 import { clearDirectiveQueue, findInvalidTargetedOrder, prepareDirectivePlan, readPlayerOrders, renderOrdersSection, submitDirective, summarizeOrdersForDirectiveNote } from './directives.js';
 import { setTurnAdvanceLoading, withRequestTimeout } from './asyncUi.js';
 import { TurnSnapshot, buildDeterministicActionReviewItems, buildTurnActionReviewDrafts, buildTurnMechanicsExplanation, buildTurnNarrativeEntries, buildTurnNetDeltas, captureTurnSnapshot, narrateActionReviewItems } from './actionReview.js';
+import { confirmResearchBeforeAdvance } from '../research/advancePrompt.js';
 import { appendFactionChatMessage, buildFactionDecisionContext, renderCommsPanel, updateFactionChatModalState } from './factionComms.js';
 
 export const applyEventEffects = (effects: EventEffect[], factionId: string): void => {
@@ -108,6 +109,7 @@ export const advance = async (): Promise<void> => {
   if (app.directiveDraft.trim()) { submitDirective(app.directiveDraft); return; }
   const queued = app.lockedDirectives.join(' | ').trim();
   if (queued && app.preparedDirective !== queued) { await prepareDirectivePlan(); return; }
+  if (!(await confirmResearchBeforeAdvance())) return;
   app.isAdvancing = true;
   hooks.render(app.state);
   playAdvance();

@@ -4,7 +4,8 @@ import { EXPANDED_COMMAND_CENTER_STYLES } from '../components/ExpandedCommandCen
 import { EventModal } from '../components/EventModal.js';
 import { type ChatMessage as GMChatMessage, type QuickActionType as GMQuickActionType, hideGamemasterModal, showGamemasterModal, updateGamemasterModal } from '../components/GamemasterModal.js';
 import { TECH_TREE } from '../../data/techTree.js';
-import { TechTreeModal } from '../components/TechTreeModal.js';
+import { ResearchBoard } from '../components/ResearchBoard.js';
+import { OPEN_RESEARCH_EVENT } from '../research/status.js';
 import { autosave } from '../saveManager.js';
 import { computeGlobalSafety } from '../../core/stats.js';
 import { ensureCampaignState } from '../../core/campaign.js';
@@ -160,7 +161,7 @@ export const updateGamemasterModalState = (): void => {
   }
 };
 
-// Open the Tech Tree modal
+// Open the research board (the full-screen replacement for the old tech tree)
 export const openTechTreeModal = (): void => {
   if (app.techTreeModalInstance?.isOpen()) return; // Already open
 
@@ -168,24 +169,27 @@ export const openTechTreeModal = (): void => {
   if (!faction) return;
 
   if (!app.techTreeModalInstance) {
-    app.techTreeModalInstance = new TechTreeModal({
+    app.techTreeModalInstance = new ResearchBoard({
       onClose: closeTechTreeModal,
-      onSetGoal: handleResearchGoal,
       getState: () => app.state,
+      onChanged: () => {
+        autosave(app.state, { playerFactionId: app.playerFactionId, eventHistory: app.eventHistory });
+        hooks.render(app.state);
+      },
     });
   }
 
-  app.techTreeModalInstance.open(faction, { selectedTechId: app.selectedTechId });
+  app.techTreeModalInstance.open(faction);
 };
 
-// Close the Tech Tree modal
+// Close the research board
 export const closeTechTreeModal = (): void => {
   if (app.techTreeModalInstance?.isOpen()) {
     app.techTreeModalInstance.close();
   }
 };
 
-// Toggle the Tech Tree modal
+// Toggle the research board
 export const toggleTechTreeModal = (): void => {
   if (app.techTreeModalInstance?.isOpen()) {
     closeTechTreeModal();
@@ -193,6 +197,9 @@ export const toggleTechTreeModal = (): void => {
     openTechTreeModal();
   }
 };
+
+// Widgets and prompts ask for the board through this event.
+if (typeof window !== 'undefined') window.addEventListener(OPEN_RESEARCH_EVENT, () => openTechTreeModal());
 
 // Inject Command Center and Tech Tree Modal styles
 export const injectCommandCenterStyles = (): void => {
