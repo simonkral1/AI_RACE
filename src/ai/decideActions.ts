@@ -282,5 +282,10 @@ export const decideActions = async (
   if (!faction) return [];
   const llmChoices = await decideActionsWithLlm(state, factionId, context);
   if (llmChoices && llmChoices.length > 0) return normalizeChoices(state, faction, llmChoices);
-  return decideActionsHeuristic(state, factionId, rng);
+  const fallback = decideActionsHeuristic(state, factionId, rng);
+  // The lab's own launch question was answered "hold" (or failed): the scripted planner must not launch for it.
+  if (context?.outcome?.launch && !context.outcome.launch.launch) {
+    return normalizeChoices(state, faction, fallback.map((choice) => (choice.actionId === 'deploy_agi' ? action('research_safety') : choice)));
+  }
+  return fallback;
 };

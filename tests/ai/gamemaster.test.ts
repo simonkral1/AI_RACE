@@ -107,7 +107,7 @@ describe('Gamemaster AI', () => {
       );
 
       const explanation = await gamemaster.explainMechanics('safety');
-      expect(explanation.toLowerCase()).toContain('safety score');
+      expect(explanation.toLowerCase()).toContain('assurance');
     });
 
     it('falls back when mechanics reply uses template drafting phrasing', async () => {
@@ -325,6 +325,43 @@ describe('Gamemaster AI', () => {
         actionId: 'espionage',
         targetFactionId: 'us_lab_b',
       });
+    });
+
+    it('returns a requested compute posture, alone or with orders, and the prompt teaches the current rules', async () => {
+      mockGmInterpretDirective.mockResolvedValueOnce(JSON.stringify({ orders: [], posture: { capability: 30, safety: 55, products: 15 } }));
+      const only = await gamemaster.interpretDirectiveActions('Move 20 points to safety.', state, 'us_lab_a', getAllowedActions(), getTargets(), 2);
+      expect(only.source).toBe('llm');
+      expect(only.orders).toEqual([]);
+      expect(only.posture).toEqual({ capability: 30, safety: 55, products: 15 });
+      expect(only.note).toMatch(/posture 30\/55\/15/i);
+      const prompt = String(mockGmInterpretDirective.mock.calls.at(-1)?.[0]);
+      expect(prompt).toContain('defaultThisQuarter');
+      expect(prompt).toContain('legalWindowMoves');
+      expect(prompt).toContain('"posture"');
+
+      mockGmInterpretDirective.mockResolvedValueOnce(JSON.stringify({ orders: [{ actionId: 'build_compute', openness: 'open' }], posture: { capability: 40, safety: 45, products: 15 } }));
+      const both = await gamemaster.interpretDirectiveActions('Build compute and shift 10 points to safety.', state, 'us_lab_a', getAllowedActions(), getTargets(), 2);
+      expect(both.orders).toHaveLength(1);
+      expect(both.posture).toEqual({ capability: 40, safety: 45, products: 15 });
+    });
+
+    it('sends an invalid posture back for repair and never returns one that does not sum to 100', async () => {
+      mockGmInterpretDirective
+        .mockResolvedValueOnce(JSON.stringify({ orders: [], posture: { capability: 30, safety: 70, products: 15 } }))
+        .mockResolvedValueOnce(JSON.stringify({ orders: [], posture: { capability: 30, safety: 55, products: 15 } }));
+      const result = await gamemaster.interpretDirectiveActions('Move 20 points to safety.', state, 'us_lab_a', getAllowedActions(), getTargets(), 2);
+      expect(mockGmInterpretDirective).toHaveBeenCalledTimes(2);
+      expect(String(mockGmInterpretDirective.mock.calls[1][0])).toMatch(/sum to 100/);
+      expect(result.posture).toEqual({ capability: 30, safety: 55, products: 15 });
+    });
+
+    it('keeps the target for the new deployment-window moves', async () => {
+      mockGmInterpretDirective
+        .mockResolvedValueOnce(JSON.stringify({ orders: [{ actionId: 'share_safety', openness: 'open', targetFactionId: 'us_lab_b' }] }))
+        .mockResolvedValueOnce(null); // the repair round-trip gets no answer
+      const result = await gamemaster.interpretDirectiveActions('Share our safety work with Nexus.', state, 'us_lab_a', getAllowedActions(), getTargets(), 2);
+      // Not legal without an open window, but the order keeps its target and reaches the plan review.
+      expect(result.orders[0]).toMatchObject({ actionId: 'share_safety', targetFactionId: 'us_lab_b' });
     });
 
     it('preserves a single focused directive without adding filler actions', async () => {

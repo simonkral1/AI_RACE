@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { ACTIONS } from '../../src/data/actions.js';
-import { SAFETY_THRESHOLDS } from '../../src/core/constants.js';
 import { createInitialState } from '../../src/core/state.js';
 import { normalizeChoices, validateDecisionReply } from '../../src/ai/llmDecision.js';
 
@@ -43,30 +42,19 @@ describe('LLM action normalization', () => {
     expect(choices.some((choice) => choice.targetFactionId === 'cn_gov')).toBe(false);
   });
 
-  it('rejects AGI deployment until the canonical safety gates and breakthrough are present', () => {
+  it('needs only the AGI breakthrough to choose deploy_agi: launching is a gamble, not a threshold gate (R3)', () => {
     const state = createInitialState();
     const allowed = actionIds('deploy_agi', 'research_capabilities');
     const lab = state.factions.us_lab_a;
+    const reply = { actions: [{ actionId: 'deploy_agi', openness: 'open' }] };
+
+    lab.canDeployAgi = false;
+    expect(normalizeChoices(reply, allowed, lab.id, state).some((choice) => choice.actionId === 'deploy_agi')).toBe(false);
+
     lab.canDeployAgi = true;
-    lab.safetyScore = SAFETY_THRESHOLDS.faction - 1;
-    state.globalSafety = SAFETY_THRESHOLDS.global + 1;
-
-    const unsafe = normalizeChoices(
-      { actions: [{ actionId: 'deploy_agi', openness: 'open' }] },
-      allowed,
-      lab.id,
-      state,
-    );
-    expect(unsafe.some((choice) => choice.actionId === 'deploy_agi')).toBe(false);
-
-    lab.safetyScore = SAFETY_THRESHOLDS.faction;
-    const safe = normalizeChoices(
-      { actions: [{ actionId: 'deploy_agi', openness: 'open' }] },
-      allowed,
-      lab.id,
-      state,
-    );
-    expect(safe[0].actionId).toBe('deploy_agi');
+    lab.safetyScore = 10;
+    state.globalSafety = 10;
+    expect(normalizeChoices(reply, allowed, lab.id, state)[0].actionId).toBe('deploy_agi');
   });
 
   it('keeps form_alliance unavailable to the LLM decision path', () => {

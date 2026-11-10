@@ -78,7 +78,7 @@ export const getFactionChatReply = async (
       type: targetFaction.type,
       strategy,
       capabilityScore: Math.round(targetFaction.capabilityScore * 10) / 10,
-      safetyScore: Math.round(targetFaction.safetyScore * 10) / 10,
+      assurance: Math.round(targetFaction.safetyScore * 10) / 10,
       trust: Math.round(targetFaction.resources.trust * 10) / 10,
       influence: Math.round(targetFaction.resources.influence * 10) / 10,
     },
@@ -89,6 +89,7 @@ export const getFactionChatReply = async (
       'No markdown, no bullets.',
       'No references to prompts or internal reasoning.',
       'No commitments that violate faction incentives.',
+      'Never state an exact launch risk: it is only known as a band, and you may not know the other side\'s.',
     ],
   };
 

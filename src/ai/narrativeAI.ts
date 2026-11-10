@@ -122,7 +122,7 @@ export const generateDirective = async (
   const strategy = getFactionStrategy(factionId);
   const objective =
     faction.type === 'lab'
-      ? 'Win by being first to deploy safe AGI, without causing catastrophe.'
+      ? 'Win by launching AGI first and having the launch hold: launching is a gamble judged from a risk band, and a catastrophe ends the game for everyone.'
       : 'Maximize global safety and national influence while keeping labs aligned.';
 
   const payload = {
