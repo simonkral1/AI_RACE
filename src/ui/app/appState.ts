@@ -1,0 +1,155 @@
+import { ActionChoice, GameState, TechNode } from '../../core/types.js';
+import { type ActionReviewItem, ActionReviewModal } from '../components/ActionReviewModal.js';
+import { type ChatMessage } from '../GamemasterPanel.js';
+import { type DialogueLine } from '../../ai/dialogueAI.js';
+import { type EventDefinition } from '../../data/events.js';
+import { EventModal } from '../components/EventModal.js';
+import { type FactionChatMessage } from '../components/FactionChatModal.js';
+import { type Gamemaster, createGamemaster } from '../../ai/gamemaster.js';
+import { IntroSequence } from '../components/IntroSequence.js';
+import { type NegotiationExchange } from '../../ai/negotiation.js';
+import { TechTreeModal } from '../components/TechTreeModal.js';
+import { createInitialState } from '../../core/state.js';
+import { mulberry32 } from '../../core/utils.js';
+
+// DOM element references
+export const factionList = document.getElementById('factionList');
+export const worldMapContainer = document.getElementById('worldMap');
+export const recentActions = document.getElementById('recentActions');
+export const commandCenterContainer = document.getElementById('commandCenter');
+export const focusCard = document.getElementById('focusCard');
+export const startOverlay = document.getElementById('startOverlay');
+export const endgameOverlay = document.getElementById('endgameOverlay');
+export const endgameTitle = document.getElementById('endgameTitle');
+export const endgameSubtitle = document.getElementById('endgameSubtitle');
+export const endgameMeta = document.getElementById('endgameMeta');
+export const endgameReset = document.getElementById('endgameReset');
+export const headerElement = document.querySelector('header.topbar') as HTMLElement | null;
+export const ordersContainer = document.querySelector('.orders') as HTMLElement | null;
+export const eventPanel = document.getElementById('eventPanel');
+export const commsLog = document.getElementById('commsLog');
+export const gamemasterContainer = document.getElementById('gamemasterPanel');
+export const victoryTrackerContainer = document.getElementById('victoryTracker');
+export const autoStart = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('autostart') === '1';
+// Gamemaster AI instance and state
+export const gamemaster: Gamemaster = createGamemaster();
+export const factionChatHistory = new Map<string, FactionChatMessage[]>();
+export const lastInboundTurnByFaction = new Map<string, number>();
+export const ANALYST_TIMEOUT_MS = 25_000;
+export const ACTION_REVIEW_TIMEOUT_MS = 20_000;
+export const ACTION_REVIEW_AI_ERROR = '[AI Error] Analyst action review unavailable for this action.';
+
+export interface AppState {
+  victoryTrackerCollapsed: boolean;
+  seed: number;
+  rng: () => number;
+  state: GameState;
+  playerFactionId: string;
+  focusFactionId: string;
+  activeOrderIndex: number;
+  activeBranch: 'all' | TechNode['branch'];
+  selectedTechId: string | null;
+  pendingEvent: EventDefinition | null;
+  pendingEventChoices: Map<string, string>;
+  selectedMapFactionId: string | null;
+  latestNegotiations: NegotiationExchange[];
+  eventHistory: string[];
+  commsFeed: DialogueLine[];
+  campaignStarted: boolean;
+  playerOrders: ActionChoice[];
+  narrativeDirective: string;
+  directiveDraft: string;
+  lockedDirectives: string[];
+  directiveInterpretationNote: string;
+  directiveInterpretationSource: 'llm' | 'fallback' | 'error';
+  directiveInterpretationPending: boolean;
+  directiveInterpretationRequestKey: number;
+  preparedDirective: string;
+  isAdvancing: boolean;
+  gamemasterChatHistory: ChatMessage[];
+  gamemasterNarrative: string;
+  gamemasterLoading: boolean;
+  gamemasterPanelElement: HTMLElement | null;
+  eventModalInstance: EventModal | null;
+  gamemasterModalOverlay: HTMLElement | null;
+  factionChatModalOverlay: HTMLElement | null;
+  techTreeModalInstance: TechTreeModal | null;
+  introSequenceInstance: IntroSequence | null;
+  actionReviewModalInstance: ActionReviewModal | null;
+  factionChatLoading: boolean;
+  selectedChatFactionId: string;
+  factionCommsUnreadCount: number;
+  turnNarrativeFeed: string[];
+  latestActionReviewItems: ActionReviewItem[];
+  pendingActionReviewItems: ActionReviewItem[];
+  actionReviewGenerationKey: number;
+  turnAdvanceLoadingOverlay: HTMLElement | null;
+  turnAdvanceLoadingDetail: HTMLElement | null;
+  turnAdvanceLoadingShownAt: number;
+  turnAdvanceLoadingHideTimer: ReturnType<typeof setTimeout> | null;
+  renderErrorBanner: HTMLElement | null;
+  shortcutsOverlayVisible: boolean;
+}
+
+/** Mutable session state shared by all UI modules. */
+export const app: AppState = {
+  victoryTrackerCollapsed: false,
+  seed: 21,
+  rng: mulberry32(21),
+  state: createInitialState(),
+  playerFactionId: 'us_lab_a',
+  focusFactionId: 'us_lab_a',
+  activeOrderIndex: 0,
+  activeBranch: 'all',
+  selectedTechId: null,
+  pendingEvent: null,
+  pendingEventChoices: new Map<string, string>(),
+  selectedMapFactionId: null,
+  latestNegotiations: [],
+  eventHistory: [],
+  commsFeed: [],
+  campaignStarted: autoStart,
+  playerOrders: [],
+  narrativeDirective: '',
+  directiveDraft: '',
+  lockedDirectives: [],
+  directiveInterpretationNote: 'Submit a directive to update your quarter plan.',
+  directiveInterpretationSource: 'fallback',
+  directiveInterpretationPending: false,
+  directiveInterpretationRequestKey: 0,
+  preparedDirective: '',
+  isAdvancing: false,
+  gamemasterChatHistory: [],
+  gamemasterNarrative: '',
+  gamemasterLoading: false,
+  gamemasterPanelElement: null,
+  eventModalInstance: null,
+  gamemasterModalOverlay: null,
+  factionChatModalOverlay: null,
+  techTreeModalInstance: null,
+  introSequenceInstance: null,
+  actionReviewModalInstance: null,
+  factionChatLoading: false,
+  selectedChatFactionId: 'us_lab_b',
+  factionCommsUnreadCount: 0,
+  turnNarrativeFeed: [],
+  latestActionReviewItems: [],
+  pendingActionReviewItems: [],
+  actionReviewGenerationKey: 0,
+  turnAdvanceLoadingOverlay: null,
+  turnAdvanceLoadingDetail: null,
+  turnAdvanceLoadingShownAt: 0,
+  turnAdvanceLoadingHideTimer: null,
+  renderErrorBanner: null,
+  shortcutsOverlayVisible: false,
+};
+
+export interface Hooks {
+  render: (state: GameState) => void;
+  resolveEventChoice: (choiceId: string) => void;
+  reset: () => void;
+  renderCommandCenter: () => void;
+}
+
+/** Late-bound cross-module callbacks (registered by the owning module at load). */
+export const hooks = {} as Hooks;

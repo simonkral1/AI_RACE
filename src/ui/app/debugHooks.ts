@@ -1,0 +1,111 @@
+import { ensureCampaignState } from '../../core/campaign.js';
+import { getObservedFaction } from '../../core/intelligence.js';
+import { getUnifiedResearchPool } from '../../core/research.js';
+import { round1 } from '../../core/utils.js';
+import { readPlayerOrders } from './directives.js';
+import { getChatHistoryForFaction } from './factionComms.js';
+import { app, hooks } from './appState.js';
+
+// Theme initialization - default to dark shell (cinematic command-center)
+// .theme-light = light shell brightness; no class = dark (default)
+export const initTheme = (): void => {
+  const savedTheme = localStorage.getItem('agi-race-theme');
+  // Default to dark shell unless user previously chose light
+  const theme = savedTheme ?? 'dark';
+  document.body.classList.toggle('theme-light', theme === 'light');
+};
+
+export const toggleTheme = (): void => {
+  const isLight = document.body.classList.toggle('theme-light');
+  localStorage.setItem('agi-race-theme', isLight ? 'light' : 'dark');
+};
+
+declare global {
+  interface Window {
+    toggleTheme?: () => void;
+  }
+}
+
+export const renderGameToText = (): string => {
+  const outcome = app.state.gameOver
+    ? (app.state.winnerId ? `winner:${app.state.winnerId}` : app.state.lossType === 'catastrophe' ? 'catastrophe' : 'stalemate')
+    : 'in_progress';
+  const playerFaction = app.state.factions[app.playerFactionId];
+  const payload = {
+    mode: app.campaignStarted ? (app.state.gameOver ? 'ended' : 'running') : 'setup',
+    year: app.state.year,
+    quarter: app.state.quarter,
+    turn: app.state.turn,
+    gameOver: app.state.gameOver,
+    winnerId: app.state.winnerId ?? null,
+    outcome,
+    playerFactionId: app.playerFactionId,
+    playerCanDeployAgi: playerFaction?.canDeployAgi ?? false,
+    focusFactionId: app.focusFactionId,
+    campaign: {
+      player: ensureCampaignState(app.state).factions[app.playerFactionId],
+      agreements: ensureCampaignState(app.state).agreements.filter(a => a.proposerId === app.playerFactionId || a.targetId === app.playerFactionId),
+      assets: ensureCampaignState(app.state).assets,
+      researchTarget: playerFaction?.researchTarget ?? null,
+      researchPool: playerFaction ? getUnifiedResearchPool(playerFaction) : 0,
+    },
+    activeBranch: app.activeBranch,
+    selectedTechId: app.selectedTechId,
+    globalSafety: round1(app.state.globalSafety),
+    narrativeDirective: app.narrativeDirective || null,
+    lockedDirectives: [...app.lockedDirectives],
+    directiveDraft: app.directiveDraft || null,
+    directiveInterpretation: {
+      note: app.directiveInterpretationNote,
+      source: app.directiveInterpretationSource,
+      pending: app.directiveInterpretationPending,
+    },
+    playerActionResults: app.state.actionResults?.filter(r => r.factionId === app.playerFactionId) ?? [],
+    playerOrders: readPlayerOrders().map((order) => ({
+      actionId: order.actionId,
+      openness: order.openness,
+      targetFactionId: order.targetFactionId ?? null,
+    })),
+    pendingEvent: app.pendingEvent ? { id: app.pendingEvent.id, title: app.pendingEvent.title } : null,
+    actionReview: {
+      pendingCount: app.pendingActionReviewItems.length,
+      lastCount: app.latestActionReviewItems.length,
+      open: app.actionReviewModalInstance?.isOpen() ?? false,
+    },
+    commsCount: app.commsFeed.length,
+    factionChat: {
+      open: Boolean(app.factionChatModalOverlay),
+      selectedTargetId: app.selectedChatFactionId || null,
+      threadCount: app.selectedChatFactionId ? getChatHistoryForFaction(app.selectedChatFactionId).length : 0,
+    },
+    coordSystem: 'origin top-left, +x right, +y down',
+    factions: Object.values(app.state.factions).map((faction) => ({
+      id: faction.id,
+      name: faction.name,
+      type: faction.type,
+      capability: getObservedFaction(app.state, app.playerFactionId, faction.id).capability,
+      safety: getObservedFaction(app.state, app.playerFactionId, faction.id).safety,
+      trust: round1(faction.resources.trust),
+      compute: getObservedFaction(app.state, app.playerFactionId, faction.id).compute,
+    })),
+  };
+  return JSON.stringify(payload);
+};
+
+export const advanceTime = (ms: number): void => {
+  if (!Number.isFinite(ms)) return;
+  hooks.render(app.state);
+};
+
+declare global {
+  interface Window {
+    render_game_to_text?: () => string;
+    advanceTime?: (ms: number) => void;
+  }
+}
+
+export const installDebugHooks = (): void => {
+  window.toggleTheme = toggleTheme;
+  window.render_game_to_text = renderGameToText;
+  window.advanceTime = advanceTime;
+};

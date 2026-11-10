@@ -1,0 +1,229 @@
+import { GameState } from '../../core/types.js';
+import { type MapTargetAction, mountWorldMap } from '../components/WorldMapCanvas.js';
+import { formatEffectPreviewText } from '../../core/effectFormatter.js';
+import { getObservedFaction, getVisibleLog } from '../../core/intelligence.js';
+import { renderFactionList, renderVictoryTracker } from '../components/index.js';
+import { round1 } from '../../core/utils.js';
+import { app, eventPanel, factionList, focusCard, headerElement, hooks, recentActions, victoryTrackerContainer, worldMapContainer } from './appState.js';
+import { initEventModal } from './modals.js';
+import { focusDirective } from './directives.js';
+import { openFactionChatModal } from './factionComms.js';
+
+export const getTension = (state: GameState): string => {
+  const capability = Object.values(state.factions).reduce((sum, f) => sum + f.capabilityScore, 0);
+  if (capability > 140) return 'Severe';
+  if (capability > 90) return 'Elevated';
+  if (capability > 50) return 'Rising';
+  return 'Low';
+};
+
+export const getAgiClock = (state: GameState): string => {
+  const best = Math.max(...Object.values(state.factions).map((f) => f.capabilityScore));
+  if (state.gameOver) return state.winnerId ? 'Resolved' : state.lossType === 'catastrophe' ? 'Catastrophe' : 'Stalemate';
+  if (best > 70) return 'Late phase';
+  if (best > 45) return 'Mid phase';
+  if (best > 25) return 'Early phase';
+  return 'Nascent';
+};
+
+export const renderFactions = (state: GameState): void => {
+  if (!factionList) return;
+
+  // Use the new FactionCard component system
+  const factions = Object.values(state.factions);
+  const factionListElement = renderFactionList(
+    factions,
+    app.playerFactionId,
+    app.focusFactionId,
+    (id: string) => {
+      app.focusFactionId = id;
+      hooks.render(state);
+    }
+  );
+
+  factionList.replaceChildren(factionListElement);
+};
+
+export const bandFor = (value: number) => {
+  if (value < 40) return { label: 'Low', pct: 25 };
+  if (value < 70) return { label: 'Med', pct: 55 };
+  return { label: 'High', pct: 85 };
+};
+
+export const canSeeExact = (factionId: string): boolean => factionId === app.playerFactionId;
+
+export const renderLog = (state: GameState): void => {
+  if (!recentActions) return;
+  recentActions.innerHTML = '';
+  const entries = getVisibleLog(state, app.playerFactionId).slice(-6).reverse();
+  for (const entry of entries) {
+    const li = document.createElement('li');
+    li.textContent = entry;
+    recentActions.appendChild(li);
+  }
+};
+
+export const formatEffectPreview = formatEffectPreviewText;
+
+export const renderEventPanel = (): void => {
+  initEventModal();
+
+  if (app.pendingEvent && app.eventModalInstance && !app.eventModalInstance.isOpen()) {
+    app.eventModalInstance.open(app.pendingEvent);
+  }
+
+  if (!eventPanel) return;
+  if (!app.pendingEvent) {
+    eventPanel.innerHTML = '<div class="event-panel__empty">No active events.</div>';
+    return;
+  }
+
+  const choicesHtml = app.pendingEvent.choices
+    .map(
+      (choice) => {
+        const effectPreview = formatEffectPreview(choice.effects);
+        return `
+        <button class="event-panel__choice" data-event-choice="${choice.id}">
+          <div class="event-panel__choice-title">${choice.label}</div>
+          <div class="event-panel__choice-desc">${choice.description}</div>
+          ${effectPreview ? `<div class="event-panel__choice-effects">${effectPreview}</div>` : ''}
+        </button>
+      `;
+      },
+    )
+    .join('');
+
+  eventPanel.innerHTML = `
+    <div class="event-panel__title">${app.pendingEvent.title}</div>
+    <div class="event-panel__desc">${app.pendingEvent.description}</div>
+    <div class="event-panel__choices">${choicesHtml}</div>
+  `;
+
+  const choiceButtons = eventPanel.querySelectorAll<HTMLButtonElement>('[data-event-choice]');
+  for (const button of choiceButtons) {
+    button.onclick = () => {
+      const choiceId = button.dataset.eventChoice;
+      if (!choiceId || !app.pendingEvent) return;
+      // Double-click guard: disable all choices immediately on first click
+      for (const btn of choiceButtons) {
+        btn.disabled = true;
+        btn.style.pointerEvents = 'none';
+        btn.style.opacity = '0.5';
+      }
+      hooks.resolveEventChoice(choiceId);
+    };
+  }
+};
+
+export const renderFocusCard = (state: GameState): void => {
+  if (!focusCard) return;
+  const faction = state.factions[app.focusFactionId];
+  if (!faction) return;
+  const reveal = canSeeExact(faction.id);
+  const capital = reveal ? round1(faction.resources.capital) : bandFor(faction.resources.capital).label;
+  const safety = getObservedFaction(state, app.playerFactionId, faction.id).safety;
+  const compute = reveal ? round1(faction.resources.compute) : bandFor(faction.resources.compute).label;
+  const cyber = reveal ? round1(faction.resources.cybersecurity) : bandFor(faction.resources.cybersecurity).label;
+  const softPower = round1(faction.resources.trust);
+  const hardPower = reveal ? round1(faction.hardPower) : bandFor(faction.hardPower).label;
+  const agiReady = reveal ? (faction.canDeployAgi ? 'Ready' : 'Not Ready') : 'Unknown';
+
+  focusCard.innerHTML = `
+    <div class="focus-card__title">${faction.name}</div>
+    <div class="focus-card__row"><span>Type</span><span class="focus-card__value">${faction.type.toUpperCase()}</span></div>
+    <div class="focus-card__row"><span>Capital</span><span class="focus-card__value">${capital}</span></div>
+    <div class="focus-card__row"><span>Safety</span><span class="focus-card__value">${safety}</span></div>
+    <div class="focus-card__row"><span>Compute</span><span class="focus-card__value">${compute}</span></div>
+    <div class="focus-card__row"><span>Cybersecurity</span><span class="focus-card__value">${cyber}</span></div>
+    <div class="focus-card__row"><span>Soft Power</span><span class="focus-card__value">${softPower}</span></div>
+    <div class="focus-card__row"><span>Hard Power</span><span class="focus-card__value">${hardPower}</span></div>
+    <div class="focus-card__row"><span>AGI Readiness</span><span class="focus-card__value">${agiReady}</span></div>
+  `;
+};
+
+// Render the victory tracker panel
+export const renderVictoryTrackerUI = (state: GameState): void => {
+  if (!victoryTrackerContainer) return;
+  if (!app.campaignStarted) {
+    victoryTrackerContainer.innerHTML = '';
+    return;
+  }
+
+  const trackerElement = renderVictoryTracker(state, app.playerFactionId, {
+    collapsed: app.victoryTrackerCollapsed,
+    showDistances: true,
+    onToggle: (collapsed) => {
+      app.victoryTrackerCollapsed = collapsed;
+      renderVictoryTrackerUI(state);
+    },
+  });
+
+  victoryTrackerContainer.replaceChildren(trackerElement);
+};
+
+// Update topbar status indicators without replacing the structure
+export const renderHeader = (state: GameState): void => {
+  if (!headerElement) return;
+
+  // Update turn label
+  const turnLabel = document.getElementById('turnLabel');
+  if (turnLabel) turnLabel.textContent = `${state.year} Q${state.quarter}`;
+
+  // Update global safety
+  const safetyEl = document.getElementById('globalSafety');
+  if (safetyEl) safetyEl.textContent = String(Math.round(state.globalSafety));
+
+  // Update tension
+  const tensionEl = document.getElementById('tension');
+  if (tensionEl) tensionEl.textContent = getTension(state);
+};
+
+// Targeted actions that only make sense against labs
+export const TARGETED_LAB_ONLY = new Set(['regulate', 'subsidize', 'executive_order', 'strategic_initiative']);
+
+export const areAllied = (a: string, b: string): boolean =>
+  (app.state.alliances.get(a) ?? []).includes(b) || (app.state.alliances.get(b) ?? []).includes(a);
+
+export const formAlliance = (a: string, b: string): void => {
+  if (!app.state.alliances.has(a)) app.state.alliances.set(a, []);
+  if (!app.state.alliances.has(b)) app.state.alliances.set(b, []);
+  const listA = app.state.alliances.get(a)!;
+  const listB = app.state.alliances.get(b)!;
+  if (!listA.includes(b)) listA.push(b);
+  if (!listB.includes(a)) listB.push(a);
+};
+
+export const getMapTargetActions = (targetFactionId: string): MapTargetAction[] =>
+  app.state.factions[targetFactionId] ? [{ id: 'write_directive', name: 'Write directive' }] : [];
+
+export const renderWorldMapPanel = (): void => {
+  if (!worldMapContainer) return;
+  mountWorldMap(
+    worldMapContainer,
+    {
+      state: app.state,
+      playerFactionId: app.playerFactionId,
+      selectedFactionId: app.selectedMapFactionId,
+      negotiations: app.latestNegotiations,
+      targetActions: app.selectedMapFactionId ? getMapTargetActions(app.selectedMapFactionId) : [],
+      campaignStarted: app.campaignStarted,
+    },
+    {
+      onSelectFaction: (factionId) => {
+        app.selectedMapFactionId = factionId;
+        renderWorldMapPanel();
+      },
+      onTargetAction: (_actionId, targetFactionId) => {
+        if (app.isAdvancing || app.state.gameOver) return;
+        const targetName = app.state.factions[targetFactionId]?.name ?? targetFactionId;
+        app.directiveDraft = app.directiveDraft.trim() ? `${app.directiveDraft}\nRegarding ${targetName}: ` : `Regarding ${targetName}: `;
+        hooks.renderCommandCenter();
+        focusDirective();
+      },
+      onOpenChat: () => {
+        if (app.selectedMapFactionId) app.selectedChatFactionId = app.selectedMapFactionId;
+        openFactionChatModal();
+      },
+    },
+  );
+};
