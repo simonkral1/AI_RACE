@@ -19,6 +19,11 @@ import { rail, type RailTab } from '../rail/railState.js';
 import { orderSuggestions } from '../rail/suggestions.js';
 import { briefNarrativeText, buildBrief, type BriefDecision } from '../rail/briefModel.js';
 import { readPendingResearchChoices } from '../rail/research.js';
+import { renderLaunchWindowCard } from '../components/LaunchWindow.js';
+import { buildWindowBoard } from '../launch/windowModel.js';
+import { syncLaunchUi } from '../launch/sync.js';
+import { renderBannerSlot, renderBeatSlot } from '../launch/mount.js';
+import { installLaunchTestHooks } from '../launch/testHooks.js';
 
 
 export const showRenderError = (err: unknown): void => {
@@ -58,6 +63,7 @@ export const showRenderError = (err: unknown): void => {
 
 export const render = (state: GameState): void => {
   try {
+    syncLaunchUi(state);
     renderHeader(state);
     renderRaceStripPanel(state);
     renderFactions(state);
@@ -70,6 +76,8 @@ export const render = (state: GameState): void => {
     renderCommsPanel();
     renderGamemasterPanelUI();
     renderEndgameOverlay(state);
+    renderBannerSlot(state, openLaunchWindow);
+    renderBeatSlot(state);
 
     // Update tech tree modal if open
     if (app.techTreeModalInstance?.isOpen()) {
@@ -100,7 +108,13 @@ const prefillOrders = (text: string): void => {
   focusDirective();
 };
 
-const goFromBrief = (go: BriefDecision['go']): void => {
+/** From the banner: open the Brief tab at the launch-window card. */
+const openLaunchWindow = (): void => {
+  selectTab('brief');
+  document.getElementById('launchWindowCard')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+};
+
+const goFromBrief =(go: BriefDecision['go']): void => {
   switch (go.to) {
     case 'talk':
       openTalk(go.contactId);
@@ -254,6 +268,10 @@ export const renderCommandCenter = (): void => {
         narrativeFailed: !app.gamemasterLoading && !narrative && app.analystFailed,
         log: getVisibleLog(state, playerId),
         reviewCount: app.latestActionReviewItems.length,
+        windowCard: renderLaunchWindowCard(buildWindowBoard(state, playerId), {
+          onOrder: prefillOrders,
+          onWithdraw: () => standingCallbacks().onWithdrawDeployment?.(),
+        }),
       },
       standing: { state, playerId, busy: app.isAdvancing },
     },
@@ -311,3 +329,4 @@ export const bindCommandCenterAdvance = (): void => {
 
 hooks.render = render;
 hooks.renderCommandCenter = renderCommandCenter;
+installLaunchTestHooks();

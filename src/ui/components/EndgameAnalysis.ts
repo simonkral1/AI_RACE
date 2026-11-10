@@ -1,22 +1,21 @@
 /**
- * Endgame Analysis Component
- *
- * Displays detailed breakdown when game ends:
- * - What went right/wrong
- * - Key turning points
- * - Statistics and achievements
+ * Endgame screen (package U6). Tells the truth about how the campaign ended, then shows the race:
+ * a headline for the person reading it (won, shared the win, a rival won, catastrophe, no winner),
+ * the race timeline, the few decisions that mattered, and final standings with sigils.
  */
-
-import { GameState, FactionState } from '../../core/types.js';
-import { icon, OUTCOME_ICON } from '../icons.js';
-import {
-  VictoryType,
-  LossType,
-  VICTORY_THRESHOLDS,
-  calculateVictoryProgress,
-} from '../../core/victoryConditions.js';
-import { BALANCE } from '../../core/constants.js';
-import { createElement } from './base.js';
+import '../styles/endgame.css';
+import type { GameState } from '../../core/types.js';
+import type { LossType, VictoryType } from '../../core/victoryConditions.js';
+import { MAX_TURN } from '../../core/constants.js';
+import { getGeneration } from '../../core/risk.js';
+import { icon } from '../icons.js';
+import { factionSigil, getFactionIdentity } from '../factionIdentity.js';
+import { quarterLabel } from '../rail/railState.js';
+import { endgameHeadline } from '../endgame/headline.js';
+import { keyDecisions } from '../endgame/decisions.js';
+import { emptyHistory, type RaceHistory } from '../endgame/history.js';
+import { div, el, span, button } from './base.js';
+import { renderRaceTimeline } from './RaceTimeline.js';
 
 export interface EndgameStats {
   turnsPlayed: number;
@@ -24,8 +23,6 @@ export interface EndgameStats {
   peakSafety: number;
   peakTrust: number;
   techsUnlocked: number;
-  timesDetected?: number;
-  espionageAttempts?: number;
 }
 
 export interface TurningPoint {
@@ -37,703 +34,130 @@ export interface TurningPoint {
 }
 
 export interface EndgameAnalysisOptions {
+  /** Kept for callers that pass the engine's fields; the headline reads them from the state. */
   victoryType?: VictoryType;
   lossType?: LossType;
   winnerId?: string;
-  /** A government that shares the win (governed transition). */
   coWinnerId?: string;
-  stats?: EndgameStats;
-  turningPoints?: TurningPoint[];
+  history?: RaceHistory;
   onRestart?: () => void;
   onMainMenu?: () => void;
 }
 
-const OUTCOME_TITLES: Record<string, { title: string; subtitle: string; icon: string }> = {
-  safe_agi: {
-    title: 'Victory: Safe AGI',
-    subtitle: 'You successfully deployed safe artificial general intelligence!',
-    icon: icon(OUTCOME_ICON.safe_agi),
-  },
-  dominant: {
-    title: 'Victory: Technological Dominance',
-    subtitle: 'Your faction achieved overwhelming technological superiority!',
-    icon: icon(OUTCOME_ICON.dominant),
-  },
-  public_trust: {
-    title: 'Victory: Public Champion',
-    subtitle: 'Through soft power and transparency, you won the hearts and minds of the public!',
-    icon: icon(OUTCOME_ICON.public_trust),
-  },
-  regulatory: {
-    title: 'Victory: Regulatory Success',
-    subtitle: 'Your careful oversight kept AI development safe and controlled!',
-    icon: icon(OUTCOME_ICON.regulatory),
-  },
-  alliance: {
-    title: 'Victory: Global Alliance',
-    subtitle: 'You forged a powerful international coalition for AI safety!',
-    icon: icon(OUTCOME_ICON.alliance),
-  },
-  governed_transition: {
-    title: 'Victory: Governed Transition',
-    subtitle: 'A licensed launch held, and the licensing government shares the win!',
-    icon: icon(OUTCOME_ICON.governed_transition),
-  },
-  control: {
-    title: 'Victory: Total Control',
-    subtitle: 'You established complete governmental control over AI development!',
-    icon: icon(OUTCOME_ICON.control),
-  },
-  catastrophe: {
-    title: 'Defeat: Global Catastrophe',
-    subtitle: 'A launch failed catastrophically, bringing disaster to humanity.',
-    icon: icon(OUTCOME_ICON.catastrophe),
-  },
-  obsolescence: {
-    title: 'Defeat: Obsolescence',
-    subtitle: 'Your faction fell too far behind and became irrelevant.',
-    icon: icon(OUTCOME_ICON.obsolescence),
-  },
-  collapse: {
-    title: 'Defeat: Public Collapse',
-    subtitle: 'Loss of soft power destroyed your organization.',
-    icon: icon(OUTCOME_ICON.collapse),
-  },
-  coup: {
-    title: 'Defeat: Government Overthrown',
-    subtitle: 'AI labs grew too powerful and seized control.',
-    icon: icon(OUTCOME_ICON.coup),
-  },
-  stalemate: {
-    title: 'Stalemate',
-    subtitle: 'The AGI race ended without a clear victor.',
-    icon: icon(OUTCOME_ICON.stalemate),
-  },
+/** Kept so the component index keeps compiling; styles now live in styles/endgame.css. */
+export const ENDGAME_ANALYSIS_STYLES = '';
+
+const sigilNode = (id: string, size: number): HTMLElement => {
+  const node = span({ className: 'eg-sigil' });
+  node.style.setProperty('--fc', getFactionIdentity(id).color);
+  node.innerHTML = factionSigil(id, size);
+  return node;
 };
 
-/**
- * Render the endgame analysis panel
- */
-export function renderEndgameAnalysis(
-  state: GameState,
-  factionId: string,
-  options: EndgameAnalysisOptions = {}
-): HTMLElement {
-  const {
-    victoryType,
-    lossType,
-    winnerId,
-    coWinnerId = state.coWinnerId,
-    stats,
-    turningPoints = [],
-    onRestart,
-    onMainMenu,
-  } = options;
+const section = (title: string, ...children: Node[]): HTMLElement => {
+  const block = el('section', { className: 'eg-section' });
+  block.appendChild(el('h3', { className: 'eg-section__title', text: title }));
+  block.append(...children);
+  return block;
+};
 
-  const faction = state.factions[factionId];
-  const winner = winnerId ? state.factions[winnerId] : null;
-  const outcomeKey = victoryType || lossType || 'stalemate';
-  const outcome = OUTCOME_TITLES[outcomeKey] || OUTCOME_TITLES.stalemate;
+const heroSection = (state: GameState, playerId: string): HTMLElement => {
+  const headline = endgameHeadline(state, playerId)!;
+  const hero = div({ className: `eg-hero eg-hero--${headline.tone}`, dataset: { endKind: headline.kind, endTone: headline.tone } });
+  hero.appendChild(span({ className: 'eg-hero__icon', html: icon(headline.icon) }));
+  const text = div({ className: 'eg-hero__text' });
+  text.appendChild(span({ className: 'eg-hero__kicker', text: headline.kicker }));
+  text.appendChild(el('h2', { className: 'eg-hero__title', id: 'endgameTitle', text: headline.title }));
+  text.appendChild(el('p', { className: 'eg-hero__subtitle', text: headline.subtitle }));
 
-  const isVictory = !!victoryType;
-  const isPlayerWinner = winnerId === factionId || coWinnerId === factionId;
-
-  const container = createElement('div', {
-    className: `endgame-analysis ${isVictory ? 'endgame-analysis--victory' : 'endgame-analysis--defeat'}`,
-  });
-
-  // Header section
-  const header = createElement('div', { className: 'endgame-analysis__header' });
-
-  const icon = createElement('div', {
-    className: 'endgame-analysis__icon',
-    innerHTML: outcome.icon,
-  });
-
-  const titleContainer = createElement('div', { className: 'endgame-analysis__title-container' });
-
-  const title = createElement('h2', {
-    className: 'endgame-analysis__title',
-    textContent: outcome.title,
-  });
-
-  const subtitle = createElement('p', {
-    className: 'endgame-analysis__subtitle',
-    textContent: outcome.subtitle,
-  });
-
-  titleContainer.appendChild(title);
-  titleContainer.appendChild(subtitle);
-  header.appendChild(icon);
-  header.appendChild(titleContainer);
-  container.appendChild(header);
-
-  // Winner info (if applicable)
-  if (winner) {
-    const winnerSection = createElement('div', { className: 'endgame-analysis__winner' });
-
-    const winnerLabel = createElement('span', {
-      className: 'endgame-analysis__winner-label',
-      textContent: isPlayerWinner ? 'You won as:' : 'Winner:',
-    });
-
-    const winnerName = createElement('span', {
-      className: 'endgame-analysis__winner-name',
-      textContent: winner.name,
-    });
-
-    winnerSection.appendChild(winnerLabel);
-    winnerSection.appendChild(winnerName);
-    const coWinner = coWinnerId ? state.factions[coWinnerId] : null;
-    if (coWinner) {
-      winnerSection.appendChild(createElement('span', { className: 'endgame-analysis__winner-name', textContent: `with ${coWinner.name}` }));
-    }
-    container.appendChild(winnerSection);
+  const meta = div({ className: 'eg-hero__meta' });
+  const winners = [headline.winnerId, headline.coWinnerId].filter(Boolean) as string[];
+  for (const id of winners) {
+    const chip = span({ className: 'eg-chip eg-chip--winner', dataset: { winner: id } });
+    chip.append(sigilNode(id, 14), document.createTextNode(`${state.factions[id]?.name ?? id}${id === playerId ? ' (you)' : ''}`));
+    meta.appendChild(chip);
   }
+  meta.appendChild(span({ className: 'eg-chip', text: `${quarterLabel(state.turn)}, turn ${state.turn} of ${MAX_TURN}` }));
+  text.appendChild(meta);
+  hero.appendChild(text);
+  return hero;
+};
 
-  // Game summary
-  const summarySection = createElement('div', { className: 'endgame-analysis__section' });
-  const summaryTitle = createElement('h3', {
-    className: 'endgame-analysis__section-title',
-    textContent: 'Game Summary',
-  });
-  summarySection.appendChild(summaryTitle);
-
-  const summaryGrid = createElement('div', { className: 'endgame-analysis__summary-grid' });
-
-  // Final year/quarter
-  summaryGrid.appendChild(createStatCard('Final Year', `${state.year} Q${state.quarter}`));
-  summaryGrid.appendChild(createStatCard('Turns Played', `${state.turn}`));
-  summaryGrid.appendChild(createStatCard('Global Safety', `${state.globalSafety.toFixed(0)}`));
-
-  if (faction) {
-    summaryGrid.appendChild(createStatCard('Your Capability', `${faction.capabilityScore.toFixed(0)}`));
-    summaryGrid.appendChild(createStatCard('Your Safety', `${faction.safetyScore.toFixed(0)}`));
-    summaryGrid.appendChild(createStatCard('Your Soft Power', `${faction.resources.trust.toFixed(0)}`));
-    summaryGrid.appendChild(createStatCard('Techs Unlocked', `${faction.unlockedTechs.size}`));
+const decisionsSection = (state: GameState, playerId: string, history: RaceHistory): HTMLElement => {
+  const items = keyDecisions(state, playerId, history, 4);
+  const list = el('ol', { className: 'eg-decisions' });
+  if (!items.length) {
+    list.appendChild(el('li', { className: 'eg-empty', text: 'Nothing stood out: no fork, licence, window or launch is on the record for this campaign.' }));
   }
-
-  summarySection.appendChild(summaryGrid);
-  container.appendChild(summarySection);
-
-  // Final standings
-  const standingsSection = createElement('div', { className: 'endgame-analysis__section' });
-  const standingsTitle = createElement('h3', {
-    className: 'endgame-analysis__section-title',
-    textContent: 'Final Standings',
-  });
-  standingsSection.appendChild(standingsTitle);
-
-  const standingsTable = renderFinalStandings(state, factionId);
-  standingsSection.appendChild(standingsTable);
-  container.appendChild(standingsSection);
-
-  // What went right/wrong analysis
-  const analysisSection = createElement('div', { className: 'endgame-analysis__section' });
-  const analysisTitle = createElement('h3', {
-    className: 'endgame-analysis__section-title',
-    textContent: 'Analysis',
-  });
-  analysisSection.appendChild(analysisTitle);
-
-  const analysisList = generateAnalysis(state, factionId, victoryType, lossType);
-  analysisSection.appendChild(analysisList);
-  container.appendChild(analysisSection);
-
-  // Turning points (if provided)
-  if (turningPoints.length > 0) {
-    const turningPointsSection = createElement('div', { className: 'endgame-analysis__section' });
-    const turningPointsTitle = createElement('h3', {
-      className: 'endgame-analysis__section-title',
-      textContent: 'Key Turning Points',
-    });
-    turningPointsSection.appendChild(turningPointsTitle);
-
-    const timeline = renderTurningPoints(turningPoints);
-    turningPointsSection.appendChild(timeline);
-    container.appendChild(turningPointsSection);
+  for (const item of items) {
+    const row = el('li', { className: `eg-decision eg-decision--${item.tone}`, dataset: { decisionFaction: item.factionId } });
+    const head = div({ className: 'eg-decision__head' });
+    head.append(sigilNode(item.factionId, 14), span({ className: 'eg-decision__title', text: item.title }), span({ className: 'eg-decision__when', text: item.when }));
+    row.append(head, div({ className: 'eg-decision__detail', text: item.detail }));
+    list.appendChild(row);
   }
+  return section('The decisions that mattered', list);
+};
 
-  // Action buttons
-  const actions = createElement('div', { className: 'endgame-analysis__actions' });
-
-  if (onRestart) {
-    const restartBtn = createElement('button', {
-      className: 'endgame-analysis__btn endgame-analysis__btn--primary',
-      textContent: 'Play Again',
-      onclick: onRestart,
-    });
-    actions.appendChild(restartBtn);
+const standingsSection = (state: GameState, playerId: string): HTMLElement => {
+  const winners = new Set([state.winnerId, state.coWinnerId].filter(Boolean) as string[]);
+  const rows = Object.values(state.factions).sort((a, b) =>
+    Number(winners.has(b.id)) - Number(winners.has(a.id)) || b.capabilityScore - a.capabilityScore);
+  const table = el('table', { className: 'eg-standings' });
+  const head = el('thead');
+  const headRow = el('tr');
+  for (const text of ['Faction', 'Generation', 'Capability', 'Assurance', 'Trust']) headRow.appendChild(el('th', { text }));
+  head.appendChild(headRow);
+  table.appendChild(head);
+  const body = el('tbody');
+  for (const faction of rows) {
+    const row = el('tr', { className: `eg-standings__row${faction.id === playerId ? ' is-player' : ''}${winners.has(faction.id) ? ' is-winner' : ''}`, dataset: { factionId: faction.id } });
+    const who = el('td', { className: 'eg-standings__who' });
+    const label = span({ className: 'eg-standings__name' });
+    label.append(sigilNode(faction.id, 16), document.createTextNode(faction.name));
+    who.appendChild(label);
+    const tags = span({ className: 'eg-standings__tags' });
+    if (winners.has(faction.id)) tags.appendChild(span({ className: 'eg-tag eg-tag--winner', text: winners.size > 1 ? 'Shared win' : 'Winner' }));
+    if (faction.id === playerId) tags.appendChild(span({ className: 'eg-tag', text: 'You' }));
+    who.appendChild(tags);
+    row.appendChild(who);
+    row.appendChild(el('td', { text: faction.type === 'lab' ? `${getGeneration(faction)} of 4` : 'Government' }));
+    row.appendChild(el('td', { text: faction.capabilityScore.toFixed(0) }));
+    row.appendChild(el('td', { text: faction.safetyScore.toFixed(0) }));
+    row.appendChild(el('td', { text: faction.resources.trust.toFixed(0) }));
+    body.appendChild(row);
   }
+  table.appendChild(body);
+  const wrap = div({ className: 'eg-standings__wrap' });
+  wrap.appendChild(table);
+  return section('Final standings', wrap);
+};
 
-  if (onMainMenu) {
-    const menuBtn = createElement('button', {
-      className: 'endgame-analysis__btn endgame-analysis__btn--secondary',
-      textContent: 'Main Menu',
-      onclick: onMainMenu,
-    });
-    actions.appendChild(menuBtn);
+/** Render the endgame screen. The state must be a finished game. */
+export function renderEndgameAnalysis(state: GameState, factionId: string, options: EndgameAnalysisOptions = {}): HTMLElement {
+  const history = options.history ?? emptyHistory();
+  const headline = endgameHeadline(state, factionId);
+  const container = div({ className: `eg eg--${headline?.tone ?? 'neutral'}`, dataset: { endgame: headline?.kind ?? 'none' } });
+  if (!headline) return container;
+
+  container.appendChild(heroSection(state, factionId));
+  container.appendChild(section('The race, quarter by quarter', renderRaceTimeline({ history, playerId: factionId })));
+  container.appendChild(decisionsSection(state, factionId, history));
+  container.appendChild(standingsSection(state, factionId));
+
+  const actions = div({ className: 'eg-actions' });
+  if (options.onRestart) {
+    const restart = button({ className: 'eg-btn eg-btn--primary', text: 'Start new campaign', id: 'endgameReset', dataset: { endgame: 'restart' } }) as HTMLButtonElement;
+    restart.type = 'button';
+    restart.addEventListener('click', options.onRestart);
+    actions.appendChild(restart);
   }
-
+  if (options.onMainMenu) {
+    const menu = button({ className: 'eg-btn', text: 'Main menu' }) as HTMLButtonElement;
+    menu.type = 'button';
+    menu.addEventListener('click', options.onMainMenu);
+    actions.appendChild(menu);
+  }
   container.appendChild(actions);
-
   return container;
 }
-
-/**
- * Create a stat card element
- */
-function createStatCard(label: string, value: string): HTMLElement {
-  const card = createElement('div', { className: 'endgame-analysis__stat-card' });
-
-  const labelEl = createElement('div', {
-    className: 'endgame-analysis__stat-label',
-    textContent: label,
-  });
-
-  const valueEl = createElement('div', {
-    className: 'endgame-analysis__stat-value',
-    textContent: value,
-  });
-
-  card.appendChild(labelEl);
-  card.appendChild(valueEl);
-  return card;
-}
-
-/**
- * Render final standings table
- */
-function renderFinalStandings(state: GameState, playerFactionId: string): HTMLElement {
-  const table = createElement('table', { className: 'endgame-analysis__standings' });
-
-  // Header
-  const thead = createElement('thead');
-  const headerRow = createElement('tr');
-  ['Rank', 'Faction', 'Type', 'Capability', 'Safety', 'Soft Power'].forEach(text => {
-    const th = createElement('th', { textContent: text });
-    headerRow.appendChild(th);
-  });
-  thead.appendChild(headerRow);
-  table.appendChild(thead);
-
-  // Sort factions by capability
-  const sortedFactions = Object.values(state.factions)
-    .sort((a, b) => b.capabilityScore - a.capabilityScore);
-
-  // Body
-  const tbody = createElement('tbody');
-  sortedFactions.forEach((faction, index) => {
-    const row = createElement('tr', {
-      className: faction.id === playerFactionId ? 'endgame-analysis__standings-player' : '',
-    });
-
-    const rankCell = createElement('td', { textContent: `#${index + 1}` });
-    const nameCell = createElement('td', { textContent: faction.name });
-    const typeCell = createElement('td', { textContent: faction.type.toUpperCase() });
-    const capCell = createElement('td', { textContent: faction.capabilityScore.toFixed(0) });
-    const safetyCell = createElement('td', { textContent: faction.safetyScore.toFixed(0) });
-    const trustCell = createElement('td', { textContent: faction.resources.trust.toFixed(0) });
-
-    row.appendChild(rankCell);
-    row.appendChild(nameCell);
-    row.appendChild(typeCell);
-    row.appendChild(capCell);
-    row.appendChild(safetyCell);
-    row.appendChild(trustCell);
-    tbody.appendChild(row);
-  });
-  table.appendChild(tbody);
-
-  return table;
-}
-
-/**
- * Generate analysis text based on game outcome
- */
-function generateAnalysis(
-  state: GameState,
-  factionId: string,
-  victoryType?: VictoryType,
-  lossType?: LossType
-): HTMLElement {
-  const list = createElement('ul', { className: 'endgame-analysis__analysis-list' });
-  const faction = state.factions[factionId];
-  if (!faction) return list;
-
-  const items: { text: string; type: 'positive' | 'negative' | 'neutral' }[] = [];
-
-  // Capability analysis
-  const labs = Object.values(state.factions).filter(f => f.type === 'lab');
-  const maxCapability = Math.max(...labs.map(f => f.capabilityScore));
-  const capabilityRank = labs.sort((a, b) => b.capabilityScore - a.capabilityScore)
-    .findIndex(f => f.id === faction.id) + 1;
-
-  if (faction.type === 'lab') {
-    if (capabilityRank === 1) {
-      items.push({ text: 'You achieved the highest capability among all labs.', type: 'positive' });
-    } else {
-      items.push({ text: `You ranked #${capabilityRank} in capability among labs.`, type: 'neutral' });
-    }
-  }
-
-  // Safety analysis
-  if (faction.safetyScore >= VICTORY_THRESHOLDS.safeAgi.requiredAssurance) {
-    items.push({ text: 'Your assurance reached the level that makes launch risk minimal.', type: 'positive' });
-  } else if (faction.safetyScore < 40) {
-    items.push({ text: 'Your assurance was dangerously low.', type: 'negative' });
-  }
-  if (state.log.some(entry => entry.includes('failure was contained'))) {
-    items.push({ text: 'A launch failed but was contained; the race continued at a cost.', type: 'neutral' });
-  }
-
-  // Soft-power analysis
-  if (faction.resources.trust >= 80) {
-    items.push({ text: 'You maintained excellent soft power throughout.', type: 'positive' });
-  } else if (faction.resources.trust < 40) {
-    items.push({ text: 'Soft power in your organization eroded significantly.', type: 'negative' });
-  }
-
-  // Global safety analysis
-  if (state.globalSafety >= BALANCE.risk.globalSafetyFloor) {
-    items.push({ text: 'Global AI safety standards remained adequate.', type: 'positive' });
-  } else {
-    items.push({ text: 'Global AI safety was compromised.', type: 'negative' });
-  }
-
-  // Victory/loss specific analysis
-  if (victoryType === 'safe_agi') {
-    items.push({ text: 'You successfully balanced capability advancement with safety.', type: 'positive' });
-  } else if (victoryType === 'dominant') {
-    items.push({ text: 'Your aggressive capability push paid off.', type: 'positive' });
-  } else if (lossType === 'catastrophe') {
-    items.push({ text: 'The push for capability without adequate safety led to disaster.', type: 'negative' });
-  } else if (lossType === 'obsolescence') {
-    items.push({ text: 'Falling behind in capability made you irrelevant.', type: 'negative' });
-  } else if (lossType === 'collapse') {
-    items.push({ text: 'Lack of transparency destroyed public confidence.', type: 'negative' });
-  }
-
-  // Tech unlock analysis
-  const techCount = faction.unlockedTechs.size;
-  if (techCount >= 10) {
-    items.push({ text: `Unlocked ${techCount} technologies - strong research output.`, type: 'positive' });
-  } else if (techCount < 3) {
-    items.push({ text: `Only unlocked ${techCount} technologies - research lagged.`, type: 'negative' });
-  }
-
-  // Render items
-  for (const item of items) {
-    const li = createElement('li', {
-      className: `endgame-analysis__analysis-item endgame-analysis__analysis-item--${item.type}`,
-    });
-
-    const icon = item.type === 'positive' ? '✓' : item.type === 'negative' ? '✗' : '•';
-    li.innerHTML = `<span class="endgame-analysis__analysis-icon">${icon}</span> ${item.text}`;
-    list.appendChild(li);
-  }
-
-  return list;
-}
-
-/**
- * Render turning points timeline
- */
-function renderTurningPoints(turningPoints: TurningPoint[]): HTMLElement {
-  const timeline = createElement('div', { className: 'endgame-analysis__timeline' });
-
-  for (const point of turningPoints) {
-    const item = createElement('div', {
-      className: `endgame-analysis__timeline-item endgame-analysis__timeline-item--${point.impact}`,
-    });
-
-    const marker = createElement('div', { className: 'endgame-analysis__timeline-marker' });
-
-    const content = createElement('div', { className: 'endgame-analysis__timeline-content' });
-
-    const time = createElement('div', {
-      className: 'endgame-analysis__timeline-time',
-      textContent: `${point.year} Q${point.quarter}`,
-    });
-
-    const desc = createElement('div', {
-      className: 'endgame-analysis__timeline-desc',
-      textContent: point.description,
-    });
-
-    content.appendChild(time);
-    content.appendChild(desc);
-    item.appendChild(marker);
-    item.appendChild(content);
-    timeline.appendChild(item);
-  }
-
-  return timeline;
-}
-
-// CSS styles for the component
-export const ENDGAME_ANALYSIS_STYLES = `
-.endgame-analysis {
-  background: var(--panel-bg, #ffffff);
-  border-radius: var(--radius-sm);
-  padding: 24px;
-  max-width: 800px;
-  margin: 0 auto;
-  color: var(--text-primary, #1a1a1a);
-}
-
-.endgame-analysis--victory {
-  border: 2px solid var(--success-color, #4CAF50);
-}
-
-.endgame-analysis--defeat {
-  border: 2px solid var(--danger-color, #f44336);
-}
-
-.endgame-analysis__header {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 24px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--border-color, rgba(0,0,0,0.08));
-}
-
-.endgame-analysis__icon {
-  font-size: 48px;
-}
-
-.endgame-analysis__title-container {
-  flex: 1;
-}
-
-.endgame-analysis__title {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 700;
-}
-
-.endgame-analysis--victory .endgame-analysis__title {
-  color: var(--success-color, #4CAF50);
-}
-
-.endgame-analysis--defeat .endgame-analysis__title {
-  color: var(--danger-color, #f44336);
-}
-
-.endgame-analysis__subtitle {
-  margin: 8px 0 0;
-  font-size: 14px;
-  color: var(--text-secondary, #7a7a7a);
-}
-
-.endgame-analysis__winner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
-  background: var(--surface-inset);
-  border-radius: var(--radius-sm);
-  margin-bottom: 24px;
-}
-
-.endgame-analysis__winner-label {
-  color: var(--text-secondary, #7a7a7a);
-}
-
-.endgame-analysis__winner-name {
-  font-weight: 600;
-  font-size: 18px;
-}
-
-.endgame-analysis__section {
-  margin-bottom: 24px;
-}
-
-.endgame-analysis__section-title {
-  margin: 0 0 12px;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text-secondary, #7a7a7a);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.endgame-analysis__summary-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: 12px;
-}
-
-.endgame-analysis__stat-card {
-  background: var(--surface-inset);
-  border-radius: var(--radius-sm);
-  padding: 12px;
-  text-align: center;
-}
-
-.endgame-analysis__stat-label {
-  font-size: 11px;
-  color: var(--text-secondary, #7a7a7a);
-  text-transform: uppercase;
-  margin-bottom: 4px;
-}
-
-.endgame-analysis__stat-value {
-  font-size: 20px;
-  font-weight: 700;
-}
-
-.endgame-analysis__standings {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-
-.endgame-analysis__standings th,
-.endgame-analysis__standings td {
-  padding: 8px 12px;
-  text-align: left;
-  border-bottom: 1px solid var(--border-color, rgba(0,0,0,0.08));
-}
-
-.endgame-analysis__standings th {
-  font-weight: 600;
-  color: var(--text-secondary, #7a7a7a);
-  text-transform: uppercase;
-  font-size: 11px;
-}
-
-.endgame-analysis__standings-player {
-  background: rgba(33, 150, 243, 0.1);
-}
-
-.endgame-analysis__standings-player td {
-  font-weight: 600;
-}
-
-.endgame-analysis__analysis-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-
-.endgame-analysis__analysis-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border-color, rgba(0,0,0,0.08));
-}
-
-.endgame-analysis__analysis-item:last-child {
-  border-bottom: none;
-}
-
-.endgame-analysis__analysis-icon {
-  font-size: 14px;
-  width: 20px;
-  text-align: center;
-}
-
-.endgame-analysis__analysis-item--positive .endgame-analysis__analysis-icon {
-  color: var(--success-color, #4CAF50);
-}
-
-.endgame-analysis__analysis-item--negative .endgame-analysis__analysis-icon {
-  color: var(--danger-color, #f44336);
-}
-
-.endgame-analysis__analysis-item--neutral .endgame-analysis__analysis-icon {
-  color: var(--text-secondary, #7a7a7a);
-}
-
-.endgame-analysis__timeline {
-  position: relative;
-  padding-left: 24px;
-}
-
-.endgame-analysis__timeline::before {
-  content: '';
-  position: absolute;
-  left: 8px;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: var(--border-color, rgba(0,0,0,0.08));
-}
-
-.endgame-analysis__timeline-item {
-  position: relative;
-  padding: 8px 0 16px 24px;
-}
-
-.endgame-analysis__timeline-marker {
-  position: absolute;
-  left: -20px;
-  top: 8px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--panel-bg, #ffffff);
-  border: 2px solid var(--border-color, rgba(0,0,0,0.08));
-}
-
-.endgame-analysis__timeline-item--positive .endgame-analysis__timeline-marker {
-  border-color: var(--success-color, #4CAF50);
-  background: var(--success-color, #4CAF50);
-}
-
-.endgame-analysis__timeline-item--negative .endgame-analysis__timeline-marker {
-  border-color: var(--danger-color, #f44336);
-  background: var(--danger-color, #f44336);
-}
-
-.endgame-analysis__timeline-time {
-  font-size: 11px;
-  color: var(--text-secondary, #7a7a7a);
-  margin-bottom: 4px;
-}
-
-.endgame-analysis__timeline-desc {
-  font-size: 13px;
-}
-
-.endgame-analysis__actions {
-  display: flex;
-  justify-content: center;
-  gap: 16px;
-  margin-top: 24px;
-  padding-top: 24px;
-  border-top: 1px solid var(--border-color, rgba(0,0,0,0.08));
-}
-
-.endgame-analysis__btn {
-  padding: 12px 32px;
-  border-radius: var(--radius-sm);
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  border: none;
-}
-
-.endgame-analysis__btn--primary {
-  background: var(--accent-color, #2196F3);
-  color: white;
-}
-
-.endgame-analysis__btn--primary:hover {
-  background: var(--accent-hover, #1976D2);
-}
-
-.endgame-analysis__btn--secondary {
-  background: transparent;
-  color: var(--text-primary, #1a1a1a);
-  border: 1px solid var(--border-color, rgba(0,0,0,0.08));
-}
-
-.endgame-analysis__btn--secondary:hover {
-  background: var(--surface-inset);
-}
-`;

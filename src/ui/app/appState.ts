@@ -12,6 +12,7 @@ import type { ResearchBoard } from '../components/ResearchBoard.js';
 import { createInitialState } from '../../core/state.js';
 import { mulberry32 } from '../../core/utils.js';
 import { type HudSnapshot, emptySnapshot } from '../hud/adapter.js';
+import { type RaceHistory, emptyHistory } from '../endgame/history.js';
 
 // DOM element references
 export const factionList = document.getElementById('factionList');
@@ -43,6 +44,8 @@ export const ACTION_REVIEW_AI_ERROR = 'The analyst could not review this action.
 export interface AppState {
   /** Resource-bar baseline: last quarter's values, for quarter-over-quarter deltas. UI only. */
   hud: HudSnapshot;
+  /** One compact point per quarter (labs' generation and assurance), launches and windows, for the endgame chart. UI only. */
+  history: RaceHistory;
   victoryTrackerCollapsed: boolean;
   seed: number;
   rng: () => number;
@@ -104,6 +107,7 @@ export interface AppState {
 /** Mutable session state shared by all UI modules. */
 export const app: AppState = {
   hud: emptySnapshot(),
+  history: emptyHistory(),
   victoryTrackerCollapsed: false,
   seed: 21,
   rng: mulberry32(21),
