@@ -214,7 +214,7 @@ subscription). No OpenRouter. Tiers, each overridable by env (`AGENT_TIER_<NAME>
 | E5 | Asymmetry and balance tuning to targets | `BALANCE`, policies | after E1–E4 |
 | U1 | Resource bar and race strip | new components | running |
 | U2 | Command rail tabs, posture sliders, chips, quarter report | rail components | after A3 + E1 |
-| U3 | Tech tree full-screen two-lane | tech tree components | running (ETA seam swaps to E1 forecast later) |
+| U3 | Tech tree full-screen two-lane | tech tree components | merged 543ae3b (ETA seam `src/ui/techtree/forecastAdapter.ts` still on the old pool) |
 | W1 | Contested regions and region events | assets/events in core | after E4 |
 | U5a | Faction identity, faction select, intro | `factionIdentity.ts`, `IntroSequence.ts` | merged 1303b2d |
 | U5b | Endgame and onboarding | those components | after E2 + U2 |
@@ -264,3 +264,12 @@ Also: the `balanced` policy as US Executive wins by control 100% of the time —
   faction is picked. `.intro-card` in `tokens.css` is now dead (Z1).
 - Design decision: a lab's generation (milestones shipped) is public knowledge; progress within a generation
   is not, unless the observer holds inspection or espionage intel.
+- Integration practice (from 2026-11-10 evening): Simon tests on the main checkout's dev server (:5173,
+  agents :8788). Merge packages in the `integration` worktree (`.claude/worktrees/integration`, branch
+  `integration`), run gates there, then fast-forward `overhaul-v2` in the main checkout. Never leave the main
+  checkout mid-merge.
+- From U3: the tech tree only sets goals now (no instant purchase); milestone ids are duplicated in
+  `src/ui/techtree/model.ts`; once a player's goal is bought no new goal is assigned (E1 fixes with default
+  goals per track); two dead `.tech-tree-modal` selectors remain in `tokens.css` (Z1).
+- Live check 2026-11-10: directive interpretation 9s (reflex), a full quarter with four negotiations, four
+  decisions and GM narration 13s, no console errors.
