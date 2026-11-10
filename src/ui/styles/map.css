@@ -612,5 +612,7 @@
 
 @media (min-width: 981px) {
   /* Content stays clear of the floating command rail; the background spans */
-  .race-strip-slot { padding-right: var(--map-rail-safe); }
+  /* Stop short of the command rail: a full-width slot painted its background over the rail's
+     date and Advance button, which made them look disabled. */
+  .race-strip-slot { margin-right: var(--map-rail-safe); }
 }
