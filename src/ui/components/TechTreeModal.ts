@@ -111,8 +111,16 @@ export class TechTreeModal {
     this.showUnavailable = false;
     this.laneFilter = window.innerWidth < 720 ? this.defaultMobileLane(faction) : 'all';
     const goalId = faction.researchTarget;
+    // Every faction now has a default goal far down the tree, so opening on the goal itself would
+    // show only distant locked technologies. Open on the next step toward it instead.
+    const nextStep = goalId && byId.has(goalId)
+      ? [...getPathIds(faction, goalId)].find((id) => {
+        const node = byId.get(id);
+        return !!node && !faction.unlockedTechs.has(id) && node.prereqs.every((prereq) => faction.unlockedTechs.has(prereq));
+      }) ?? goalId
+      : null;
     this.selectedId = (options.selectedTechId && byId.has(options.selectedTechId) ? options.selectedTechId : null)
-      ?? (goalId && byId.has(goalId) ? goalId : null);
+      ?? nextStep;
     if (this.selectedId && this.laneFilter !== 'all') this.laneFilter = getBranchLane(byId.get(this.selectedId)!.branch);
 
     this.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
