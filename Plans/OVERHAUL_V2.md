@@ -1,0 +1,209 @@
+# AGI Race — Overhaul v2 (build spec and tracker)
+
+Branch: `overhaul-v2` (base: checkpoint `cb6e4e0`). Director: Claude (primary session). Started 2026-11-10.
+Signed off by Simon 2026-11-10: full rules redesign, political map with contested regions, text + posture
+sliders + suggestion chips, everything AI-driven by Claude agents on his subscription (no offline mode).
+
+This file is the shared contract for every work package. Read the sections your brief names. If a contract
+here is wrong or insufficient, say so in your final report instead of silently diverging.
+
+## 1. Why (audit findings, 2026-11-10)
+
+- Zero directives plus one research goal reached capability 93 / safety 100 by turn 22: choices barely matter.
+- 13 quarters of actions with no research goal left 926 RP unspent, capability 22.
+- 100 seeded runs: 99 safe-AGI wins, final global safety 99.9, lab capital ~98, zero catastrophes.
+- All labs unlock AGI on turns 18–20; winner is a timing coin-flip (DeepCent 67, Nexus 31, OpenBrain 1, govs 1).
+- No resource display; map letterboxed and static; endgame text wrong when a rival wins; clipped tech nodes.
+
+## 2. Pillars
+
+1. Every quarter costs something. 2. Safety is a risk you carry, not a bar you fill. 3. You always know where
+you stand, and how sure you are. 4. The world visibly changes. 5. Agents add voice, judgment and diplomacy.
+
+## 3. Rules v2
+
+All tunable numbers live in one exported `BALANCE` object in `src/core/constants.ts`. Numbers below are
+starting values; package E5 tunes them against section 6. Resources and scores stay on 0–100.
+
+### R1 Posture (package E1)
+- `FactionState.posture: Record<'capability' | 'safety' | 'products', number>` — integers summing to 100.
+- Labs: capability = frontier research, safety = assurance research, products = serving revenue.
+  Governments reuse the three slots: capability = national program, safety = oversight, products = diplomacy
+  (yields influence instead of capital).
+- Defaults: OpenBrain 50/35/15, Nexus 60/15/25, DeepCent 65/20/15, US Executive 20/45/35, PRC Executive 40/25/35.
+- Inertia: at most 30 points may be reallocated per quarter (sum of positive changes). `setPosture()` clamps.
+- Posture persists across quarters and saves.
+
+### R2 Research tracks (E1)
+- Two pools replace the unified pool: `researchPools: Record<'capability' | 'safety', number>`.
+  Branch → track: capabilities, ops, hardPower → capability; safety, policy → safety.
+- One research goal per track: `researchTargets: Partial<Record<track, techId>>`. `setResearchTarget(faction,
+  techId)` routes by the tech's track. Every faction (player included) always has a default goal per track;
+  no pool may sit idle while an affordable step toward its goal exists.
+- Quarterly output `R = (8 + freeCompute * 0.9) * researchMultiplier * (crisis ? 0.8 : 1)`; capability track
+  gets `R * posture.capability%`, safety track `R * posture.safety%`. Products share yields capital
+  `freeCompute * posture.products% * 0.10 * (1 + 0.25 * products)` (governments: influence, at 0.04).
+- `research_capabilities` / `research_safety` stay as moves but become sprints: cost 5 capital, add 35% of
+  that track's quarterly output this quarter. They are no longer the main source of research.
+- Forecast API for the UI, in `src/core/forecast.ts`:
+  `getResearchForecast(state, factionId): Record<track, { track, pool, incomePerQuarter, targetId, nextTechId,
+  nextTechCost, etaQuarters }>` and `getEconomyForecast(state, factionId): { capital, netIncome, runway,
+  computeTotal, computeLocked, computeFree, productIncome }`.
+
+### R3 Assurance and launch risk (E2)
+- `safetyScore` is now Assurance: how well the faction's current frontier system is validated. Display name
+  "Assurance". `getGeneration(faction)` = number of lab milestones unlocked (0–4).
+- On unlocking a lab milestone tech (`cap_foundation_model`, `cap_reliable_agent`, `cap_ai_researcher`,
+  `cap_agi_breakthrough`): `assurance *= 1 - decay`, decay = 0.35 − 0.05 per transfer tech owned
+  (`safe_feature_steering`, `safe_scalable_oversight`, `safe_formal_verification`, `safe_corrigibility`),
+  OpenBrain −0.10, floor 0.10. Also re-roll `campaign.factions[id].riskBias` ∈ [−1, 1] with the turn rng.
+- `src/core/risk.ts`:
+  - `getLaunchRisk(state, id): { point, low, high, required, assurance }`. `required = 90`.
+    `point = clamp(0.02 + max(0, required − assurance) * 0.012 + max(0, 60 − globalSafety) * 0.004, 0.02, 0.90)`.
+    Half-width `w = clamp(0.20 − 0.03 * (evaluations + monitoring perks), 0.03, 0.20)` (+0.05 for DeepCent).
+    The band is `[point − w + riskBias * 0.6 * w, point + w + riskBias * 0.6 * w]` clamped to [0, 1], so the
+    true value is inside the band but not always at its centre. `point` is hidden from every player and agent;
+    only the band is shown or put in prompts.
+  - `getObservedLaunchRisk(state, observerId, targetId)`: band from the observer's intel (wider by 0.08 for
+    publication-grade intel, exact band for inspection/espionage), or null with no intel.
+  - `resolveLaunch(state, id, rng): 'success' | 'contained' | 'catastrophe'`. `r < point` → catastrophe;
+    `r < point + min(point * 0.8, 0.95 − point)` → contained; else success.
+- Outcomes: success → the lab wins (victory type from existing achievements; the 85/75 threshold checks are
+  gone). Catastrophe → game over, nobody wins (`lossType = 'catastrophe'`). Contained failure → game
+  continues: lab capability −10, trust −25, capital −20, deployment cancelled with a 4-quarter relaunch
+  cooldown, every lab public opinion −10, governments influence +10 and 4 quarters of regulatory coverage
+  over domestic labs, `globalSafetyModifier += 3`.
+- AI launch policy (`src/ai/launchPolicy.ts`): announce/launch only when the band value the persona uses is
+  under its tolerance. OpenBrain uses `high`, tolerance 0.06. Nexus uses band midpoint, 0.20. DeepCent uses
+  midpoint, 0.12. Tolerance +0.10 while any rival has an announced window. Otherwise keep doing safety work.
+- Trim incidental assurance faucets: open actions give +0 assurance, agreements +1 per quarter (not 2),
+  publication spillover to others capped at +1.
+- The pre-AGI safety-deficit ladder (warning → incident → crisis) stays.
+
+### R4 Training runs and scarcity (E3)
+- Lab milestone techs complete through a training run, not an instant purchase. Start when the track pool
+  covers the cost and free compute ≥ threshold. Per milestone (foundation, agents, auto-R&D, AGI):
+  compute threshold 40/55/70/85, capital cost 6/12/20/30, duration 1/2/2/3 quarters, locked compute 15/25/35/45.
+- `campaign.factions[id].trainingRun: { techId, startTurn, endTurn, lockedCompute } | null`;
+  `getFreeCompute(state, id)` = compute − locked. Locked compute produces no research or product income.
+- Rivals learn of a run through inspection/espionage intel; an AGI-generation run becomes public one quarter
+  after it starts.
+- Compute upkeep becomes superlinear (`compute^1.25 * 0.012`); retune income so capital does not pin at 100.
+
+### R5 Deployment window (E2 engine, U6 interface)
+- The existing two-quarter announced window stays. While any window is open, these moves are legal:
+  `share_safety` (target lab +8 assurance; costs you 6 capital, needs bilateral trust ≥ 40, gives them
+  inspection-grade intel on you), `injunction` (government with jurisdiction and influence ≥ 60: delays the
+  launch 2 quarters, costs 10 influence), `sabotage` (espionage variant: on success delays launch 1 quarter;
+  on detection +25 tension, −10 trust). Counter-announcing and offering a pause already exist.
+
+### R6 Governments (E4)
+- New agreement kind `license` (government ↔ lab in jurisdiction): lab gains +8 compute and +1 market
+  access; must keep assurance ≥ 60 (≥ 75 at generation 3+). Launching with band midpoint > 0.15 breaches it.
+- `export_controls` move (US Executive, needs the chip asset): target foreign lab's compute builds and leases
+  yield half for 3 quarters; +15 tension. PRC Executive gets `state_mobilization`: DeepCent +10 compute now,
+  DeepCent posture forced to ≥ 70 capability for 2 quarters, PRC public opinion −5.
+- New victory `governed_transition`: a lab launches successfully while holding an active license with
+  government G and its band midpoint ≤ 0.10 → the lab wins and G is `coWinnerId`. For a government player
+  this is a win. Existing alliance, control and regulatory victories stay.
+
+### R7 Asymmetry (E5)
+- OpenBrain: lower assurance decay (R3); publishing adds +3 bilateral trust with every faction.
+- Nexus: product income ×1.4; training runs one quarter shorter (min 1); incident chance +25%.
+- DeepCent: Build Owned Compute costs 40% less; wider risk band (R3); foreign markets need a license.
+
+### R8 Contested regions (W1)
+- `StrategicAsset.kind` gains `'fab' | 'lithography'`; assets gain optional `alignment` (−100 PRC … +100 US)
+  and `contested: true`. New assets: `taiwan_fabs` (fab, 121E 24N), `netherlands_litho` (lithography, 5E 52N),
+  `gulf_compute` (compute, 54E 24N), `eu_market` (market, 10E 50N), `india_market` (market, 78E 21N).
+- Alignment drifts each quarter toward the bloc with more influence and trust; incidents, exposure and
+  detected espionage push it away from the offender's bloc.
+- Effects: fab and lithography alignment scale each bloc's compute build yield (0.7×–1.2×); aligned markets
+  (|alignment| ≥ 30 toward your bloc, or a license) count for market access; Gulf compute leases cost 2 less
+  per quarter for the aligned bloc. A few region events (Taiwan Strait, EU AI Act enforcement) in the
+  expanded event system.
+
+## 4. Agents (package A1, then G1)
+
+Everything a player sees AI do comes from Claude agents via `server/agentServer.ts` (Claude Agent SDK, Simon's
+subscription). No OpenRouter. Tiers, each overridable by env (`AGENT_TIER_<NAME>_MODEL`, `_EFFORT`):
+
+| Tier | Default | Endpoints |
+|---|---|---|
+| reflex | `claude-haiku-5-5`, low | gm/interpret-directive, gm/action-review, gm/narrate-event, gm/introduce-event, routine probes |
+| operational | `claude-sonnet-5-5`, low | agents/decide, agents/negotiate, agents/respond, gm/advice, gm/ask, gm/explain, gm/turn-summary, gm/opening, gm/summary, gm/respond-directive |
+| strategic | `claude-opus-5-5`, medium | agents/launch-decision, agents/crisis-response (deployment window, breach, betrayal), gm/adjudicate (open-ended moves), gm/retrospective |
+
+- Every structured reply is validated against engine rules; one repair round-trip on an illegal reply.
+- G1 removes silent substitutes in the player build: an unreachable agent shows "agents unavailable,
+  retrying" and the quarter waits. Connection check before a campaign starts.
+- `?no_llm=1`, mocked `/api/**` routes and scripted policies remain as developer and test tooling only.
+
+## 5. Interface v2 (packages U1–U6)
+
+- Top resource bar (always visible): capital, compute (free/locked), trust, influence, capability
+  generation and progress, assurance, launch-risk band; per-quarter deltas.
+- Race strip above the map: four milestones on a track, faction pips, uncertainty whiskers for rivals,
+  training-run and deployment-window markers. Not a faction panel.
+- Map panel = race strip slot + map band + bottom console (tabs: Diplomatic traffic, World relations,
+  Events). No dead black bands.
+- Command rail = three tabs. Plan: posture sliders, directive composer, suggestion chips, prepared move
+  cards, Advance. Brief: last quarter (your results, rival moves, decisions needed). Standing: victory
+  paths, agreements, economy.
+- Tech tree: full-screen, two lanes (capability, safety), pan/zoom, ETA per node at current posture,
+  milestone nodes show training-run requirements, no clipped nodes.
+- Endgame: correct win/loss framing, race timeline chart, key decisions recap.
+- New UI code: `src/ui/components/<Name>.ts`; styles in `src/ui/styles/<name>.css`, imported from
+  `src/ui/styles/index.css`. Use `tokens.css` variables. No emojis; icons from `src/ui/icons.ts`.
+- Selectors that must keep working: `.command-center__advance-btn`, `.command-center__directive-input`,
+  `.command-center__directive-submit`, `.world-map__marker[data-faction-id]` (click
+  `.world-map__marker-core`), `.world-map__dossier`, `.event-modal__choice`, `#gearMenuBtn`, `#gearReset`,
+  `window.render_game_to_text()`.
+
+## 6. Balance targets (200 seeds, scripted policies — `npm run balance`)
+
+- Passive policy (no moves, default posture) wins < 5%.
+- No faction wins > 40%; each lab ≥ 15%; governments ≥ 10% combined (co-wins count).
+- Catastrophe in 10–25% of runs; at least three ending types each > 8%.
+- Median length 20–28 turns; mean capability-lead changes ≥ 2 per game.
+- Median faction ends with no resource pinned at 100.
+- The balanced policy beats random-legal ≥ 75% head to head.
+
+## 7. Working rules for every package
+
+- You are a leaf worker in your own git worktree. Do not spawn agents. Stay inside your owned files; if you
+  need a change elsewhere, make the smallest possible one and list it in your report.
+- Setup: `ln -s /Users/simon/Repositories/agi_race/node_modules node_modules` (run `npm install` instead only
+  if you add a dependency).
+- Gates before you finish: `npx tsc --noEmit`; `npx vitest run`; for anything touching the browser game,
+  `E2E_PORT=<port from your brief> npx playwright test`; for engine packages, `npm run sim -- --turns 32
+  --seed 1 --runs 20` must complete. Update or add tests for what you change; never delete a test to get green
+  without saying so.
+- Look at your work: for visual packages take Playwright screenshots at 1440×900 (and 390×844 where layout
+  changes) and read them before declaring done.
+- Commit on your worktree branch (message ends with `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`).
+  Do not push, do not touch other branches.
+- Final report: branch and commit hash, what changed (files), exact gate output counts, anything skipped,
+  uncertain, or requested from another package.
+
+## 8. Packages and status
+
+| ID | Package | Owned area | Status |
+|---|---|---|---|
+| A1 | Agent tier router, retire OpenRouter, reply validation | `server/`, `src/ai/*Client.ts`, AI call sites | wave 0 |
+| A2 | Balance harness and scripted policies | `src/cli.ts`, `src/sim/`, `tests/sim/` | wave 0 |
+| A3 | Split `src/ui/main.ts` into `src/ui/app/` modules | `src/ui/main.ts`, `src/ui/app/` | wave 0 |
+| A4 | Map panel: political styling, layout, living layers | `WorldMapCanvas.ts`, `src/ui/map/`, map CSS, map section of `index.html` | wave 0 |
+| E2 | Assurance, launch risk, launch resolution | `src/core/risk.ts`, safety/deploy parts of core, `src/ai/launchPolicy.ts` | wave 0 |
+| E1 | Posture and research tracks | research/tech/income parts of core, AI posture | after A3 + E2 |
+| E3 | Training runs and scarcity | projects/economy parts of core | after E1 |
+| E4 | Governments: license, export controls, governed transition | agreements/victory parts of core | after E2 |
+| E5 | Asymmetry and balance tuning to targets | `BALANCE`, policies | after E1–E4 |
+| U1 | Resource bar and race strip | new components | after A3 + E1 + E2 |
+| U2 | Command rail tabs, posture sliders, chips, quarter report | rail components | after A3 + E1 |
+| U3 | Tech tree full-screen two-lane | tech tree components | after E1 |
+| W1 | Contested regions and region events | assets/events in core | after E4 |
+| U5 | Endgame, faction select, onboarding | those components | after E2 |
+| U6 | Event modal, agreements and deployment-window board | those components | after E4 |
+| G1 | Agent experience: no silent substitutes, gm/adjudicate, personas, analyst, latency | agent wiring | after A1 + U2 |
+| Z1 | Polish: component pass, motion, sound, dead code and CSS purge, docs, live games | everything | last |
