@@ -76,7 +76,8 @@ test.describe('Strategic map navigation', () => {
 
     const canvasBox = await canvas.boundingBox();
     expect(canvasBox).not.toBeNull();
-    const dragStart = { x: canvasBox!.x + 220, y: canvasBox!.y + Math.min(180, canvasBox!.height / 2) };
+    // Start the drag in open ocean/Africa: no marker, legend or control sits there
+    const dragStart = { x: canvasBox!.x + 560, y: canvasBox!.y + canvasBox!.height * 0.55 };
     await page.mouse.move(dragStart.x, dragStart.y);
     await page.mouse.down();
     await page.mouse.move(dragStart.x - 48, dragStart.y + 18, { steps: 5 });
@@ -104,5 +105,63 @@ test.describe('Strategic map navigation', () => {
     const payload = await page.evaluate(() => JSON.parse((window as any).render_game_to_text?.() || '{}'));
     expect(payload.playerOrders).toEqual([]);
     expect(payload.turn).toBe(0);
+  });
+
+  test('stacks the race strip slot, map band and console with no dead band', async ({ page }) => {
+    await openMap(page, 1440, 900);
+    const panel = await page.locator('.panel--map').boundingBox();
+    const slot = await page.locator('#raceStripSlot').boundingBox();
+    const band = await page.locator('.world-map__band').boundingBox();
+    const consoleBox = await page.locator('.world-map__console').boundingBox();
+    expect(panel && slot && band && consoleBox).toBeTruthy();
+    expect(slot!.height).toBeGreaterThanOrEqual(80);
+    expect(slot!.height).toBeLessThanOrEqual(90);
+    expect(Math.abs(band!.y - (slot!.y + slot!.height))).toBeLessThan(2);
+    expect(Math.abs(consoleBox!.y - (band!.y + band!.height))).toBeLessThan(2);
+    expect(consoleBox!.height).toBeGreaterThanOrEqual(130);
+    expect(consoleBox!.height).toBeLessThanOrEqual(170);
+    // Console sits left of the floating command rail, flush to the panel bottom (12px margin)
+    const rail = await page.locator('.command-center').boundingBox();
+    expect(consoleBox!.x + consoleBox!.width).toBeLessThanOrEqual(rail!.x + 2);
+    expect(panel!.y + panel!.height - (consoleBox!.y + consoleBox!.height)).toBeLessThanOrEqual(14);
+    // The band is mostly map, not an empty band: the canvas fills it
+    const canvas = await page.locator('.world-map__canvas').boundingBox();
+    expect(canvas!.height).toBeGreaterThanOrEqual(band!.height - 2);
+  });
+
+  test('console tabs switch between traffic, relations and events', async ({ page }) => {
+    await openMap(page, 1440, 900);
+    const tabs = page.locator('.world-map__console-tab');
+    await expect(tabs).toHaveCount(3);
+    await expect(tabs.nth(0)).toContainText('Diplomatic traffic');
+    await expect(page.locator('.world-map__feed')).toBeVisible();
+    await tabs.nth(1).click();
+    await expect(page.locator('.world-map__relations')).toBeVisible();
+    await expect(page.locator('.world-map__feed')).toBeHidden();
+    await tabs.nth(2).click();
+    await expect(page.locator('.world-map__events')).toBeVisible();
+    // Fresh campaign: either recent log lines or an explicit empty state
+    await expect(page.locator('.world-map__event-row, .world-map__events .world-map__feed-empty').first()).toBeVisible();
+    await tabs.nth(0).click();
+    await expect(page.locator('.world-map__feed')).toBeVisible();
+  });
+
+  test('docks the dossier clear of the marker it describes', async ({ page }) => {
+    for (const viewport of VIEWPORTS) {
+      await openMap(page, viewport.width, viewport.height);
+      for (const factionId of ['us_lab_a', 'cn_gov', 'cn_lab']) {
+        await page.locator(`.world-map__marker[data-faction-id="${factionId}"] .world-map__marker-core`).click();
+        const dossier = page.locator('.world-map__dossier');
+        await expect(dossier).toBeVisible();
+        await page.waitForTimeout(450);
+        const d = await dossier.boundingBox();
+        const m = await markerBox(page, factionId);
+        const overlap =
+          Math.min(d!.x + d!.width, m.x + m.width) > Math.max(d!.x, m.x) &&
+          Math.min(d!.y + d!.height, m.y + m.height) > Math.max(d!.y, m.y);
+        expect(overlap, `${viewport.name}: dossier covers ${factionId}`).toBe(false);
+      }
+      await page.screenshot({ path: `output/playwright/map-navigation/${viewport.name}-dossier.png` });
+    }
   });
 });
