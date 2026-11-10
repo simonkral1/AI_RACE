@@ -34,27 +34,29 @@ test.describe('tech tree overlay', () => {
 
   test('selecting a node sets a goal through the button and the header shows it', async ({ page }) => {
     await open(page);
-    await page.fill('.tt-search__input', 'Reliable Agent');
-    await expect(page.locator('.tt-sheet__title')).toContainText('Reliable Agent');
-    await expect(page.locator('.tt-sheet__section', { hasText: 'Training run' })).toContainText('55 free compute');
+    // The foundation model is the only research a lab can start at the beginning (bets and later milestones need it).
+    await page.fill('.tt-search__input', 'Foundation model');
+    await expect(page.locator('.tt-sheet__title')).toContainText('Foundation model');
+    await expect(page.locator('.tt-sheet__section', { hasText: 'Training run' })).toContainText('40 free compute');
     await page.locator('.tt-goal-btn').click();
-    await expect(page.locator('.tt-goals')).toContainText('Reliable Agent');
+    await expect(page.locator('.tt-goals')).toContainText('Foundation model');
     await expect(page.locator('.tt-node.is-goal')).toHaveCount(1);
-    await expect(page.locator('.tt-edge.on-goal-path').first()).toBeAttached();
+    // A project is one bet, so the foundation model has no path of prerequisite edges to highlight.
+    await expect(page.locator('.tt-edge.on-goal-path')).toHaveCount(0);
   });
 
   test('arrow keys move between connected nodes and Enter sets the goal', async ({ page }) => {
     await open(page);
     await page.fill('.tt-search__input', 'Foundation Model');
     await page.keyboard.press('Escape'); // clears the search, keeps selection
-    await expect(page.locator('.tt-sheet__title')).toContainText('Foundation Model');
+    await expect(page.locator('.tt-sheet__title')).toContainText('Foundation model');
     await page.locator('.techtree').focus();
     await page.keyboard.press('ArrowRight');
     const title = await page.locator('.tt-sheet__title').innerText();
-    expect(title).not.toContain('Foundation Model');
+    expect(title).not.toContain('Foundation model');
     await page.keyboard.press('ArrowLeft');
-    await expect(page.locator('.tt-sheet__title')).toContainText('Foundation Model');
-    await page.keyboard.press('ArrowRight');
+    await expect(page.locator('.tt-sheet__title')).toContainText('Foundation model');
+    // Enter sets the selected node as the project; only the foundation model can be started at the start of a campaign.
     await page.keyboard.press('Enter');
     await expect(page.locator('.tt-goals')).not.toContainText('None set', { timeout: 2000 }).catch(() => {});
     await expect(page.locator('.tt-node.is-goal')).toHaveCount(1);

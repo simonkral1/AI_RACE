@@ -65,6 +65,15 @@ export interface FactionState {
   /** Strategic emphasis, persisted across quarters. */
   researchFocus?: BranchId;
   researchDoctrine?: 'scaling' | 'agents' | 'reasoning';
+  /** R1a: the project in progress on each research track (one per track). Set only by researchChoice.ts. */
+  researchProjects?: Partial<Record<ResearchTrack, ResearchProject>>;
+}
+
+/** A research bet the faction has chosen and is paying for from the pool of its track. */
+export interface ResearchProject {
+  betId: string;
+  /** Turn on which the project was chosen. */
+  startTurn: number;
 }
 
 export interface TechNode {
@@ -74,8 +83,23 @@ export interface TechNode {
   /** Optional faction filter for this technology */
   allowedFor?: FactionType[];
   cost: number;
+  /** All of these must be owned. For bet lines this includes the previous level. */
   prereqs: string[];
   effects: TechEffect[];
+  // --- Research-bet view (see src/data/researchBets.ts). Optional so older readers keep working. ---
+  /** At least one of these must be owned (empty or missing = no such requirement). */
+  anyOf?: string[];
+  kind?: 'milestone' | 'fork' | 'bet' | 'project';
+  track?: ResearchTrack;
+  /** Fork group id and heading (kind 'fork'). Taking one option closes the others. */
+  fork?: string;
+  forkLabel?: string;
+  line?: string;
+  lineName?: string;
+  level?: 1 | 2 | 3;
+  irreversible?: boolean;
+  summary?: string;
+  tradeoff?: string | null;
 }
 
 export type TechEffect =

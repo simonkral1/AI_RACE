@@ -7,8 +7,7 @@ import { deserializeState, serializeState } from '../src/core/persistence.js';
 import { mulberry32 } from '../src/core/utils.js';
 import { LAB_MILESTONE_TECHS } from './helpers/launch.js';
 
-const EVAL_AND_MONITORING = ['safe_evals_framework', 'safe_basic_interp', 'safe_sparse_autoencoders', 'safe_cot_monitoring', 'safe_deception_detection', 'safe_circuit_analysis'];
-const TRANSFER = BALANCE.risk.decay.transferTechs;
+const RISK_BETS = ['safe_interp_1', 'safe_interp_2', 'safe_interp_3', 'cap_supervised_automation', 'cap_closed_loop', 'safe_align_1', 'safe_control_1'];
 
 describe('getLaunchRisk', () => {
   it('follows the spec formula for the hidden point value', () => {
@@ -35,7 +34,7 @@ describe('getLaunchRisk', () => {
       lab.safetyScore = rng() * 100;
       state.globalSafety = rng() * 100;
       campaign.factions[id].riskBias = rng() * 2 - 1;
-      lab.unlockedTechs = new Set(EVAL_AND_MONITORING.filter(() => rng() < 0.5));
+      lab.unlockedTechs = new Set(RISK_BETS.filter(() => rng() < 0.5));
       const { point, low, high } = getLaunchRisk(state, id);
       expect(low).toBeLessThanOrEqual(point);
       expect(high).toBeGreaterThanOrEqual(point);
@@ -44,24 +43,24 @@ describe('getLaunchRisk', () => {
     }
   });
 
-  it('narrows the band with evaluation and monitoring perks, down to a floor', () => {
+  it('narrows the band with Interpretability and Supervised automation, widens it with Closed loop, down to a floor', () => {
     const state = createInitialState();
     const lab = state.factions.us_lab_a;
     lab.safetyScore = 40; state.globalSafety = 50;
     const width = () => { const r = getLaunchRisk(state, lab.id); return r.high - r.low; };
     const none = width();
-    lab.unlockedTechs.add('safe_evals_framework');
+    lab.unlockedTechs.add('safe_interp_1');
     const one = width();
-    lab.unlockedTechs.add('safe_cot_monitoring');
+    lab.unlockedTechs.add('safe_interp_2');
     const two = width();
-    for (const id of EVAL_AND_MONITORING) lab.unlockedTechs.add(id);
-    const all = width();
     expect(none).toBeCloseTo(0.40);
-    expect(one).toBeCloseTo(0.34);
-    expect(two).toBeCloseTo(0.28);
-    expect(one).toBeLessThan(none);
-    expect(two).toBeLessThan(one);
-    expect(all).toBeCloseTo(0.06); // half-width floor of 0.03
+    expect(one).toBeCloseTo(0.30);
+    expect(two).toBeCloseTo(0.20);
+    lab.unlockedTechs.add('cap_closed_loop');
+    expect(width()).toBeCloseTo(0.28); // +0.04 half-width
+    lab.unlockedTechs.delete('cap_closed_loop');
+    for (const id of ['safe_interp_3', 'cap_supervised_automation', 'cap_verified_build']) lab.unlockedTechs.add(id);
+    expect(width()).toBeCloseTo(0.06); // half-width floor of 0.03
   });
 
   it('widens DeepCent\'s band by 0.05 on each side', () => {
@@ -136,16 +135,18 @@ describe('assurance decay per milestone', () => {
     expect(getGeneration(state.factions.us_gov)).toBe(0);
   });
 
-  it('decays 35% less 5 points per transfer tech, OpenBrain 10 points less, floored at 10%', () => {
+  it('decays 35%, less 7 points per Alignment level and 10 for Supervised automation, more for Closed loop, OpenBrain 10 less, floored at 10%', () => {
     const state = createInitialState();
     const nexus = state.factions.us_lab_b, openBrain = state.factions.us_lab_a;
     expect(getDecayRate(nexus)).toBeCloseTo(0.35);
     expect(getDecayRate(openBrain)).toBeCloseTo(0.25);
-    nexus.unlockedTechs.add(TRANSFER[0]);
-    nexus.unlockedTechs.add(TRANSFER[1]);
-    expect(getDecayRate(nexus)).toBeCloseTo(0.25);
-    for (const id of TRANSFER) openBrain.unlockedTechs.add(id);
-    expect(getDecayRate(openBrain)).toBeCloseTo(0.10); // 0.35 - 0.20 - 0.10 = 0.05, floored
+    nexus.unlockedTechs.add('safe_align_1');
+    nexus.unlockedTechs.add('safe_align_2');
+    expect(getDecayRate(nexus)).toBeCloseTo(0.21);
+    nexus.unlockedTechs.add('cap_closed_loop');
+    expect(getDecayRate(nexus)).toBeCloseTo(0.31);
+    for (const id of ['safe_align_1', 'safe_align_2', 'safe_align_3', 'cap_supervised_automation']) openBrain.unlockedTechs.add(id);
+    expect(getDecayRate(openBrain)).toBeCloseTo(0.10); // 0.35 - 0.21 - 0.10 - 0.10 = -0.06, floored
   });
 
   it('applies decay and re-rolls riskBias once per newly unlocked milestone', () => {

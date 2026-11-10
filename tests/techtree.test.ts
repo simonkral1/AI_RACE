@@ -39,7 +39,7 @@ describe('tech tree layout', () => {
     for (const showUnavailable of [false, true]) {
       it(`places every ${label} node inside the canvas without overlap (showUnavailable=${showUnavailable})`, () => {
         const layout = buildLayout(faction, { showUnavailable });
-        expect(layout.order.length).toBeGreaterThan(40);
+        expect(layout.order.length).toBeGreaterThan(10);
         for (const p of layout.order) {
           expect(p.x).toBeGreaterThanOrEqual(0);
           expect(p.y).toBeGreaterThanOrEqual(0);
@@ -96,14 +96,12 @@ describe('milestones', () => {
 });
 
 describe('plain-language effects and perks', () => {
-  it('derives perks from researchStrategy tables', () => {
-    expect(getPerkLines('cap_ai_researcher')).toContain('+20% research output');
-    expect(getPerkLines('cap_ai_researcher').some((l) => l.includes('automation income'))).toBe(true);
-    expect(getPerkLines('safe_evals_framework')).toContain('adds evaluation coverage');
-    expect(getPerkLines('cap_chain_of_thought')).toContain('raises inference upkeep');
-    expect(getPerkLines('safe_sandboxing')).toContain('adds containment coverage');
-    expect(getPerkLines('ops_next_gen_chips').some((l) => l.includes('compute efficiency'))).toBe(true);
-    expect(getPerkLines('pol_mutual_inspection')).toEqual([]);
+  it('describes each bet\'s perks from the research-bet data', () => {
+    expect(getPerkLines('cap_agents')).toContain('Research output +20%');
+    expect(getPerkLines('cap_agents').some((l) => l.includes('Safety deficit'))).toBe(true);
+    expect(getPerkLines('safe_interp_3').some((l) => l.includes('half of the band'))).toBe(true);
+    expect(getPerkLines('ops_datacenter_engineering').some((l) => l.includes('Compute build yield'))).toBe(true);
+    expect(getPerkLines('cap_foundation_model')).toEqual([]);
   });
 
   it('describes stat effects', () => {
@@ -115,17 +113,16 @@ describe('plain-language effects and perks', () => {
 describe('paths and eta', () => {
   it('lists the missing prerequisites in order, target last', () => {
     const fresh = createInitialState().factions.us_lab_a;
-    const path = getMissingPath(fresh, 'cap_compute_optimal_training');
-    expect(path[path.length - 1].id).toBe('cap_compute_optimal_training');
-    expect(path.map((n) => n.id)).toContain('cap_foundation_model');
-    expect([...getPathIds(fresh, 'cap_compute_optimal_training')].sort()).toEqual(path.map((n) => n.id).sort());
+    const path = getMissingPath(fresh, 'safe_interp_3');
+    expect(path.map((n) => n.id)).toEqual(['safe_interp_1', 'safe_interp_2', 'safe_interp_3']);
+    expect([...getPathIds(fresh, 'safe_interp_3')].sort()).toEqual(path.map((n) => n.id).sort());
   });
 
   it('estimates quarters from the pool and income, with a one-unlock-per-quarter floor', () => {
     const s = createInitialState();
     const f = s.factions.us_lab_a;
     setUnifiedResearchPool(f, 1000);
-    const eta = getTechEta(s, f, 'cap_compute_optimal_training');
+    const eta = getTechEta(s, f, 'safe_interp_3');
     expect(eta.remainingTechs).toBeGreaterThan(1);
     expect(eta.shortfall).toBe(0);
     expect(eta.etaQuarters).toBe(eta.remainingTechs);
@@ -148,7 +145,7 @@ describe('paths and eta', () => {
 
   it('files the single current goal under its lane', () => {
     const f = createInitialState().factions.us_lab_a;
-    f.researchTarget = 'safe_evals_framework';
-    expect(getResearchGoals(f)).toEqual({ assurance: 'safe_evals_framework' });
+    f.researchTarget = 'safe_evals_1';
+    expect(getResearchGoals(f)).toEqual({ assurance: 'safe_evals_1' });
   });
 });

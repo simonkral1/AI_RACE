@@ -8,7 +8,7 @@ import { TechTreeModal } from '../components/TechTreeModal.js';
 import { autosave } from '../saveManager.js';
 import { computeGlobalSafety } from '../../core/stats.js';
 import { ensureCampaignState } from '../../core/campaign.js';
-import { setResearchTarget } from '../../core/tech.js';
+import { chooseResearch } from '../../core/researchChoice.js';
 import { withRequestTimeout } from './asyncUi.js';
 import { app, gamemaster, hooks } from './appState.js';
 
@@ -19,10 +19,10 @@ export const handleResearchGoal = (techId: string): void => {
   if (!faction) return;
   const tech = TECH_TREE.find(entry => entry.id === techId);
   if (!tech) return;
-  if (setResearchTarget(faction, techId)) {
-    app.state.log.push(`${faction.name} set ${tech.name} as the research goal; prerequisites and cost will be funded across quarters.`);
+  if (chooseResearch(app.state, faction.id, techId).ok) {
+    app.state.log.push(`${faction.name} started researching ${tech.name}; it completes at the end of the quarter in which the pool covers its cost.`);
   } else {
-    app.state.log.push('This technology is already owned or unavailable to your faction.');
+    app.state.log.push('This research cannot be started now: it is owned, closed, locked behind another bet, or your track is busy.');
   }
   app.state.globalSafety = computeGlobalSafety(app.state);
   autosave(app.state, { playerFactionId: app.playerFactionId, eventHistory: app.eventHistory });

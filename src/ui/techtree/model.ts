@@ -5,7 +5,7 @@
 
 import { TECH_TREE } from '../../data/techTree.js';
 import { isTechAvailableForFaction } from '../../core/techAccess.js';
-import { getResearchPerks, type ResearchPerks } from '../../core/researchStrategy.js';
+import { describePerks, getBet } from '../../core/researchBets.js';
 import { humanLabel, signedDelta } from '../../core/effectFormatter.js';
 import type { BranchId, FactionState, TechEffect, TechNode } from '../../core/types.js';
 import { LANES, LANE_BRANCHES, getBranchLane, type Lane } from './forecastAdapter.js';
@@ -67,41 +67,13 @@ export const describeEffect = (effect: TechEffect): string => {
 
 export const describeEffects = (node: TechNode): string[] => node.effects.map(describeEffect).filter(Boolean);
 
-const emptyFaction = (): FactionState => ({
-  id: 'perk-probe',
-  name: 'probe',
-  type: 'lab',
-  // Full compute so the compute-scaled scaling bonuses show at face value.
-  resources: { compute: 60, cybersecurity: 0, capital: 0, influence: 0, trust: 0 },
-  unlockedTechs: new Set<string>(),
-} as unknown as FactionState);
-
 const perkCache = new Map<string, string[]>();
-const percent = (value: number): string => `${Math.round(value * 100)}%`;
 
-/**
- * Perk lines for one technology, derived by asking `getResearchPerks` what a
- * faction owning only this technology would get. The tables stay in
- * researchStrategy.ts; this file holds no parallel list.
- */
+/** Perk lines for one technology: what its bet changes, from `describePerks` (src/core/researchBets.ts). */
 export const getPerkLines = (techId: string): string[] => {
   const cached = perkCache.get(techId);
   if (cached) return cached;
-  const baseline: ResearchPerks = getResearchPerks(emptyFaction());
-  const probe = emptyFaction();
-  probe.unlockedTechs.add(techId);
-  const perks = getResearchPerks(probe);
-  const lines: string[] = [];
-  const dResearch = perks.researchMultiplier - baseline.researchMultiplier;
-  const dCompute = perks.computeEfficiency - baseline.computeEfficiency;
-  const dIncome = perks.automationIncome - baseline.automationIncome;
-  if (dResearch > 0.0001) lines.push(`+${percent(dResearch)} research output`);
-  if (dCompute > 0.0001) lines.push(`+${percent(dCompute)} compute efficiency`);
-  if (dIncome > 0.0001) lines.push(`+${dIncome.toFixed(1)} automation income`);
-  if (perks.inferenceUpkeep - baseline.inferenceUpkeep > 0.0001) lines.push('raises inference upkeep');
-  if (perks.evaluations > 0) lines.push('adds evaluation coverage');
-  if (perks.monitoring > 0) lines.push('adds monitoring coverage');
-  if (perks.containment > 0) lines.push('adds containment coverage');
+  const lines = describePerks(getBet(techId)?.perks ?? {});
   perkCache.set(techId, lines);
   return lines;
 };

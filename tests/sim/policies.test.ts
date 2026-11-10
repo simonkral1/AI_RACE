@@ -27,9 +27,10 @@ describe('scripted policies', () => {
   });
 
   it('randomLegal is deterministic per rng and draws from the legal set', async () => {
+    // The policy also starts research projects, which changes the state, so each call gets a fresh one.
     const state = createInitialState();
     const a = await POLICIES.randomLegal(state, 'us_lab_a', mulberry32(3));
-    const b = await POLICIES.randomLegal(state, 'us_lab_a', mulberry32(3));
+    const b = await POLICIES.randomLegal(createInitialState(), 'us_lab_a', mulberry32(3));
     expect(a).toEqual(b);
     const legal = enumerateLegalActions(state, 'us_lab_a');
     expect(legal.length).toBeGreaterThan(5);

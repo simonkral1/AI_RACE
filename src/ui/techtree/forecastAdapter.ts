@@ -85,7 +85,7 @@ const estimateIncome = (faction: FactionState): number => {
   const base = faction.type === 'lab'
     ? 10 + faction.resources.compute * 0.065 + faction.resources.capital * 0.025 + faction.resources.cybersecurity * 0.035
     : 9 + faction.resources.influence * 0.05 + faction.resources.trust * 0.02;
-  return Math.max(0, base * getResearchPerks(faction).researchMultiplier);
+  return Math.max(0, base * getResearchPerks(faction).researchMult);
 };
 
 export const getTechEta = (state: GameState, faction: FactionState, techId: string): TechEta => {

@@ -9,7 +9,7 @@
 
 import type { FactionState, GameState } from './types.js';
 import { BALANCE } from './constants.js';
-import { ensureCampaignState, homeGovernment } from './campaign.js';
+import { activeLicense, ensureCampaignState, homeGovernment, stagedReleaseLive } from './campaign.js';
 import { getResearchMilestone, getResearchPerks } from './researchStrategy.js';
 import { applyResourceDelta, applyScoreDelta, computeGlobalSafety } from './stats.js';
 import { clamp } from './utils.js';
@@ -21,6 +21,8 @@ export type LaunchOutcome = 'success' | 'contained' | 'catastrophe';
 export interface LaunchRisk {
   /** The true catastrophe probability. Hidden: only `resolveLaunch` may use it. */
   point: number;
+  /** The true probability that a launch fails at all (catastrophe or contained). Hidden like `point`. Equals `point` without Control bets. */
+  failure: number;
   low: number;
   high: number;
   required: number;
@@ -30,6 +32,8 @@ export interface LaunchRisk {
 export interface LaunchRiskBand {
   low: number;
   high: number;
+  /** Which half of the band holds the true risk. Present only for the lab's own view and only with Interpretability III. */
+  half?: 'upper' | 'lower';
   /** Where the band comes from: own records, a verified report, or a public benchmark. */
   source: 'internal' | 'inspection' | 'espionage' | 'publication';
 }
@@ -44,22 +48,29 @@ export function getLaunchRisk(state: GameState, factionId: string): LaunchRisk {
   const faction = state.factions[factionId];
   const campaign = ensureCampaignState(state).factions[factionId];
   const assurance = faction.safetyScore;
-  const point = clamp(
-    R.base + Math.max(0, R.required - assurance) * R.perAssuranceGap + Math.max(0, R.globalSafetyFloor - state.globalSafety) * R.perGlobalGap,
+  const perks = getResearchPerks(faction);
+  const failure = clamp(
+    R.base + Math.max(0, R.required - assurance) * R.perAssuranceGap + Math.max(0, R.globalSafetyFloor - state.globalSafety) * R.perGlobalGap + perks.launchRiskDelta,
     R.pointMin,
     R.pointMax,
   );
-  const perks = getResearchPerks(faction);
-  const w = clamp(R.bandHalfWidth - R.bandHalfWidthPerPerk * (perks.evaluations + perks.monitoring), R.bandHalfWidthMin, R.bandHalfWidthMax)
-    + (faction.id === 'cn_lab' ? R.deepcentExtraHalfWidth : 0);
+  // Control bets move part of the catastrophe chance into contained failure; the band follows the catastrophe chance.
+  const point = failure * (1 - clamp(perks.containedShare, 0, 0.95));
+  // Half-width: base plus bets, narrowed by a government's Oversight when it licenses this lab, halved during a staged release.
+  const license = activeLicense(state, factionId);
+  const narrowing = license && state.factions[license.proposerId] ? getResearchPerks(state.factions[license.proposerId]).licensedBandNarrowing : 0;
+  const staged = faction.type === 'lab' && stagedReleaseLive(state, factionId) ? perks.stagedReleaseBandMult : 1;
+  const w = Math.max(0.01, clamp(R.bandHalfWidth + perks.bandHalfWidthDelta - narrowing, R.bandHalfWidthMin, R.bandHalfWidthMax) * staged
+    + (faction.id === 'cn_lab' ? R.deepcentExtraHalfWidth : 0));
   const shift = (campaign?.riskBias ?? 0) * R.biasShift * w;
-  return { point, low: clamp01(point - w + shift), high: clamp01(point + w + shift), required: R.required, assurance };
+  return { point, failure, low: clamp01(point - w + shift), high: clamp01(point + w + shift), required: R.required, assurance };
 }
 
 /** The displayable view of a faction's own launch risk: the band without the hidden true value. */
-export function getLaunchRiskBand(state: GameState, factionId: string): { low: number; high: number; required: number; assurance: number } {
-  const { low, high, required, assurance } = getLaunchRisk(state, factionId);
-  return { low, high, required, assurance };
+export function getLaunchRiskBand(state: GameState, factionId: string): { low: number; high: number; required: number; assurance: number; half?: 'upper' | 'lower' } {
+  const { point, low, high, required, assurance } = getLaunchRisk(state, factionId);
+  const half = getResearchPerks(state.factions[factionId]).revealsBandHalf ? (point >= (low + high) / 2 ? 'upper' : 'lower') : undefined;
+  return { low, high, required, assurance, ...(half ? { half } : {}) };
 }
 
 /**
@@ -69,8 +80,8 @@ export function getLaunchRiskBand(state: GameState, factionId: string): { low: n
 export function getObservedLaunchRisk(state: GameState, observerId: string, targetId: string): LaunchRiskBand | null {
   if (!state.factions[targetId] || state.factions[targetId].type !== 'lab') return null;
   if (observerId === targetId) {
-    const { low, high } = getLaunchRisk(state, targetId);
-    return { low, high, source: 'internal' };
+    const { low, high, half } = getLaunchRiskBand(state, targetId);
+    return { low, high, ...(half ? { half } : {}), source: 'internal' };
   }
   const report = ensureCampaignState(state).intel[observerId]?.[targetId];
   if (!report || report.expires < state.turn) return null;
@@ -85,19 +96,18 @@ export const bandMidpoint = (band: { low: number; high: number }): number => (ba
 export const formatBand = (band: { low: number; high: number }): string => `${Math.round(band.low * 100)}–${Math.round(band.high * 100)}%`;
 
 export function resolveLaunch(state: GameState, factionId: string, rng: () => number): LaunchOutcome {
-  const { point } = getLaunchRisk(state, factionId);
+  const { point, failure } = getLaunchRisk(state, factionId);
   const r = rng();
   if (r < point) return 'catastrophe';
-  if (r < point + Math.min(point * R.containedRatio, R.containedCeiling - point)) return 'contained';
+  if (r < failure + Math.min(failure * R.containedRatio, R.containedCeiling - failure)) return 'contained';
   return 'success';
 }
 
-/** Assurance retained when a lab unlocks its next milestone, given the transfer techs it owns. */
+/** Share of assurance lost when a lab unlocks its next milestone: the base, plus the decay of the bets it owns (Alignment lowers it), OpenBrain lower still. */
 export function getDecayRate(faction: FactionState): number {
   const d = R.decay;
-  const transfer = d.transferTechs.filter((id) => faction.unlockedTechs.has(id)).length;
   const openBrain = faction.id === 'us_lab_a' ? d.openBrainBonus : 0;
-  return Math.max(d.floor, d.base - d.perTransferTech * transfer - openBrain);
+  return Math.max(d.floor, d.base + getResearchPerks(faction).assuranceDecayDelta - openBrain);
 }
 
 /**
@@ -138,7 +148,8 @@ export function applyContainedFailure(state: GameState, factionId: string): void
   applyScoreDelta(faction, 'capabilityScore', c.capability);
   applyResourceDelta(faction, { trust: c.trust, capital: c.capital });
   campaign.factions[factionId].deployment = null;
-  campaign.factions[factionId].cooldowns.deploy_agi = state.turn + c.relaunchCooldown;
+  campaign.factions[factionId].stagedReleaseSince = undefined;
+  campaign.factions[factionId].cooldowns.deploy_agi = state.turn + Math.max(1, c.relaunchCooldown + getResearchPerks(faction).relaunchCooldownDelta);
   for (const lab of Object.values(state.factions)) {
     if (lab.type === 'lab') lab.publicOpinion = clamp(lab.publicOpinion + c.labPublicOpinion, 0, 100);
   }

@@ -57,21 +57,58 @@ At the start of each turn, owned compute projects that have matured are delivere
 
 Launch Revenue Product costs 8 capital up front, adds trust, and counts toward the maximum of three operating products. Products produce recurring income based on market access, add operating cost, and increase safety pressure. Agreements, leases, compute, cybersecurity, and obligations can make net income negative even when headline income is positive. The current operating net income and runway are shown in the campaign state; institutional crises can deduct additional capital.
 
-### Research and technology
+### Research and technology: research bets
+
+The old 162-technology tree is gone. Research is a short list of 47 consequential decisions called research bets (data in `src/data/researchBets.ts`, pure rules in `src/core/researchBets.ts`, the choose-and-complete flow in `src/core/researchChoice.ts`). A lab makes roughly 12 to 15 of them in a campaign. Every bet has a one-sentence summary of what it gives and a one-sentence trade-off.
+
+**Kinds of bet**
+
+- **Milestones** gate generations. Labs: Foundation model (20 RP), Reliable agent (120), AI researcher (260) and the Deployment-ready system (500, it sets `canDeployAgi`). Governments: Model evaluation authority (40), Incident reporting mandate (90), Treaty verification protocols (160) and Global safety backstop (260). Each lab milestone is one generation and drops assurance. Milestones still complete at the end of a quarter in which the pool covers the cost; a later package turns them into training runs.
+- **Forks** are three-way choices between milestones. Taking one closes the other two for the rest of the campaign and the next milestone needs any one of them. "How you build" (Scale, Agents, Reasoning), "How you automate" (Closed loop, Supervised automation, Open collaboration), "How you finish" (Crash program, Verified build, Staged release); for governments "How you govern" (Light touch, Hard enforcement). Fork costs are 60, 160, 240 and 60.
+- **Bet lines** have three levels bought in order at 40, 90 and 160 RP. Lab assurance bets: Interpretability, Alignment, Control, Evaluations. Government bets: Oversight, Diplomacy, National program.
+- **Strategic projects** are one-offs: Security I and II, Efficient inference, Datacenter engineering, Offensive cyber, Policy shop and the irreversible Open weights.
+
+Bets and projects (not milestones or forks) need the faction's first milestone: Foundation model for a lab, Model evaluation authority for a government.
+
+**Choosing.** There is one project per track at a time, and nothing is ever chosen for the player. A track with no project simply accumulates points until the player picks something (`chooseResearch`). A fork option locks in when it is chosen and cannot be cancelled; other projects can be (`cancelProject`, the pool is not refunded or spent). A project completes at the end of the quarter in which its track's pool covers the cost; the cost is paid from the pool and the rest carries over. Scripted factions choose through `src/ai/researchPolicy.ts` by persona, with a per-game seeded variation (a one in five chance, per fork, of taking the second choice). The passive balance policy picks nothing.
+
+**Public choices.** Fork options and Open weights are public once taken: any observer can read them (`getPublicResearch`, and the `publicResearch` field of `getObservedFaction`). Everything else stays private.
+
+**Tracks.** The capability track covers the capabilities, operations and hard-power branches (lab capability lane and ops projects; the government National program). The safety track covers safety and policy (assurance bets, Policy shop, Open weights, the whole government lane except the program).
+
+**Perks** are persistent modifiers that every consumer reads through `aggregatePerks(owned ids)` (multipliers multiply, numbers add, flags OR). Where they take effect:
+
+| Perk family | Where |
+| --- | --- |
+| Research output (`researchMult`, `researchMultWithAgreement`, `computeResearchBonus`) | Quarterly output and action research; Open collaboration's bonus applies only while the faction holds any active agreement; Scale makes free compute count 15% more |
+| Product income (`productIncomePerProduct`, `productIncomeMult`), upkeep, compute upkeep | Economy breakdown (Agents +1 capital per product, Reasoning -20% and 2 upkeep, Efficient inference +40%, Security 1 per level, Datacenter engineering -15% compute upkeep) |
+| Compute build yield | Matured owned compute projects (Datacenter engineering +50%) |
+| Influence per quarter, agreement upkeep | Policy shop, Diplomacy; agreements cost 1 less (foreign partners 1 less again with Diplomacy I), never below zero |
+| Safety deficit, incident chance and damage | Safety ladder: Agents +8 deficit and +20% incident chance (base chance 0.75 per eligible quarter), Control -20% damage per level |
+| Assurance decay per milestone | `getDecayRate`: 35% plus the owned bets' deltas (Alignment -7 points per level, Supervised -10, Closed loop +10), OpenBrain 10 less, floor 10%; applied at each milestone unlock |
+| Band half-width, staged release, licensed narrowing | `getLaunchRisk`: 20% plus deltas (Interpretability -5 per level, Closed loop +4, Supervised -3, Verified build -4), between 3% and 30%, DeepCent +5%; a staged release halves it; a government's Oversight narrows the bands of labs it licenses |
+| Launch-risk delta, contained share, relaunch cooldown | Crash program +0.06 to the true risk. Control moves part of the catastrophe chance into contained failure (the band follows the lower catastrophe chance). Control III shortens the relaunch cooldown to two quarters |
+| Half-of-band hint | `getLaunchRiskBand(...).half` is `'upper'` or `'lower'` for a lab with Interpretability III; the true value is never exposed |
+| Validation speed, joint evaluations, `share_safety` | Alignment III and Evaluations speed validation; Evaluations II doubles joint-evaluation assurance; Evaluations III gives 14 assurance with Share Safety Work instead of 8 |
+| Licence and foreign-market eligibility | A lab can be licensed only with Evaluations I, and counts a foreign government's market through a joint evaluation only with it |
+| Espionage and sabotage | Security I and II multiply the success chance of covert action against the faction by 0.6 each; Offensive cyber adds 20 points of espionage success, one more quarter of sabotage delay, and +10 tension with every lab when detected |
+| Rival spillover, one-off rival grant, secret bonus | Open collaboration gives every rival lab 30% of the lab's capability output each quarter; Open weights gives every rival lab 40 capability research once and removes the secret-research bonus (secret research is then neutral) |
+| Government perks | Injunction cost and delay, export-control duration, licence acceptance by scripted labs, licence floor, one-off bilateral trust changes (Light touch, Hard enforcement), inspection-grade intel on licensed labs, alliance weight (Diplomacy III), National program grants |
+| Training runs | `getTrainingRunPerks(faction)` aggregates the `run*`, `finalRun*`, `stagedRelease*` and hosting perks for the later package; no training run exists yet |
+
+Decisions on points the data left open: bets need the first milestone; "per generation" decay deltas apply at each milestone unlock using the bets owned at that moment; multipliers stack multiplicatively; the government fork costs 60; Scale's capability applies at every lab milestone completed after it; until training runs exist, completing the Deployment-ready system counts as the end of the final run (Verified build's +10 assurance is applied then, and a staged release begins then, halving the band until launch and paying 6 extra capital per quarter for two quarters).
+
+**Old saves** keep their owned technology ids as inert history. The four lab and four government milestones keep their ids and carry over, so a lab with Reliable agent starts at generation 2 and the next decisions are open bets from there. Old research goals are dropped.
 
 ### Posture and research tracks
 
 Each faction runs a standing posture: three integer shares summing to 100 (capability, safety, products). For labs these are frontier research, assurance research and product serving; governments reuse them as national program, oversight and diplomacy (which pays influence). At most 30 points can be reallocated per quarter, measured against the posture that ran last quarter. Defaults: OpenBrain 50/35/15, Nexus 60/15/25, DeepCent 65/20/15, US Executive 20/45/35, PRC Executive 40/25/35.
 
-Research comes only from posture. Each quarter a faction produces `(8 + free compute x 0.9) x research multiplier` (x0.8 in a crisis); the capability and safety shares go into two pools. The capability track covers the capabilities, operations and hard-power branches; the safety track covers safety and policy. Each track has one research goal, always set (a default exists for every faction, the player included). Technology costs points from its track's pool, needs its prerequisites, and at most one technology per track unlocks automatically each quarter. The products share pays capital (influence for governments): `free compute x share x 0.10 x (1 + 0.25 x products)`.
+Research comes only from posture. Each quarter a faction produces `(8 + free compute x 0.9 x (1 + compute bonus)) x research multiplier` (x0.8 in a crisis); the capability and safety shares go into two pools, which pay for the bets on their track. The products share pays capital (influence for governments): `free compute x share x 0.10 x (1 + 0.25 x products)` (labs multiply it by their product-income perks).
 
-Validation: each quarter a lab's assurance rises by `safety output x 0.6 x (1 - assurance/100) / (1 + 0.4 x generation)`. It is not paid from the pool, is slower when assurance is already high and at later generations, and is the main source of assurance. Governments get no validation.
+Validation: each quarter a lab's assurance rises by `safety output x 0.6 x (1 - assurance/100) x validation speed / (1 + 0.4 x generation)`. It is not paid from the pool, is slower when assurance is already high and at later generations, and is the main source of assurance. Governments get no validation.
 
-Capabilities Sprint and Safety Sprint cost 5 capital and add 35% of that track's quarterly output this quarter (open sprints are scaled by the usual 0.9 openness factor, secret ones by 1.1). A safety sprint also counts toward validation. Open sprints diffuse a share to rivals' pool on the same track.
-
-The five branches are capabilities, safety, operations, policy, and government hard power. Capability milestones lead from Foundation Model through Reliable Agent and Automated AI Research to the deployment-ready AGI breakthrough. Government milestones build evaluation authority, incident reporting, treaty verification, and a global safety backstop.
-
-Completed technologies also grant practical perks. Scaling technologies improve the value of compute; agent technologies increase research efficiency and automation income; reasoning technologies improve research and compute efficiency but add inference upkeep. Safety technologies add evaluation, monitoring, and containment coverage. The exact dependency graph remains authoritative when a goal has several possible paths.
+Capabilities Sprint and Safety Sprint cost 5 capital and add 35% of that track's quarterly output this quarter (open sprints are scaled by the usual 0.9 openness factor, secret ones by 1.1, or 1.0 after Open weights). A safety sprint also counts toward validation. Open sprints diffuse a share to rivals' pool on the same track.
 
 Public research receives a lower research multiplier but increases trust and can diffuse a portion of eligible research to other factions. Secret research receives a higher research multiplier and can increase capability, but it increases exposure, can be detected, and can breach certain agreements.
 
@@ -79,26 +116,26 @@ Public research receives a lower research multiplier but increases trust and can
 
 Global safety is recalculated as a capability-weighted average of faction safety scores. Persistent institutional event effects are added through a global safety modifier, so they survive later recalculation and save/load.
 
-Each laboratory has a safety deficit based on capability, operating products, reliable-agent autonomy, safety score, and its evaluation, monitoring, and containment coverage. In practical terms, scaling capability and products without matching controls increases the deficit. The stages are:
+Each laboratory has a safety deficit based on capability, operating products, reliable-agent autonomy, assurance and the research-bet deficit change (Agents add 8). In practical terms, scaling capability and products without matching assurance increases the deficit. The stages are:
 
 - Stable below 15 deficit.
 - Warning when the deficit first becomes material.
-- Incident after the warning persists while the deficit is at least 25.
+- Incident after the warning persists while the deficit is at least 25, with probability 0.75 per eligible quarter times the research-bet incident multiplier (Agents x1.2).
 - Crisis when a severe deficit escalates from an incident.
 
-Incidents can reduce capital, trust, and public opinion; a major incident can withdraw a product. Investigate Safety Warning, Contain Incident, Safety Research, safety technologies, and a Safety Pause provide recovery routes. Separately, institutional crises such as low public confidence reduce research production and funding until the underlying condition recovers.
+Incidents can reduce capital, trust, and public opinion (Control cuts the damage); a major incident can withdraw a product. Investigate Safety Warning, Contain Incident, Safety Research, safety technologies, and a Safety Pause provide recovery routes. Separately, institutional crises such as low public confidence reduce research production and funding until the underlying condition recovers.
 
-The AGI breakthrough technology sets `canDeployAgi`. A lab’s first Deploy AGI action announces a window and does not launch. The launch is scheduled two quarters later. A later Deploy AGI action after the window opens performs the actual launch. Announcing during a deployment pause is allowed; accelerating or actually launching during an active pause breaches it.
+The Deployment-ready system milestone sets `canDeployAgi`. A lab’s first Deploy AGI action announces a window and does not launch. The launch is scheduled two quarters later. A later Deploy AGI action after the window opens performs the actual launch. Announcing during a deployment pause is allowed; accelerating or actually launching during an active pause breaches it.
 
-A lab's safety score is its Assurance: how well its current frontier system has been validated. Each time a lab unlocks a milestone technology (foundation model, reliable agent, AI researcher, AGI breakthrough) its assurance falls by 35% (5 points less per transfer technology owned, 10 points less for OpenBrain, never below 10%) and its public risk estimate is re-rolled.
+A lab's safety score is its Assurance: how well its current frontier system has been validated. Each time a lab unlocks a milestone technology (foundation model, reliable agent, AI researcher, AGI breakthrough) its assurance falls by 35% (changed by the bets it owns: Alignment 7 points less per level, Supervised automation 10 less, Closed loop 10 more; OpenBrain 10 less; never below 10%) and its public risk estimate is re-rolled.
 
-Every terminal lab outcome requires an actual launch, and every launch is a gamble. The true catastrophe probability is `0.02 + 0.012 * (90 - assurance) + 0.004 * (60 - global safety)` (each gap counted only when positive, result between 2% and 90%). Nobody sees that number. Players and agents see a band around it, `low` to `high`, whose half-width is 20% less 3 points per evaluation or monitoring technology (minimum 3%; DeepCent adds 5%), shifted by a hidden bias so the true value is inside the band but not always at its centre. A launch resolves as one of three outcomes:
+Every terminal lab outcome requires an actual launch, and every launch is a gamble. The true catastrophe probability is `0.02 + 0.012 * (90 - assurance) + 0.004 * (60 - global safety)` (each gap counted only when positive, result between 2% and 90%). Nobody sees that number. Players and agents see a band around it, `low` to `high`, whose half-width is 20% changed by the research bets (Interpretability narrows it 5 points per level, Closed loop widens it 4; between 3% and 30%; DeepCent adds 5%), shifted by a hidden bias so the true value is inside the band but not always at its centre. A launch resolves as one of three outcomes:
 
 - Success: the lab wins, classified as safe AGI, dominant or public trust by the usual conditions, with no safety threshold.
 - Contained failure: the game continues. The lab loses 10 capability, 25 trust and 20 capital and cannot launch again for four quarters; every lab loses 10 public opinion; governments gain 10 influence and four quarters of regulatory coverage over domestic labs; global safety gains a persistent +3.
 - Catastrophe: the game ends and nobody wins.
 
-While any deployment window is open, three moves become legal: Share Safety Work (a lab gives another lab +8 assurance for 6 capital, needs bilateral trust 40, and hands the recipient inspection-grade intelligence on itself), Seek Injunction (a government with jurisdiction and 60 influence delays the launch two quarters for 10 influence) and Sabotage Launch (an espionage variant that delays the launch one quarter on success, and adds 25 tension and costs 10 trust if detected).
+While any deployment window is open, three moves become legal: Share Safety Work (a lab gives another lab +8 assurance, or +14 with Evaluations III, for 6 capital, needs bilateral trust 40, and hands the recipient inspection-grade intelligence on itself), Seek Injunction (a government with jurisdiction and 60 influence delays the launch two quarters for 10 influence) and Sabotage Launch (an espionage variant that delays the launch one quarter on success, and adds 25 tension and costs 10 trust if detected).
 
 ## Agreements and diplomacy
 
@@ -109,7 +146,7 @@ Agreements require consent. An offer has no effect until the target accepts it, 
 | Compute access | A government supplies up to 10 compute to a lab. The lab pays 3 capital per quarter and the government pays 2; the lab grants inspections and pauses deployment for the first two quarters. |
 | Joint evaluation | Both parties pay 2 capital per quarter for three quarters, each gains safety, and both exchange verified intelligence. Secret research breaches it. |
 | Deployment pause | Both parties gain safety while a two-quarter pause is active and permit inspections. Accelerating development or launching AGI breaches it. |
-| Government license | A government licenses a lab in its jurisdiction for eight quarters (one license per lab). The lab gains 8 compute and 1 market access and must keep assurance at 60 or more (75 from generation 3), with one grace quarter after signing and after each generation change. Falling below the floor after grace, or launching with a risk band midpoint above 0.15, breaches it. A license is not a coalition partnership and does not count toward the alliance victory. |
+| Government license | A government licenses a lab in its jurisdiction for eight quarters (one license per lab); only a lab with Evaluations I is eligible. The lab gains 8 compute and 1 market access and must keep assurance at 60 or more (75 from generation 3), with one grace quarter after signing and after each generation change. Falling below the floor after grace, or launching with a risk band midpoint above 0.15, breaches it. A license is not a coalition partnership and does not count toward the alliance victory. |
 
 Breaching an agreement ends it, removes any granted compute, costs the offender trust and influence, and reduces bilateral trust. Bilateral trust starts higher for domestic pairs than cross-border pairs, rises through cooperation, and is used by the alliance victory. The alliance list alone is not enough to win: only distinct active agreements and their bilateral trust count.
 

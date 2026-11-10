@@ -28,7 +28,7 @@ describe('decideActionsHeuristic', () => {
       lab.safetyScore = 100;
       state.globalSafety = 100;
       // Evaluation and monitoring coverage narrows OpenBrain's band enough for its 6% tolerance on `high`.
-      for (const id of ['safe_evals_framework', 'safe_basic_interp', 'safe_sparse_autoencoders', 'safe_cot_monitoring', 'safe_deception_detection', 'safe_circuit_analysis']) lab.unlockedTechs.add(id);
+      for (const id of ['safe_interp_1', 'safe_interp_2', 'safe_interp_3', 'cap_supervised_automation', 'cap_verified_build']) lab.unlockedTechs.add(id);
       ensureCampaignState(state).factions['us_lab_a'].riskBias = 0;
 
       const choices = decideActionsHeuristic(state, 'us_lab_a', deterministicRng);

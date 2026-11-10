@@ -8,6 +8,7 @@
  */
 
 import { BALANCE } from './constants.js';
+import { getResearchPerks } from './researchStrategy.js';
 import type { FactionState, FactionType, GameState, Posture, PostureKey } from './types.js';
 
 export const POSTURE_KEYS: readonly PostureKey[] = ['capability', 'safety', 'products'];
@@ -129,6 +130,6 @@ export const getProductYield = (faction: FactionState, freeCompute: number, prod
   const government = faction.type === 'government';
   return {
     resource: government ? 'influence' : 'capital',
-    amount: freeCompute * faction.posture.products / 100 * (government ? P.governmentYield : P.labYield) * (1 + P.productBonus * products),
+    amount: freeCompute * faction.posture.products / 100 * (government ? P.governmentYield : P.labYield) * (1 + P.productBonus * products) * (government ? 1 : getResearchPerks(faction).productIncomeMult),
   };
 };

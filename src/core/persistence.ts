@@ -1,6 +1,6 @@
 import { FactionState, GameState } from './types.js';
 import { ensureResearchState } from './research.js';
-import { ensureResearchGoals, setResearchTarget } from './tech.js';
+import { ensureResearchGoals } from './tech.js';
 
 /**
  * Serializable version of GameState (Sets and Maps converted to arrays)
@@ -140,7 +140,6 @@ export const deserializeState = (json: SerializedGameState): GameState => {
     const migratedPools: FactionState['researchPools'] = legacyPools
       ? { capability: legacyPools.capability ?? 0, safety: legacyPools.safety ?? 0 }
       : { capability: researchFallback * 0.6, safety: researchFallback * 0.4 };
-    const legacyTarget = (serializedFaction as { researchTarget?: string }).researchTarget;
     const restored: FactionState = {
       ...serializedFaction,
       research: migratedResearch,
@@ -150,9 +149,12 @@ export const deserializeState = (json: SerializedGameState): GameState => {
       hardPower: serializedFaction.hardPower ?? (serializedFaction.type === 'government' ? 70 : 25),
       unlockedTechs: new Set(serializedFaction.unlockedTechs),
     };
-    // Old saves have no posture (defaults are filled in) and one goal (it becomes the capability goal).
+    // Old saves have no posture (defaults are filled in). Their owned technology ids stay in `unlockedTechs` as inert
+    // history: the four lab and four government milestones keep their ids and carry over, everything else earns no
+    // perks. Old research goals pointed into the removed tree, so they are dropped and the player chooses again.
     ensureResearchState(restored);
-    if (!serializedFaction.researchTargets && legacyTarget) setResearchTarget(restored, legacyTarget);
+    restored.researchProjects = serializedFaction.researchProjects ?? {};
+    restored.researchTargets = {};
     ensureResearchGoals(restored);
     factions[id] = restored;
   }

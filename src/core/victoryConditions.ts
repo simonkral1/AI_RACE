@@ -4,6 +4,7 @@ import type { FactionState, GameState } from './types.js';
 import { BALANCE, MAX_TURN, GOVERNMENT_VICTORY } from './constants.js';
 import { activeAgreements, activeLicense, bilateralTrust, controlStreak, ensureCampaignState, labsControlledBy, marketAccess } from './campaign.js';
 import { bandMidpoint, formatBand, getLaunchRiskBand } from './risk.js';
+import { getResearchPerks } from './researchStrategy.js';
 
 export type VictoryType = 'safe_agi' | 'dominant' | 'public_trust' | 'regulatory' | 'alliance' | 'control' | 'governed_transition';
 export type LossType = 'catastrophe' | 'obsolescence' | 'collapse' | 'coup';
@@ -74,6 +75,10 @@ function activeAgreementPartners(state: GameState, governmentId: string): string
 }
 function trustedAgreementPartners(state: GameState, governmentId: string): string[] {
   return activeAgreementPartners(state, governmentId).filter((id) => bilateralTrust(state, governmentId, id) >= VICTORY_THRESHOLDS.alliance.minTrust);
+}
+/** Trusted partners counted toward the alliance victory; Diplomacy III makes each agreement count double. */
+function allianceCount(state: GameState, faction: FactionState): number {
+  return trustedAgreementPartners(state, faction.id).length * getResearchPerks(faction).allianceWeightMult;
 }
 function coveredLabs(state: GameState, governmentId: string): number {
   const coverage = ensureCampaignState(state).factions[governmentId]?.regulatoryCoverage ?? {};
@@ -148,7 +153,7 @@ function checkRegulatory(state: GameState, faction: FactionState): VictoryResult
 }
 function checkAlliance(state: GameState, faction: FactionState): VictoryResult {
   const partners = trustedAgreementPartners(state, faction.id);
-  if (faction.resources.influence >= VICTORY_THRESHOLDS.alliance.minInfluence && partners.length >= VICTORY_THRESHOLDS.alliance.minAllies) return { victory: true, type: 'alliance', winnerId: faction.id, message: `${faction.name} formed a trusted safety coalition with ${partners.length} partners!`, details: { allies: partners.length, influence: faction.resources.influence } };
+  if (faction.resources.influence >= VICTORY_THRESHOLDS.alliance.minInfluence && allianceCount(state, faction) >= VICTORY_THRESHOLDS.alliance.minAllies) return { victory: true, type: 'alliance', winnerId: faction.id, message: `${faction.name} formed a trusted safety coalition with ${partners.length} partners!`, details: { allies: partners.length, influence: faction.resources.influence } };
   return { victory: false, message: 'Alliance conditions not met' };
 }
 function checkControl(state: GameState, faction: FactionState): VictoryResult {
@@ -219,8 +224,9 @@ function addGovernmentProgress(progress: VictoryProgress[], state: GameState, fa
   progress.push({ type: 'regulatory', label: 'Regulatory Victory', progress: requirementProgress(regulatory, [labList.length ? compliant.length / labList.length : 0, state.globalSafety / GOVERNMENT_VICTORY.globalSafetyThreshold, state.turn / MAX_TURN]), requirements: [`All labs safety ≥ ${GOVERNMENT_VICTORY.allLabsSafeThreshold}`, `Global safety ≥ ${GOVERNMENT_VICTORY.globalSafetyThreshold}`, `Reach turn ${MAX_TURN}`], subRequirements: [{ text: `All labs safety ≥ ${GOVERNMENT_VICTORY.allLabsSafeThreshold} (${compliant.length}/${labList.length})`, met: regulatory[0] }, { text: `Global safety ≥ ${GOVERNMENT_VICTORY.globalSafetyThreshold} (now ${state.globalSafety.toFixed(0)})`, met: regulatory[1] }, { text: `Reach turn ${MAX_TURN} (${turns} left)`, met: regulatory[2] }], currentStatus: `Labs ${compliant.length}/${labList.length}, global safety ${state.globalSafety.toFixed(0)}, ${turns} turns remaining` });
   const partners = activeAgreementPartners(state, faction.id);
   const trusted = trustedAgreementPartners(state, faction.id);
-  const alliance = [faction.resources.influence >= 85, trusted.length >= 3];
-  progress.push({ type: 'alliance', label: 'Alliance Victory', progress: requirementProgress(alliance, [faction.resources.influence / 85, trusted.length / 3]), requirements: ['Influence ≥ 85', '3 distinct active agreement partners with bilateral trust ≥ 50'], subRequirements: [{ text: `Influence ≥ 85 (now ${faction.resources.influence.toFixed(0)})`, met: alliance[0] }, { text: `3 trusted active partners (now ${trusted.length}/${partners.length} active)`, met: alliance[1] }], currentStatus: `Trusted partners ${trusted.length}/3, active partners ${partners.length}, influence ${faction.resources.influence.toFixed(0)}` });
+  const weighted = allianceCount(state, faction);
+  const alliance = [faction.resources.influence >= 85, weighted >= 3];
+  progress.push({ type: 'alliance', label: 'Alliance Victory', progress: requirementProgress(alliance, [faction.resources.influence / 85, weighted / 3]), requirements: ['Influence ≥ 85', '3 distinct active agreement partners with bilateral trust ≥ 50'], subRequirements: [{ text: `Influence ≥ 85 (now ${faction.resources.influence.toFixed(0)})`, met: alliance[0] }, { text: `3 trusted active partners (now ${weighted}/${partners.length} active)`, met: alliance[1] }], currentStatus: `Trusted partners ${weighted}/3, active partners ${partners.length}, influence ${faction.resources.influence.toFixed(0)}` });
   const controlled = labsControlledBy(state, faction.id).length;
   const held = controlStreak(state, faction.id);
   const need = VICTORY_THRESHOLDS.control.minQuarters;
@@ -250,7 +256,8 @@ export function getVictoryDistances(state: GameState, factionId: string): Victor
     const labList = labs(state);
     result.regulatory = { labsCompliant: labList.filter((lab) => lab.safetyScore >= 70).length, totalLabs: labList.length, turnsRemaining: MAX_TURN - state.turn };
     const trusted = trustedAgreementPartners(state, faction.id);
-    result.alliance = { alliesNeeded: Math.max(0, 3 - trusted.length), currentAllies: trusted.length, influenceNeeded: Math.max(0, 85 - faction.resources.influence) };
+    const weightedAllies = allianceCount(state, faction);
+    result.alliance = { alliesNeeded: Math.max(0, 3 - weightedAllies), currentAllies: weightedAllies, influenceNeeded: Math.max(0, 85 - faction.resources.influence) };
     result.control = { influenceNeeded: Math.max(0, 90 - faction.resources.influence), hardPowerNeeded: Math.max(0, 60 - faction.hardPower), labsControlled: labsControlledBy(state, faction.id).length, totalLabs: labList.length, quartersHeld: controlStreak(state, faction.id), quartersNeeded: VICTORY_THRESHOLDS.control.minQuarters };
   }
   return result;

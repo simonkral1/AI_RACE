@@ -199,7 +199,7 @@ export function aggregatePerks(owned: OwnedIds): BetPerks {
       const v = perks[key];
       if (v === undefined) continue;
       if (typeof v === 'boolean') r[key] = (r[key] as boolean) || v;
-      else if (key.endsWith('Mult')) r[key] = (r[key] as number) * v;
+      else if (key.includes('Mult')) r[key] = (r[key] as number) * v;
       else r[key] = (r[key] as number) + v;
     }
   }

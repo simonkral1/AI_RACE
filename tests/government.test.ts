@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createInitialState } from '../src/core/state.js';
+import { createInitialState as createBaseState } from '../src/core/state.js';
 import { resolveTurn } from '../src/core/engine.js';
 import {
   AGREEMENT_LABELS, AGREEMENT_TERMS, activeAgreements, activeLicense, controlStreak, ensureCampaignState, enforcePostureDirectives,
@@ -17,6 +17,13 @@ import { recordIntelligence } from '../src/core/campaign.js';
 import { makeGenerationComplete, openLaunchWindow } from './helpers/launch.js';
 import type { ActionChoice, GameState } from '../src/core/types.js';
 
+/** Licences need an eligible lab (Evaluations I), so these tests start with every lab eligible. Eligibility itself is tested below. */
+const createInitialState = (): GameState => {
+  const state = createBaseState();
+  for (const lab of Object.values(state.factions)) if (lab.type === 'lab') lab.unlockedTechs.add('safe_evals_1');
+  return state;
+};
+
 const L = BALANCE.government.license;
 const LABS = ['us_lab_a', 'us_lab_b', 'cn_lab'];
 
@@ -26,10 +33,9 @@ const sign = (state: GameState, gov = 'us_gov', lab = 'us_lab_a') => {
   expect(respondToAgreement(state, offer.id, lab, true)).toBe(true);
   return offer;
 };
-/** Narrow OpenBrain's risk band (one evaluation and one monitoring tech) so the midpoint is easy to reason about. */
+/** Narrow OpenBrain's risk band (Interpretability I) so the midpoint is easy to reason about. */
 const narrowBand = (state: GameState, lab = 'us_lab_a') => {
-  state.factions[lab].unlockedTechs.add('safe_evals_framework');
-  state.factions[lab].unlockedTechs.add('safe_cot_monitoring');
+  state.factions[lab].unlockedTechs.add('safe_interp_1');
 };
 const LAUNCH: Record<string, ActionChoice[]> = { us_lab_a: [{ actionId: 'deploy_agi', openness: 'open' }] };
 

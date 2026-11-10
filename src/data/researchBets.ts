@@ -1,6 +1,7 @@
 /**
  * Research bets: the compact replacement for the 162-node tech tree (Plans/OVERHAUL_V2.md section 12).
- * Pure data. Rules over this data live in `src/core/researchBets.ts`. Not yet wired into the engine.
+ * Pure data. Rules over this data live in `src/core/researchBets.ts`; the engine plays on it through
+ * `src/core/researchChoice.ts` and `src/data/techTree.ts` (the `TechNode` view). No data was changed by package R1a.
  * All numbers are starting values; package E5 tunes them.
  */
 import type { BranchId, FactionType, TechEffect } from '../core/types.js';
