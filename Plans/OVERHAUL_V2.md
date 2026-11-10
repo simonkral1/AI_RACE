@@ -197,7 +197,7 @@ subscription). No OpenRouter. Tiers, each overridable by env (`AGENT_TIER_<NAME>
 
 | ID | Package | Owned area | Status |
 |---|---|---|---|
-| A1 | Agent tier router, retire OpenRouter, reply validation | `server/`, `src/ai/*Client.ts`, AI call sites | wave 0 |
+| A1 | Agent tier router, retire OpenRouter, reply validation | `server/`, `src/ai/*Client.ts`, AI call sites | merged 4138ae0; SDK ^0.3.322; all three tiers answered live |
 | A2 | Balance harness and scripted policies | `src/cli.ts`, `src/sim/`, `tests/sim/` | merged 05ef407; baseline 3/10 targets |
 | A3 | Split `src/ui/main.ts` into `src/ui/app/` modules | `src/ui/main.ts`, `src/ui/app/` | merged c5a4396 |
 | A4 | Map panel: political styling, layout, living layers | `WorldMapCanvas.ts`, `src/ui/map/`, map CSS, map section of `index.html` | wave 0 |
@@ -222,3 +222,18 @@ Passive win 0% (pass). Largest faction share 70% DeepCent (fail). Smallest lab s
 Governments 2% (fail). Catastrophe 0% (fail). One ending type (fail). Median length 20 (pass). Lead changes
 1.9 (fail). 86.8% of factions end with a resource pinned at 100 (fail). Balanced beats random 78% (pass).
 Also: the `balanced` policy as US Executive wins by control 100% of the time — a trivial path to close in E4.
+
+## 10. Notes carried forward
+
+- A1 added endpoints beyond section 4: `/api/agents/comms` (operational) and four stateless reflex probes
+  under `/api/agents/probe/` (dialogue, event-choice, faction-directive, narrative-effects). Typed clients for
+  the strategic endpoints exist (`agentLaunchDecision`, `agentCrisisResponse`, `gmAdjudicate`,
+  `gmRetrospective`) with no callers yet. `requestWithRepair` lives in `src/ai/agentRepair.ts`;
+  `AgentUnavailableError` and `getAgentStatus()` in `src/ai/agentStatus.ts`.
+- For G1: `gamemaster.ts` still cuts operational GM calls at a 20s client timeout; existing clients still
+  return null on failure (the UX change is G1's job); after a failed repair the interpreter and decisions
+  still keep a lenient salvaged plan.
+- For U5b or Z1 (from A3, unverified on the new base): resume hides the endgame overlay by class only;
+  `renderLog` clears `state.log` as a render side effect.
+- Browser tests flake under machine load when several agents run Playwright at once; re-run a failing spec
+  alone before treating it as real.
