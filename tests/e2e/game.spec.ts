@@ -33,7 +33,7 @@ test.describe('AGI Race Game Flow', () => {
     await expect(overlay).toBeVisible();
 
     // Intro briefing should be the initial start flow
-    await expect(page.locator('.intro-card')).toBeVisible();
+    await expect(page.locator('.intro-stage')).toBeVisible();
     await expect(page.locator('.intro-title')).toContainText('2026');
     await expect(page.locator('.intro-btn--skip')).toBeVisible();
   });
@@ -50,6 +50,47 @@ test.describe('AGI Race Game Flow', () => {
     const secondOption = options.nth(1);
     await secondOption.click();
     await expect(secondOption).toHaveClass(/intro-faction--selected/);
+  });
+
+  test('one press moves to the next beat and the mechanics beat is optional', async ({ page }) => {
+    await expect(page.locator('.intro-title')).toContainText('2026');
+    await page.keyboard.press('Space');
+    await expect(page.locator('.intro-title')).toContainText('What arrives first');
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Space');
+    await expect(page.locator('.intro-title')).toContainText('Director');
+    await page.getByRole('button', { name: 'How it works' }).click();
+    await expect(page.locator('.intro-title')).toContainText('How it works');
+    await page.keyboard.press('Space');
+    await expect(page.locator('.intro-faction')).toHaveCount(5);
+  });
+
+  test('faction select starts empty, arrow keys move and Enter confirms', async ({ page }) => {
+    await skipIntroIfPresent(page);
+    await expect(page.locator('.intro-faction--selected')).toHaveCount(0);
+    await expect(page.locator('.intro-btn--start')).toHaveAttribute('aria-disabled', 'true');
+    for (const name of ['OpenBrain', 'Nexus Labs', 'DeepCent', 'US Executive', 'PRC Executive']) {
+      await expect(page.locator('.intro-faction', { hasText: name })).toBeVisible();
+    }
+    await page.keyboard.press('ArrowRight');
+    await expect(page.locator('.intro-faction--selected')).toContainText('OpenBrain');
+    await page.keyboard.press('ArrowRight');
+    await expect(page.locator('.intro-faction--selected')).toContainText('Nexus Labs');
+    await expect(page.locator('.intro-detail')).toContainText('Move fast');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#startOverlay')).toHaveClass(/is-hidden/, { timeout: 10000 });
+  });
+
+  test('all five factions fit on screen at 1280x800', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await skipIntroIfPresent(page);
+    await page.locator('.intro-faction', { hasText: 'PRC Executive' }).click();
+    const box = await page.locator('.intro-faction', { hasText: 'PRC Executive' }).boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x + box!.width).toBeLessThanOrEqual(1280);
+    const start = await page.locator('.intro-btn--start').boundingBox();
+    expect(start!.y + start!.height).toBeLessThanOrEqual(800);
   });
 
   test('can start campaign', async ({ page }) => {
@@ -321,7 +362,7 @@ test.describe('Victory and Defeat', () => {
 
     // Start overlay should be visible again (briefing may be skipped if already seen)
     await expect(page.locator('#startOverlay')).not.toHaveClass(/is-hidden/, { timeout: 5000 });
-    await expect(page.locator('.intro-card')).toBeVisible();
+    await expect(page.locator('.intro-stage')).toBeVisible();
   });
 });
 
