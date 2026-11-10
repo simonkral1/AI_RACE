@@ -2,7 +2,7 @@ import { ActionChoice, BranchId, GameState, ResourceKey } from '../core/types.js
 import { getObservedFaction } from '../core/intelligence.js';
 import { ACTIONS } from '../data/actions.js';
 import { FACTION_TEMPLATES } from '../data/factions.js';
-import { callLlm, LlmMessage } from './llmClient.js';
+import { agentProbe } from './agentClient.js';
 import { extractJsonSnippet } from './llmParsing.js';
 
 export type NarrativeDirective = {
@@ -159,24 +159,10 @@ export const generateDirective = async (
     ],
   };
 
-  const messages: LlmMessage[] = [
-    {
-      role: 'system',
-      content: 'You are a strategy game player. Output a single concise action sentence only.',
-    },
-    {
-      role: 'user',
-      content: JSON.stringify(payload),
-    },
-  ];
-
-  const content = await callLlm(messages, {
-    maxTokens: 64,
-    temperature: 0.6,
-    topP: 0.9,
-    timeoutMs: 1200,
-    reasoningEffort: 'none',
-  });
+  const content = await agentProbe(
+    'faction-directive',
+    `You are a strategy game player. Output a single concise action sentence only.\n\n${JSON.stringify(payload)}`,
+  );
   if (!content) return fallbackDirective(faction);
   return sanitizeDirective(content);
 };
@@ -244,24 +230,10 @@ export const resolveNarrativeEffects = async (
     })),
   };
 
-  const messages: LlmMessage[] = [
-    {
-      role: 'system',
-      content: 'You are a careful game master. Output JSON only, no markdown or extra text.',
-    },
-    {
-      role: 'user',
-      content: JSON.stringify(payload),
-    },
-  ];
-
-  const content = await callLlm(messages, {
-    maxTokens: 420,
-    temperature: 0.4,
-    topP: 0.9,
-    timeoutMs: 1500,
-    reasoningEffort: 'none',
-  });
+  const content = await agentProbe(
+    'narrative-effects',
+    `You are a careful game master. Output JSON only, no markdown or extra text.\n\n${JSON.stringify(payload)}`,
+  );
   if (!content) return null;
   const json = extractJsonSnippet(content, 'object');
   if (!json) return null;

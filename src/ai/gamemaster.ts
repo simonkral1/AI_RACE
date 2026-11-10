@@ -20,6 +20,8 @@ import {
   gmActionReview,
 } from './gmClient.js';
 import { extractJsonSnippet } from './llmParsing.js';
+import { requestWithRepair, type RepairValidation } from './agentRepair.js';
+import { validateActionPlan } from '../core/actionRules.js';
 import { getObservedFaction } from '../core/intelligence.js';
 
 const GENERIC_TEXT_FALLBACK = 'The AGI race continues. Choose your path wisely.';
@@ -768,7 +770,7 @@ export const createGamemaster = (config?: GamemasterConfig): Gamemaster => {
   /**
    * Call a GM endpoint, run the result through sanitization, and fall back to
    * the supplied deterministic text if the server returns null or the response
-   * is unusable. This replaces the old callLlm-based callForText helper.
+   * is unusable.
    */
   const callForTextViaGm = async (
     gmFn: (prompt: string) => Promise<string | null>,
@@ -929,35 +931,49 @@ Rules:
 - If a target is required, it must be one of the valid targets.
 - Use "secret" only when the directive clearly implies covert/private behavior.`;
 
-    try {
-      const raw = await withTimeout(
-        gmInterpretDirective(prompt),
-        DEFAULT_GAMEMASTER_TIMEOUT_MS,
-        null,
-      );
-      if (!raw) return { orders: [], source: 'error', note: DIRECTIVE_ACTION_ERROR_NOTE };
+    const slots = Math.max(1, maxActions);
+    const targetIds = targets.map((target) => target.id).join(', ') || 'none';
 
+    // Structurally sound orders from the latest reply; kept so a reply that is only illegal (for example
+    // unaffordable) still yields a plan after the repair round-trip, as the player's own plan review
+    // (validateActionPlan in the UI) will catch it. Structural failures stay errors.
+    let lastStructural: ActionChoice[] | null = null;
+
+    const validateReply = (raw: string): RepairValidation<ActionChoice[]> => {
       const snippet = extractJsonSnippet(raw, 'object');
-      if (!snippet) return { orders: [], source: 'error', note: DIRECTIVE_ACTION_ERROR_NOTE };
-
-      const parsed = JSON.parse(snippet) as Record<string, unknown>;
+      if (!snippet) return { ok: false, message: 'Reply was not a JSON object.' };
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(snippet) as Record<string, unknown>;
+      } catch {
+        return { ok: false, message: 'Reply was not valid JSON.' };
+      }
       const rawOrders = Array.isArray(parsed.orders)
         ? parsed.orders
         : Array.isArray(parsed.actions)
           ? parsed.actions
           : [];
-      const orders = normalizeInterpretedOrders(
-        rawOrders,
-        directive,
-        factionId,
-        allowedActions,
-        targets,
-        maxActions,
-      );
-
-      if (!orders.length || orders.length !== Math.min(rawOrders.length, Math.max(1, maxActions))) {
-        return { orders: [], source: 'error', note: DIRECTIVE_ACTION_ERROR_NOTE };
+      const orders = normalizeInterpretedOrders(rawOrders, directive, factionId, allowedActions, targets, maxActions);
+      if (!orders.length || orders.length !== Math.min(rawOrders.length, slots)) {
+        lastStructural = null;
+        return {
+          ok: false,
+          message: `Some orders were unusable. Return exactly ${slots} order(s) using only these action ids: ${allowedActions.map((a) => a.id).join(', ')}. Actions that need a target must name one of: ${targetIds}.`,
+        };
       }
+      lastStructural = orders;
+      const issue = validateActionPlan(state, factionId, orders);
+      return issue ? { ok: false, message: issue } : { ok: true, value: orders };
+    };
+
+    try {
+      const repaired = await requestWithRepair<string, ActionChoice[]>(
+        (repairPrompt) => withTimeout(gmInterpretDirective(repairPrompt ?? prompt), DEFAULT_GAMEMASTER_TIMEOUT_MS, null),
+        validateReply,
+        { tier: 'reflex', endpoint: 'gm/interpret-directive' },
+      );
+      const orders = repaired ?? lastStructural;
+      if (!orders) return { orders: [], source: 'error', note: DIRECTIVE_ACTION_ERROR_NOTE };
 
       return {
         orders,

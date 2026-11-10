@@ -1,7 +1,7 @@
 import type { GameState } from '../core/types.js';
 import { FACTION_TEMPLATES } from '../data/factions.js';
 import type { EventChoice, EventDefinition } from '../data/events.js';
-import { callLlm } from './llmClient.js';
+import { agentProbe } from './agentClient.js';
 import { extractJsonSnippet } from './llmParsing.js';
 
 const getFactionStrategy = (factionId: string) => {
@@ -109,12 +109,9 @@ export const pickEventChoice = async (
     globalSafety: state.globalSafety,
   };
 
-  const content = await callLlm(
-    [
-      { role: 'system', content: 'You are a strategy game AI. Output JSON only.' },
-      { role: 'user', content: JSON.stringify(payload) },
-    ],
-    { maxTokens: 120, temperature: 0.4, topP: 0.8, timeoutMs: 1200, reasoningEffort: 'none' },
+  const content = await agentProbe(
+    'event-choice',
+    `You are a strategy game AI. Output JSON only.\n\n${JSON.stringify(payload)}`,
   );
 
   if (content) {

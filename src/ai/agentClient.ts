@@ -1,13 +1,21 @@
 /**
- * Browser client for the Faction Agent Server (server/agentServer.ts).
+ * Browser client for the Faction Agent Server (server/agentServer.ts, /api/agents/*).
  *
- * Each AI faction is a persistent Claude agent (claude-sonnet-4-6, medium
- * reasoning). The browser sends the same prompts it would otherwise send to
- * the generic LLM proxy; the agent server adds the faction persona and the
- * per-faction session memory.
+ * Each AI faction is a persistent Claude agent. The server picks the model tier per endpoint
+ * (see server/tiers.ts); the browser just names the endpoint. The agent server adds the faction
+ * persona and the per-faction session memory.
+ *
+ * Failure handling:
+ *  - The established functions (agentNegotiate, agentDecide, agentRespond, agentComms, agentProbe)
+ *    keep returning null when the agent is unavailable or no_llm is set, so existing callers' fallbacks
+ *    are unchanged. The failure is still recorded and visible through getAgentStatus().
+ *  - The strategic functions (agentLaunchDecision, agentCrisisResponse) are typed and strict: they throw
+ *    AgentUnavailableError / AgentInvalidReplyError and return null only under no_llm.
  */
+import { AgentInvalidReplyError, AgentUnavailableError, isAgentLlmDisabled, postAgent, recordAgentFailure } from './agentStatus.js';
 
-const AGENT_TIMEOUT_MS = 95_000;
+export { AgentInvalidReplyError, AgentUnavailableError, getAgentStatus } from './agentStatus.js';
+export type { AgentTier, AgentTierStatus } from './agentStatus.js';
 
 let currentGameId = `game-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -19,66 +27,119 @@ export const newAgentGame = (): string => {
   return currentGameId;
 };
 
-const isBrowser = (): boolean => typeof window !== 'undefined' && typeof window.document !== 'undefined';
+type OutputBody = { output?: unknown; error?: unknown };
+type ContentBody = { content?: unknown; error?: unknown };
 
-const isLlmDisabled = (): boolean => {
-  if (!isBrowser()) return false;
+/** Strict: throws on unavailable/invalid. Returns the raw `output`, or null if the server sent none. */
+const callOutput = async (endpoint: string, body: Record<string, unknown>): Promise<unknown | null> => {
+  const payload = await postAgent<OutputBody>(endpoint, { gameId: currentGameId, ...body }, 'agents');
+  return payload.output ?? null;
+};
+
+/** Lenient: any failure becomes null (status is still recorded by postAgent). */
+const callOutputOrNull = async (endpoint: string, body: Record<string, unknown>): Promise<unknown | null> => {
+  if (isAgentLlmDisabled()) return null;
   try {
-    return new URLSearchParams(window.location.search).get('no_llm') === '1';
-  } catch {
-    return false;
+    return await callOutput(endpoint, body);
+  } catch (error) {
+    if (error instanceof AgentUnavailableError || error instanceof AgentInvalidReplyError) return null;
+    throw error;
   }
 };
 
-const postJson = async (path: string, body: unknown, timeoutMs = AGENT_TIMEOUT_MS): Promise<unknown | null> => {
-  if (typeof fetch !== 'function') return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    if (!response.ok) return null;
-    const payload = (await response.json()) as { output?: unknown };
-    return payload.output ?? null;
-  } catch {
-    clearTimeout(timer);
-    return null;
-  }
-};
+const asObject = <T extends object>(value: unknown): T | null =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as T) : null;
 
 export const resetFactionAgents = async (gameId: string): Promise<void> => {
-  if (isLlmDisabled()) return;
-  await postJson('/api/agents/reset', { gameId }, 5_000);
+  if (isAgentLlmDisabled()) return;
+  try {
+    await postAgent('agents/reset', { gameId }, 'agents', 5_000);
+  } catch {
+    // Reset is best effort.
+  }
 };
 
 export const agentNegotiate = async (
   factionId: string,
   prompt: string,
-): Promise<{ to?: unknown; intent?: unknown; message?: unknown } | null> => {
-  if (isLlmDisabled()) return null;
-  const output = await postJson('/api/agents/negotiate', { gameId: currentGameId, factionId, prompt });
-  return output && typeof output === 'object' ? output as { to?: unknown; intent?: unknown; message?: unknown } : null;
-};
+): Promise<{ to?: unknown; intent?: unknown; message?: unknown } | null> =>
+  asObject(await callOutputOrNull('agents/negotiate', { factionId, prompt }));
 
 export const agentDecide = async (
   factionId: string,
   prompt: string,
-): Promise<{ actions?: unknown } | null> => {
-  if (isLlmDisabled()) return null;
-  const output = await postJson('/api/agents/decide', { gameId: currentGameId, factionId, prompt });
-  return output && typeof output === 'object' ? output as { actions?: unknown } : null;
-};
+): Promise<{ actions?: unknown } | null> =>
+  asObject(await callOutputOrNull('agents/decide', { factionId, prompt }));
 
 export const agentRespond = async (
   factionId: string,
   prompt: string,
-): Promise<{ accept?: unknown; reply?: unknown } | null> => {
-  if (isLlmDisabled()) return null;
-  const output = await postJson('/api/agents/respond', { gameId: currentGameId, factionId, prompt });
-  return output && typeof output === 'object' ? output as { accept?: unknown; reply?: unknown } : null;
+): Promise<{ accept?: unknown; reply?: unknown } | null> =>
+  asObject(await callOutputOrNull('agents/respond', { factionId, prompt }));
+
+/** In-character reply from a faction agent to a player message. */
+export const agentComms = async (factionId: string, prompt: string): Promise<{ reply?: unknown } | null> =>
+  asObject(await callOutputOrNull('agents/comms', { factionId, prompt }));
+
+export type AgentProbeTask = 'dialogue' | 'event-choice' | 'faction-directive' | 'narrative-effects';
+
+/**
+ * Stateless reflex-tier call for small utility generations (dialogue lines, event picks,
+ * one-line directives, narrative effects). Returns the text, or null when unavailable / no_llm.
+ */
+export const agentProbe = async (
+  task: AgentProbeTask,
+  prompt: string,
+  timeoutMs?: number,
+): Promise<string | null> => {
+  if (isAgentLlmDisabled()) return null;
+  try {
+    const payload = await postAgent<ContentBody>(`agents/probe/${task}`, { gameId: currentGameId, prompt }, 'agents', timeoutMs);
+    return typeof payload.content === 'string' && payload.content.trim() ? payload.content.trim() : null;
+  } catch (error) {
+    if (error instanceof AgentUnavailableError || error instanceof AgentInvalidReplyError) return null;
+    throw error;
+  }
+};
+
+export type LaunchDecision = { launch: boolean; reasoning: string };
+
+export type CrisisResponse = { move: string; targetFactionId?: string; message: string };
+
+const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+
+const invalid = (endpoint: string, reason: string): never => {
+  recordAgentFailure('strategic', endpoint, 'invalid', reason);
+  throw new AgentInvalidReplyError(endpoint, 'strategic', reason);
+};
+
+/**
+ * Strategic tier: should this faction launch AGI now? Throws AgentUnavailableError when the agent
+ * cannot be reached and AgentInvalidReplyError when it answers with the wrong shape.
+ * Returns null only under ?no_llm=1.
+ */
+export const agentLaunchDecision = async (factionId: string, prompt: string): Promise<LaunchDecision | null> => {
+  if (isAgentLlmDisabled()) return null;
+  const out = asObject<Record<string, unknown>>(await callOutput('agents/launch-decision', { factionId, prompt }));
+  if (!out || typeof out.launch !== 'boolean' || !isNonEmptyString(out.reasoning)) {
+    return invalid('agents/launch-decision', 'expected { launch: boolean, reasoning: string }');
+  }
+  return { launch: out.launch, reasoning: out.reasoning.trim() };
+};
+
+/**
+ * Strategic tier: a faction's response to a crisis (deployment window, breach, betrayal).
+ * Throws like agentLaunchDecision; returns null only under ?no_llm=1.
+ */
+export const agentCrisisResponse = async (factionId: string, prompt: string): Promise<CrisisResponse | null> => {
+  if (isAgentLlmDisabled()) return null;
+  const out = asObject<Record<string, unknown>>(await callOutput('agents/crisis-response', { factionId, prompt }));
+  if (!out || !isNonEmptyString(out.move) || !isNonEmptyString(out.message)) {
+    return invalid('agents/crisis-response', 'expected { move: string, targetFactionId?: string, message: string }');
+  }
+  return {
+    move: out.move.trim(),
+    ...(isNonEmptyString(out.targetFactionId) ? { targetFactionId: out.targetFactionId.trim() } : {}),
+    message: out.message.trim(),
+  };
 };

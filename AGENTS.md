@@ -65,7 +65,7 @@ session per faction per game) with browser client `src/ai/agentClient.ts`. Allia
 
 Update (2026-06-12 P6.0): GM narration migrated off OpenRouter onto the Claude Agent SDK.
 `server/agentServer.ts` now also serves `/api/gm/*` endpoints with a persistent GM session per game.
-`src/ai/gmClient.ts` is the browser client. `server/llmProxy.ts` is deprecated (kept, not deleted).
+`src/ai/gmClient.ts` is the browser client. (`server/llmProxy.ts` has since been deleted; see the LLM section.)
 Dev workflow is now two processes: `npm run dev` + `npm run agent-server`.
 Quick full check: `node scripts/verify_map_setup.mjs` (needs Vite :5173 + agent-server :8788; live turns
 take ~1-2 min because Sonnet agents think).
@@ -113,30 +113,51 @@ Avoid legacy selectors unless you confirm they still exist:
 
 ## LLM and Deterministic Test Mode
 
-- Browser GM calls are routed through `src/ai/gmClient.ts` → `/api/gm/*` → `server/agentServer.ts` (port 8788, Claude Agent SDK).
-- Faction agent calls (negotiate/decide/respond) continue to use `src/ai/agentClient.ts` → `/api/agents/*` → same agentServer.
-- Other AI calls (narrativeAI, eventAI, llmDecision) still use `src/ai/llmClient.ts` which routes through `/api/llm` → the deprecated llmProxy or server-side env vars.
-- Query param `no_llm=1` disables browser-side LLM/GM calls (`callLlm` and `gmClient` return `null`), keeping automated browser runs deterministic and faster.
-- Use `?no_llm=1` in browser tests unless you are explicitly validating live LLM behavior.
-- `server/llmProxy.ts` is **deprecated** (P6.0): retained for reference but no longer the GM path. The `npm run llm-proxy` script still works for backward compatibility.
+Every AI call in the game goes through one server, `server/agentServer.ts` (`npm run agent-server`, port 8788),
+which runs the Claude Agent SDK on Simon's Claude subscription. There is no OpenRouter path and no API key.
+The browser reaches it through the Vite proxy (`/api/agents`, `/api/gm`).
 
-### Dev workflow — two processes (P6.0+)
+- `src/ai/agentClient.ts` → `/api/agents/*`: faction agents (`decide`, `negotiate`, `respond`, `comms`), the
+  strategic `launch-decision` and `crisis-response`, and stateless reflex `probe/<task>` calls used by
+  `dialogueAI`, `eventAI` and `narrativeAI`. Each faction is a persistent resumed session per game.
+- `src/ai/gmClient.ts` → `/api/gm/*`: the Gamemaster (persistent session per game, rolling history capped by
+  `GM_MAX_HISTORY_EVENTS`), including the strategic `adjudicate` and `retrospective`.
+- `src/ai/agentStatus.ts`: `AgentUnavailableError` (network, HTTP error, timeout, server-reported timeout or agent
+  error) versus `AgentInvalidReplyError` (the agent answered with something unusable), and `getAgentStatus()`
+  (last success/failure per tier). The established client functions still return `null` on any failure so
+  existing callers keep their fallbacks; the strategic functions throw.
+- `src/ai/agentRepair.ts`: `requestWithRepair(call, validate)` sends the validator's message back to the same
+  session once and asks for corrected JSON. Wired into `gamemaster.interpretDirectiveActions` and
+  `llmDecision.decideActionsWithLlm`, both validating with `getActionIssue`/`validateActionPlan`
+  (`src/core/actionRules.ts`). The server also schema-checks every structured reply before returning it.
+- `?no_llm=1` makes every agent client return `null` without touching the network. Use it in browser tests
+  unless you are explicitly validating live agent behaviour. Mocked `/api/**` routes in `tests/e2e` work as before.
+
+### Dev workflow — two processes
 
 ```
 npm run dev           # Vite :5173
 npm run agent-server  # Faction agents + GM :8788
 ```
 
-The old three-process workflow (adding `npm run llm-proxy`) is no longer needed for GM narration. llm-proxy is only required if `narrativeAI.ts` / `eventAI.ts` / `llmDecision.ts` are making live LLM calls and need the OpenRouter path.
+### Model tiers (`server/tiers.ts`)
 
-### GM configuration (env vars)
+| Tier | Default | Timeout | Endpoints |
+|------|---------|---------|-----------|
+| `reflex` | `claude-haiku-5-5`, low | 15s | gm/interpret-directive, action-review, narrate-event, introduce-event, agents/probe/* |
+| `operational` | `claude-sonnet-5-5`, low | 45s gm / 90s agents | agents/decide, negotiate, respond, comms; gm/advice, ask, explain, turn-summary, opening, summary, respond-directive |
+| `strategic` | `claude-opus-5-5`, medium | 120s | agents/launch-decision, agents/crisis-response, gm/adjudicate, gm/retrospective |
 
-| Var | Default | Purpose |
-|-----|---------|---------|
-| `GM_MODEL` | `claude-sonnet-4-6` | GM model (e.g. `claude-opus-4-5` for Opus) |
-| `GM_EFFORT` | `low` | Reasoning effort (`low`/`medium`/`high`) |
-| `GM_TIMEOUT_MS` | `20000` | Per-call timeout; client falls back on expiry |
-| `GM_MAX_HISTORY_EVENTS` | `12` | Rolling context cap for GM session |
+Override per tier with `AGENT_TIER_<NAME>_MODEL`, `AGENT_TIER_<NAME>_EFFORT` (`low`..`max`) and
+`AGENT_TIER_<NAME>_TIMEOUT_MS`. The older `AGENT_SERVER_MODEL`/`AGENT_SERVER_EFFORT`/`AGENT_SERVER_TIMEOUT_MS`
+(faction agents) and `GM_MODEL`/`GM_EFFORT`/`GM_TIMEOUT_MS` (GM) still work as fallbacks for the operational tier.
+`GET /api/agents/health` reports the resolved tier table. See `.env.example`.
+
+The tier models need a recent bundled Claude Code CLI: `@anthropic-ai/claude-agent-sdk` must be `^0.3.322` or newer
+(0.3.170 answers `claude-opus-5-5` with "Claude Code 2.1.170 does not support this model"). Run `npm install` after pulling.
+
+Server replies are `{ output }` (faction) or `{ content }` (GM, plus `output` for structured endpoints). On failure
+the payload is null with `error`: `timeout`, `agent_error` or `invalid_reply`.
 
 ## Test Status Snapshot (2026-07-04)
 
@@ -256,5 +277,5 @@ Loop commands:
 Short-term recommended focus:
 
 1. Keep browser gameplay loop stable and green.
-2. Fix currently failing non-E2E suites (`state`, `victoryConditions`, `engine`, `ai/gamemaster`, `ai/llmClient`).
+2. Fix currently failing non-E2E suites (`state`, `victoryConditions`, `engine`, `ai/gamemaster`, `ai/gamemaster`).
 3. Preserve command-center + intro-sequence architecture while extending game depth.

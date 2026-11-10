@@ -1,0 +1,109 @@
+/**
+ * Model tiers for the agent server (Plans/OVERHAUL_V2.md section 4).
+ *
+ * Every endpoint maps to one tier. A tier is a model + reasoning effort + timeout, overridable by
+ * `AGENT_TIER_<NAME>_MODEL`, `AGENT_TIER_<NAME>_EFFORT` and `AGENT_TIER_<NAME>_TIMEOUT_MS`.
+ * The older knobs keep working as fallbacks for the operational tier:
+ *   faction endpoints: AGENT_SERVER_MODEL / AGENT_SERVER_EFFORT / AGENT_SERVER_TIMEOUT_MS
+ *   gm endpoints:      GM_MODEL / GM_EFFORT / GM_TIMEOUT_MS
+ */
+
+export type TierName = 'reflex' | 'operational' | 'strategic';
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type EndpointFamily = 'agents' | 'gm';
+type Env = Record<string, string | undefined>;
+
+export const TIER_NAMES: readonly TierName[] = ['reflex', 'operational', 'strategic'];
+
+const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+export const TIER_DEFAULTS: Record<TierName, { model: string; effort: Effort }> = {
+  reflex: { model: 'claude-haiku-5-5', effort: 'low' },
+  operational: { model: 'claude-sonnet-5-5', effort: 'low' },
+  strategic: { model: 'claude-opus-5-5', effort: 'medium' },
+};
+
+/** Per-tier timeouts. Operational differs by family: GM calls are short, faction agents think longer. */
+export const TIER_TIMEOUT_MS: Record<TierName, { agents: number; gm: number }> = {
+  reflex: { agents: 15_000, gm: 15_000 },
+  operational: { agents: 90_000, gm: 45_000 },
+  strategic: { agents: 120_000, gm: 120_000 },
+};
+
+/** Endpoint path -> tier. Anything not listed here is not served. */
+export const ENDPOINT_TIERS: Record<string, TierName> = {
+  // reflex
+  '/api/gm/interpret-directive': 'reflex',
+  '/api/gm/action-review': 'reflex',
+  '/api/gm/narrate-event': 'reflex',
+  '/api/gm/introduce-event': 'reflex',
+  '/api/agents/probe/dialogue': 'reflex',
+  '/api/agents/probe/event-choice': 'reflex',
+  '/api/agents/probe/faction-directive': 'reflex',
+  '/api/agents/probe/narrative-effects': 'reflex',
+  // operational
+  '/api/agents/decide': 'operational',
+  '/api/agents/negotiate': 'operational',
+  '/api/agents/respond': 'operational',
+  '/api/agents/comms': 'operational',
+  '/api/gm/advice': 'operational',
+  '/api/gm/ask': 'operational',
+  '/api/gm/explain': 'operational',
+  '/api/gm/turn-summary': 'operational',
+  '/api/gm/opening': 'operational',
+  '/api/gm/summary': 'operational',
+  '/api/gm/respond-directive': 'operational',
+  // strategic
+  '/api/agents/launch-decision': 'strategic',
+  '/api/agents/crisis-response': 'strategic',
+  '/api/gm/adjudicate': 'strategic',
+  '/api/gm/retrospective': 'strategic',
+};
+
+export type ResolvedTier = { name: TierName; model: string; effort: Effort; timeoutMs: number };
+
+const pick = (...values: Array<string | undefined>): string | undefined =>
+  values.map((v) => v?.trim()).find((v) => v);
+
+const asEffort = (value: string | undefined, fallback: Effort): Effort =>
+  value && (EFFORTS as readonly string[]).includes(value) ? (value as Effort) : fallback;
+
+const asMs = (value: string | undefined, fallback: number): number => {
+  const n = Number(value);
+  return value && Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
+export const resolveTier = (name: TierName, family: EndpointFamily, env: Env = process.env): ResolvedTier => {
+  const upper = name.toUpperCase();
+  const legacy = name === 'operational'
+    ? family === 'gm'
+      ? { model: pick(env.GM_MODEL, env.AGENT_SERVER_MODEL), effort: pick(env.GM_EFFORT, env.AGENT_SERVER_EFFORT), timeout: pick(env.GM_TIMEOUT_MS) }
+      : { model: env.AGENT_SERVER_MODEL, effort: env.AGENT_SERVER_EFFORT, timeout: env.AGENT_SERVER_TIMEOUT_MS }
+    : { model: undefined, effort: undefined, timeout: undefined };
+  const defaults = TIER_DEFAULTS[name];
+  return {
+    name,
+    model: pick(env[`AGENT_TIER_${upper}_MODEL`], legacy.model) ?? defaults.model,
+    effort: asEffort(pick(env[`AGENT_TIER_${upper}_EFFORT`], legacy.effort), defaults.effort),
+    timeoutMs: asMs(pick(env[`AGENT_TIER_${upper}_TIMEOUT_MS`], legacy.timeout), TIER_TIMEOUT_MS[name][family]),
+  };
+};
+
+export const tierForEndpoint = (path: string): TierName | null => ENDPOINT_TIERS[path] ?? null;
+
+/** The table reported by /api/agents/health. */
+export const describeTiers = (env: Env = process.env) =>
+  Object.fromEntries(
+    TIER_NAMES.map((name) => {
+      const agents = resolveTier(name, 'agents', env);
+      const gm = resolveTier(name, 'gm', env);
+      return [name, {
+        model: agents.model,
+        effort: agents.effort,
+        timeoutMs: { agents: agents.timeoutMs, gm: gm.timeoutMs },
+        gmModel: gm.model,
+        gmEffort: gm.effort,
+        endpoints: Object.entries(ENDPOINT_TIERS).filter(([, t]) => t === name).map(([p]) => p),
+      }];
+    }),
+  );

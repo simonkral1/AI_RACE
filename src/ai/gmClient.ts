@@ -1,9 +1,8 @@
 /**
  * Browser client for the Gamemaster Agent (server/agentServer.ts, /api/gm/*).
  *
- * Replaces direct callLlm() usage in gamemaster.ts. All GM LLM work now runs
- * inside the Claude Agent SDK session on the server, not through the OpenRouter
- * proxy. The GM maintains a persistent session per gameId with a capped rolling
+ * All GM LLM work runs inside the Claude Agent SDK session on the server; the server
+ * picks the model tier per endpoint (server/tiers.ts). The GM maintains a persistent session per gameId with a capped rolling
  * history, giving it game continuity without unbounded context growth.
  *
  * Response shape from every /api/gm/* endpoint:
@@ -17,7 +16,15 @@
  * as before.
  */
 
-const GM_CLIENT_TIMEOUT_MS = 22_000; // slightly longer than server-side GM_TIMEOUT_MS (20s)
+import {
+  AgentInvalidReplyError,
+  AgentUnavailableError,
+  isAgentLlmDisabled,
+  postAgent,
+  recordAgentFailure,
+} from './agentStatus.js';
+
+export { AgentInvalidReplyError, AgentUnavailableError, getAgentStatus } from './agentStatus.js';
 
 let currentGameId = 'default';
 
@@ -27,44 +34,21 @@ export const setGmGameId = (gameId: string): void => {
 
 export const getGmGameId = (): string => currentGameId;
 
-const isBrowser = (): boolean =>
-  typeof window !== 'undefined' && typeof window.document !== 'undefined';
+type GmBody = { content?: unknown; output?: unknown; error?: unknown };
 
-const isLlmDisabled = (): boolean => {
-  if (!isBrowser()) return false;
+/**
+ * Text GM call. Returns the trimmed content, or null when the agent is unavailable, the reply
+ * is empty, or no_llm is set (callers keep their deterministic fallbacks). Failures are recorded
+ * for getAgentStatus().
+ */
+const postGm = async (endpoint: string, prompt: string, timeoutMs?: number): Promise<string | null> => {
+  if (isAgentLlmDisabled()) return null;
   try {
-    return new URLSearchParams(window.location.search).get('no_llm') === '1';
-  } catch {
-    return false;
-  }
-};
-
-const postGm = async (
-  endpoint: string,
-  prompt: string,
-  timeoutMs = GM_CLIENT_TIMEOUT_MS,
-): Promise<string | null> => {
-  if (isLlmDisabled()) return null;
-  if (typeof fetch !== 'function') return null;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(`/api/gm/${endpoint}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ gameId: currentGameId, prompt }),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    if (!response.ok) return null;
-    const payload = (await response.json()) as { content?: unknown };
-    return typeof payload.content === 'string' && payload.content.trim()
-      ? payload.content.trim()
-      : null;
-  } catch {
-    clearTimeout(timer);
-    return null;
+    const payload = await postAgent<GmBody>(`gm/${endpoint}`, { gameId: currentGameId, prompt }, 'gm', timeoutMs);
+    return typeof payload.content === 'string' && payload.content.trim() ? payload.content.trim() : null;
+  } catch (error) {
+    if (error instanceof AgentUnavailableError || error instanceof AgentInvalidReplyError) return null;
+    throw error;
   }
 };
 
@@ -155,3 +139,42 @@ export const gmIntroduceEvent = (prompt: string): Promise<string | null> =>
  */
 export const gmActionReview = (prompt: string): Promise<string | null> =>
   postGm('action-review', prompt);
+
+export type GmEffect = { target: string; stat: string; delta: number };
+export type GmAdjudication = { ruling: string; effects: GmEffect[] };
+
+/**
+ * Strategic tier: rule on an open-ended player move.
+ * Throws AgentUnavailableError / AgentInvalidReplyError; returns null only under ?no_llm=1.
+ */
+export const gmAdjudicate = async (prompt: string): Promise<GmAdjudication | null> => {
+  if (isAgentLlmDisabled()) return null;
+  const payload = await postAgent<GmBody>('gm/adjudicate', { gameId: currentGameId, prompt }, 'gm');
+  const out = payload.output as { ruling?: unknown; effects?: unknown } | null | undefined;
+  const effects = Array.isArray(out?.effects) ? out.effects : null;
+  const valid = typeof out?.ruling === 'string' && out.ruling.trim() && effects
+    && effects.every((e) => e && typeof e.target === 'string' && typeof e.stat === 'string' && typeof e.delta === 'number' && Number.isFinite(e.delta));
+  if (!valid) {
+    recordAgentFailure('strategic', 'gm/adjudicate', 'invalid', 'expected { ruling, effects[] }');
+    throw new AgentInvalidReplyError('gm/adjudicate', 'strategic', 'expected { ruling, effects[] }');
+  }
+  return {
+    ruling: (out!.ruling as string).trim(),
+    effects: (effects as GmEffect[]).map((e) => ({ target: e.target, stat: e.stat, delta: e.delta })),
+  };
+};
+
+/**
+ * Strategic tier: end-of-campaign retrospective prose.
+ * Throws like gmAdjudicate; returns null only under ?no_llm=1.
+ */
+export const gmRetrospective = async (prompt: string): Promise<string | null> => {
+  if (isAgentLlmDisabled()) return null;
+  const payload = await postAgent<GmBody>('gm/retrospective', { gameId: currentGameId, prompt }, 'gm');
+  const content = typeof payload.content === 'string' ? payload.content.trim() : '';
+  if (!content) {
+    recordAgentFailure('strategic', 'gm/retrospective', 'invalid', 'empty retrospective');
+    throw new AgentInvalidReplyError('gm/retrospective', 'strategic', 'empty retrospective');
+  }
+  return content;
+};
