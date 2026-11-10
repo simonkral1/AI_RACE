@@ -1,0 +1,288 @@
+/* tutorial.css: first-run tour (T1). Imported by tutorial/view.ts. Dark glass, tokens from tokens.css. */
+
+.tut {
+  --tut-z: calc(var(--z-loading) + 100);
+  position: fixed;
+  inset: 0;
+  z-index: var(--tut-z);
+  pointer-events: none; /* the game stays playable behind the tour */
+  font-family: var(--font);
+}
+
+.tut.is-suspended {
+  visibility: hidden;
+}
+
+/* Everything outside the anchor is dimmed by the spotlight's own shadow. */
+.tut__spot {
+  position: fixed;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  border: 2px solid var(--accent-bright);
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 200vmax rgba(5, 9, 15, 0.68), var(--shadow-glow-green);
+  transition: transform 220ms var(--ease-out), width 220ms var(--ease-out), height 220ms var(--ease-out);
+  will-change: transform, width, height;
+}
+
+.tut__spot[hidden] {
+  display: none;
+}
+
+/* Cards with no anchor dim the whole screen. */
+.tut.is-centered::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 9, 15, 0.68);
+}
+
+.tut__card {
+  position: fixed;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: min(372px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  padding: var(--space-4);
+  color: var(--ink);
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-shell-lg);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+  pointer-events: auto;
+  outline: none;
+  transition: transform 220ms var(--ease-out);
+  animation: tut-enter var(--duration-slow) var(--ease-out);
+}
+
+.tut.is-centered .tut__card {
+  width: min(440px, calc(100vw - 24px));
+}
+
+@keyframes tut-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.tut__card:focus-visible {
+  box-shadow: var(--shadow-shell-lg), 0 0 0 2px var(--accent-info);
+}
+
+.tut__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.tut__count {
+  color: var(--text-on-dark-secondary);
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.tut__skip {
+  padding: 2px 4px;
+  color: var(--text-on-dark-secondary);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-xs);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.tut__skip:hover {
+  color: var(--ink);
+}
+
+.tut__bar {
+  height: 3px;
+  margin-bottom: var(--space-3);
+  background: var(--surface-inset);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.tut__bar-fill {
+  height: 100%;
+  background: var(--accent-bright);
+  border-radius: inherit;
+  transition: width 260ms var(--ease-out);
+}
+
+.tut__title {
+  margin: 0 0 var(--space-2);
+  font-family: var(--display);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.tut__p {
+  margin: 0 0 var(--space-2);
+  color: var(--text-2);
+  font-size: var(--text-base);
+  line-height: 1.5;
+}
+
+.tut__task-wrap {
+  margin-top: var(--space-3);
+}
+
+.tut__task {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-on-dark-primary);
+  background: var(--info-bg);
+  border: 1px solid rgba(47, 168, 208, 0.35);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+.tut__task[hidden] {
+  display: none;
+}
+
+.tut__task-mark {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--accent-info);
+  border-radius: var(--radius-full);
+  color: var(--text-on-dark-inverse);
+  font-size: 10px;
+  line-height: 11px;
+  text-align: center;
+}
+
+.tut__task.is-done {
+  background: var(--green-bg);
+  border-color: rgba(58, 154, 106, 0.45);
+}
+
+.tut__task.is-done .tut__task-mark {
+  background: var(--accent-bright);
+  border-color: var(--accent-bright);
+}
+
+.tut__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.tut__actions[hidden],
+.tut__confirm[hidden] {
+  display: none;
+}
+
+.tut__spacer {
+  flex: 1 1 auto;
+}
+
+.tut__btn {
+  min-height: 34px;
+  padding: 6px 14px;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--duration-fast), border-color var(--duration-fast);
+}
+
+.tut__btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.tut__btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.tut__btn[hidden] {
+  display: none;
+}
+
+.tut__btn--ghost {
+  color: var(--text-2);
+}
+
+.tut__btn--primary {
+  color: #fff;
+  background: var(--accent-primary);
+  border-color: var(--accent-bright);
+}
+
+.tut__btn--primary:hover:not(:disabled) {
+  background: var(--accent-bright);
+  border-color: var(--green-light);
+}
+
+.tut__btn--danger {
+  color: #fff;
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+.tut__btn--danger:hover:not(:disabled) {
+  background: var(--accent-danger);
+  filter: brightness(1.1);
+}
+
+.tut__task-wrap > .tut__btn {
+  margin-top: var(--space-2);
+}
+
+.tut__confirm-text {
+  margin: var(--space-3) 0 0;
+  color: var(--text-2);
+  font-size: var(--text-base);
+  line-height: 1.5;
+}
+
+.tut__btn:focus-visible,
+.tut__skip:focus-visible {
+  outline: 2px solid var(--accent-info);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .tut__card {
+    padding: var(--space-3);
+  }
+  .tut__p {
+    font-size: var(--text-sm);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tut__spot,
+  .tut__card,
+  .tut__bar-fill {
+    transition: none;
+    animation: none;
+  }
+}

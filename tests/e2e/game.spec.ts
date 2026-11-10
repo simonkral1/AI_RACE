@@ -25,7 +25,7 @@ async function startCampaignViaIntro(page: any) {
 
 test.describe('AGI Race Game Flow', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/?no_llm=1');
+    await page.goto('/?no_llm=1&tutorial=0');
   });
 
   test('displays start overlay on load', async ({ page }) => {
@@ -345,7 +345,7 @@ test.describe('Victory and Defeat', () => {
 
   test('reset button is functional', async ({ page }) => {
     // Start from non-autostart mode
-    await page.goto('/?no_llm=1');
+    await page.goto('/?no_llm=1&tutorial=0');
     await page.waitForTimeout(500);
 
     // Start the game
