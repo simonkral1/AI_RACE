@@ -1,12 +1,13 @@
 import { ACTIONS } from '../data/actions.js';
-import { ACTION_POINTS_PER_TURN, DETECTION, EARLIEST_DECISIVE_TURN, ESPIONAGE, GOVERNMENT_VICTORY, MAX_TURN, OPENNESS_MULTIPLIERS, SAFETY_THRESHOLDS, VICTORY_SUSTAIN_TURNS } from './constants.js';
+import { ACTION_POINTS_PER_TURN, BALANCE, DETECTION, EARLIEST_DECISIVE_TURN, ESPIONAGE, GOVERNMENT_VICTORY, MAX_TURN, OPENNESS_MULTIPLIERS, VICTORY_SUSTAIN_TURNS } from './constants.js';
 import { addUnifiedResearch, getUnifiedResearchPool, normalizeUnifiedResearch, spendUnifiedResearch } from './research.js';
 import { computeGlobalSafety, applyResourceDelta, applyScoreDelta, applyStatDelta, computeResearchGain } from './stats.js';
 import { unlockAvailableTechs } from './tech.js';
 import { getResearchPerks } from './researchStrategy.js';
 import { getActionIssue } from './actionRules.js';
-import { announceDeployment, checkAgreementAction, ensureCampaignState, recordIntelligence, runCampaignDiplomacy, tickAgreements, tickEconomy, updateInstitutionalCrisis, updateSafetyPressure, withdrawDeployment } from './campaign.js';
+import { announceDeployment, changeBilateralTrust, checkAgreementAction, ensureCampaignState, recordIntelligence, runCampaignDiplomacy, tickAgreements, tickEconomy, updateInstitutionalCrisis, updateSafetyPressure, withdrawDeployment } from './campaign.js';
 import { clamp } from './utils.js';
+import { applyContainedFailure, describeLaunch, getObservedLaunchRisk, resolveLaunch, syncGeneration } from './risk.js';
 import { ActionChoice, ActionDefinition, ActionKind, BranchId, FactionState, GameState, Openness } from './types.js';
 import {
   checkVictoryConditions,
@@ -126,7 +127,7 @@ const applyResearchDisclosureSpillover = (
     for (const faction of Object.values(state.factions)) {
       if (faction.id === source.id) continue;
       if (item.branch === 'safety') {
-        applyScoreDelta(faction, 'safetyScore', Math.min(2, item.gain * 0.04));
+        applyScoreDelta(faction, 'safetyScore', Math.min(BALANCE.risk.faucets.publicationSpilloverCap, item.gain * 0.04));
         addUnifiedResearch(faction, shared * 0.25);
       } else {
         addUnifiedResearch(faction, shared * 0.5);
@@ -192,6 +193,33 @@ const resolveEspionage = (
     // Public opinion hit for the attacker
     attacker.publicOpinion = clamp(attacker.publicOpinion - 8, 0, 100);
     log.push(`${attacker.name} was caught spying on ${target.name}! Tensions rise.`);
+  }
+};
+
+/** Espionage variant: delays an announced launch on success; detection costs tension and trust. */
+export const resolveSabotage = (attacker: FactionState, target: FactionState | undefined, state: GameState, rng: () => number): void => {
+  const deployment = target ? ensureCampaignState(state).factions[target.id].deployment : null;
+  if (!target || target.id === attacker.id || !deployment) return;
+  const w = BALANCE.risk.window.sabotage;
+  const successChance = clamp(
+    ESPIONAGE.baseSuccess
+      + attacker.opsec * ESPIONAGE.opsecAttackFactor
+      + attacker.resources.cybersecurity * 0.0015
+      - target.opsec * ESPIONAGE.opsecDefenseFactor
+      - target.resources.cybersecurity * 0.0015
+      - target.securityLevel * 0.04,
+    0.05, 0.85,
+  );
+  if (rng() < successChance) {
+    deployment.launchTurn = Math.max(deployment.launchTurn, state.turn) + w.delayQuarters;
+    state.log.push(`${attacker.name} sabotaged ${target.name}'s launch preparations, delaying it to turn ${deployment.launchTurn}.`);
+  }
+  const detectionChance = clamp(0.15 + target.securityLevel * 0.05 + target.opsec * 0.002 + target.resources.cybersecurity * 0.001, 0, 0.95);
+  if (rng() < detectionChance) {
+    raiseTension(state, attacker.id, target.id, w.tension);
+    applyResourceDelta(attacker, { trust: -w.trustLoss });
+    changeBilateralTrust(state, attacker.id, target.id, -w.trustLoss);
+    state.log.push(`${attacker.name} was caught sabotaging ${target.name}'s launch! Tensions rise.`);
   }
 };
 
@@ -526,6 +554,34 @@ const resolveAction = (
       break;
     }
 
+    case 'share_safety': {
+      const target = choice.targetFactionId ? state.factions[choice.targetFactionId] : undefined;
+      if (target && target.type === 'lab') {
+        const w = BALANCE.risk.window.shareSafety;
+        applyScoreDelta(target, 'safetyScore', w.assurance);
+        recordIntelligence(state, target.id, faction.id, 'inspection');
+        campaign.cooldowns[action.id] = state.turn + w.cooldown;
+        state.log.push(`${faction.name} shared its safety work with ${target.name} during the deployment window: +${w.assurance} assurance for ${target.name}, and ${target.name} now has inspection-grade intelligence on ${faction.name}.`);
+      }
+      break;
+    }
+    case 'injunction': {
+      const target = choice.targetFactionId ? state.factions[choice.targetFactionId] : undefined;
+      const targetDeployment = target ? ensureCampaignState(state).factions[target.id].deployment : null;
+      if (target && targetDeployment) {
+        const delay = BALANCE.risk.window.injunction.delayQuarters;
+        targetDeployment.launchTurn = Math.max(targetDeployment.launchTurn, state.turn) + delay;
+        state.log.push(`${faction.name} obtained an injunction against ${target.name}'s launch, delaying it ${delay} quarters to turn ${targetDeployment.launchTurn}.`);
+      }
+      break;
+    }
+    case 'sabotage': {
+      const target = choice.targetFactionId ? state.factions[choice.targetFactionId] : undefined;
+      campaign.cooldowns[action.id] = state.turn + BALANCE.risk.window.sabotage.cooldown;
+      resolveSabotage(faction, target, state, rng);
+      break;
+    }
+
     case 'investigate_safety':
       campaign.auditUntil = state.turn + 3;
       campaign.lastIncidentResponse = state.turn;
@@ -543,7 +599,7 @@ const resolveAction = (
   if (choice.openness === 'secret') {
     state.logVisibility ??= {};
     for (const entry of state.log.slice(actionLogStart)) {
-      if (!entry.includes('caught spying') && !entry.includes('breached')) state.logVisibility[entry] = [faction.id];
+      if (!entry.includes('caught spying') && !entry.includes('caught sabotaging') && !entry.includes('breached')) state.logVisibility[entry] = [faction.id];
     }
   }
   const after = { ...faction.resources, capability: faction.capabilityScore, safety: faction.safetyScore, research: getUnifiedResearchPool(faction) };
@@ -659,6 +715,9 @@ export const resolveTurn = (
     }
   }
 
+  // Moving to a new system generation erodes assurance and re-rolls how the public band is biased.
+  for (const faction of Object.values(state.factions)) syncGeneration(state, faction, rng);
+
   // Alliance benefits: allies share small research bonuses
   for (const [factionId, allies] of state.alliances.entries()) {
     const faction = state.factions[factionId];
@@ -685,31 +744,35 @@ export const resolveTurn = (
 
   state.globalSafety = computeGlobalSafety(state);
 
-  // Check AGI deployments using expanded victory conditions
+  // Resolve AGI launches: success wins, a contained failure sets the lab back, a catastrophe ends the game.
   for (const factionId of deployAttempts) {
     const faction = state.factions[factionId];
     if (!faction) continue;
+    const band = getObservedLaunchRisk(state, factionId, factionId)!;
+    const outcome = resolveLaunch(state, factionId, rng);
+    state.log.push(describeLaunch(state, factionId, outcome, band));
 
-    // Any successful terminal lab outcome resolves the campaign on launch.
-    const victoryResult = checkVictoryConditions(state, factionId, true);
-    if (victoryResult.victory && victoryResult.type) {
+    if (outcome === 'success') {
+      const victoryResult = checkVictoryConditions(state, factionId, true);
       state.gameOver = true;
       state.winnerId = faction.id;
-      state.victoryType = victoryResult.type;
+      state.victoryType = victoryResult.type ?? 'safe_agi';
       state.log.push(victoryResult.message);
       return;
     }
 
-    // Check for catastrophe loss
-    const lossResult = checkLossConditions(state, factionId, true);
-    if (lossResult.loss && lossResult.type === 'catastrophe') {
+    if (outcome === 'catastrophe') {
       state.gameOver = true;
       state.winnerId = undefined;
-      state.lossType = lossResult.type;
+      state.lossType = 'catastrophe';
       state.loserId = factionId;
-      state.log.push(lossResult.message);
+      state.log.push(`Catastrophe: ${faction.name}'s system escaped control. Nobody wins.`);
       return;
     }
+
+    applyContainedFailure(state, factionId);
+    const c = BALANCE.risk.contained;
+    state.log.push(`${faction.name} lost ${-c.capability} capability, ${-c.trust} trust and ${-c.capital} capital and cannot launch again for ${c.relaunchCooldown} quarters. Every lab lost public support, governments gained influence and regulatory coverage over domestic labs, and global safety rose by ${c.globalSafetyModifier}.`);
   }
 
   // Decisive (non-deployment) victories — dominant, public trust, alliance, control.

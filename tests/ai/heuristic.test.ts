@@ -3,6 +3,7 @@ import { decideActionsHeuristic } from '../../src/ai/decideActions.js';
 import { createInitialState } from '../../src/core/state.js';
 import { GameState, FactionState } from '../../src/core/types.js';
 import { SAFETY_THRESHOLDS } from '../../src/core/constants.js';
+import { ensureCampaignState } from '../../src/core/campaign.js';
 
 describe('decideActionsHeuristic', () => {
   let state: GameState;
@@ -20,11 +21,14 @@ describe('decideActionsHeuristic', () => {
       expect(choices).toEqual([]);
     });
 
-    it('deploys AGI when safe and able', () => {
+    it('deploys AGI when the launch-risk band is under the persona tolerance', () => {
       const lab = state.factions['us_lab_a'];
       lab.canDeployAgi = true;
-      lab.safetyScore = SAFETY_THRESHOLDS.faction + 10;
-      state.globalSafety = SAFETY_THRESHOLDS.global + 10;
+      lab.safetyScore = 100;
+      state.globalSafety = 100;
+      // Evaluation and monitoring coverage narrows OpenBrain's band enough for its 6% tolerance on `high`.
+      for (const id of ['safe_evals_framework', 'safe_basic_interp', 'safe_sparse_autoencoders', 'safe_cot_monitoring', 'safe_deception_detection', 'safe_circuit_analysis']) lab.unlockedTechs.add(id);
+      ensureCampaignState(state).factions['us_lab_a'].riskBias = 0;
 
       const choices = decideActionsHeuristic(state, 'us_lab_a', deterministicRng);
       expect(choices).toHaveLength(1);
@@ -32,7 +36,7 @@ describe('decideActionsHeuristic', () => {
       expect(choices[0].openness).toBe('open');
     });
 
-    it('does not deploy AGI when safety too low', () => {
+    it('does not deploy AGI while assurance leaves launch risk above tolerance', () => {
       const lab = state.factions['us_lab_a'];
       lab.canDeployAgi = true;
       lab.safetyScore = SAFETY_THRESHOLDS.faction - 10;
@@ -42,11 +46,11 @@ describe('decideActionsHeuristic', () => {
       expect(choices.some(c => c.actionId === 'deploy_agi')).toBe(false);
     });
 
-    it('does not deploy AGI when global safety too low', () => {
+    it('does not deploy AGI when low global safety pushes launch risk above tolerance', () => {
       const lab = state.factions['us_lab_a'];
       lab.canDeployAgi = true;
       lab.safetyScore = SAFETY_THRESHOLDS.faction + 10;
-      state.globalSafety = SAFETY_THRESHOLDS.global - 10;
+      state.globalSafety = 20;
 
       const choices = decideActionsHeuristic(state, 'us_lab_a', deterministicRng);
       expect(choices.some(c => c.actionId === 'deploy_agi')).toBe(false);

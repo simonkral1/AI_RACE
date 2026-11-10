@@ -1,6 +1,7 @@
 import { ACTIONS } from '../data/actions.js';
 import { FACTION_TEMPLATES } from '../data/factions.js';
 import { ACTION_POINTS_PER_TURN, SAFETY_THRESHOLDS } from '../core/constants.js';
+import { chooseWindowMove, decideLaunch } from './launchPolicy.js';
 import { ensureCampaignState, homeGovernment } from '../core/campaign.js';
 import { getActionIssue } from '../core/actionRules.js';
 import { observedCapability } from '../core/intelligence.js';
@@ -159,10 +160,13 @@ const chooseLabResearch = (state: GameState, faction: FactionState, strategy: Re
   const target = faction.researchTarget ?? (faction.id === 'cn_lab' ? 'cap_agi_breakthrough' : getDefaultResearchTarget(faction));
   if (target && !faction.researchTarget) setResearchTarget(faction, target);
 
-  // Safe AGI is the only condition that permits announcing the deployment
-  // window. announceDeployment itself schedules launch two turns later.
-  if (faction.canDeployAgi && faction.safetyScore >= SAFETY_THRESHOLDS.faction && state.globalSafety >= SAFETY_THRESHOLDS.global && deficit < 25) {
-    return action('deploy_agi', 'open');
+  // Launch policy (src/ai/launchPolicy.ts): announce or launch only while the persona's launch-risk
+  // tolerance holds; otherwise keep doing safety work. announceDeployment schedules launch two turns later.
+  if (faction.canDeployAgi) {
+    if (decideLaunch(state, faction.id).launch && getActionIssue(state, faction.id, action('deploy_agi', 'open'), state.turn + 1) === null) {
+      return action('deploy_agi', 'open');
+    }
+    if (campaign.safety.stage === 'stable') return action('research_safety', 'open');
   }
   if (campaign.safety.stage === 'crisis' && faction.resources.capital >= 6) return action('contain_incident', 'open');
   if ((campaign.safety.stage === 'warning' || campaign.safety.stage === 'incident') && faction.resources.capital >= 4) return action('investigate_safety', 'open');
@@ -230,6 +234,9 @@ export const decideActionsHeuristic = (state: GameState, factionId: string, rng:
   const raw = faction.type === 'lab'
     ? [chooseLabResearch(state, faction, strategy), chooseLabSecondary(state, faction, strategy, rng)]
     : chooseGovernmentActions(state, faction, rng);
+  // Deployment-window moves (R5) take the secondary slot, or the first slot for governments.
+  const windowMove = chooseWindowMove(state, factionId);
+  if (windowMove) raw[faction.type === 'lab' ? 1 : 0] = windowMove;
   return normalizeChoices(state, faction, raw);
 };
 

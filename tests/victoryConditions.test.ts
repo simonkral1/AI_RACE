@@ -14,6 +14,7 @@ import {
 import { createInitialState } from '../src/core/state.js';
 import { GameState, FactionState } from '../src/core/types.js';
 import { ensureCampaignState } from '../src/core/campaign.js';
+import { getLaunchRiskBand } from '../src/core/risk.js';
 
 const seededRng = (seed: number) => {
   let s = seed;
@@ -32,17 +33,17 @@ describe('Victory Conditions', () => {
 
   describe('Lab Victory Conditions', () => {
     describe('Safe AGI Victory', () => {
-      it('detects safe AGI victory when faction safety and global safety are high', () => {
-        const labId = 'us_lab_a';
+      const launched = (labId: string) => {
         state.factions[labId].canDeployAgi = true;
-        state.factions[labId].safetyScore = VICTORY_THRESHOLDS.safeAgi.factionSafety + 5;
-
-        // Set all factions to high safety for global threshold
-        for (const faction of Object.values(state.factions)) {
-          faction.safetyScore = VICTORY_THRESHOLDS.safeAgi.factionSafety + 5;
-        }
-        state.globalSafety = VICTORY_THRESHOLDS.safeAgi.globalSafety + 5;
         ensureCampaignState(state).factions[labId].deployment = { announcedTurn: 0, launchTurn: 0, status: 'launched' };
+      };
+
+      it('classifies a completed launch as a win with no safety requirement', () => {
+        const labId = 'us_lab_a';
+        launched(labId);
+        // The old 85/75 gate is gone: whether the launch holds is decided by resolveLaunch, not by thresholds.
+        state.factions[labId].safetyScore = 20;
+        state.globalSafety = 20;
 
         const result = checkVictoryConditions(state, labId, true);
 
@@ -51,34 +52,27 @@ describe('Victory Conditions', () => {
         expect(result.winnerId).toBe(labId);
       });
 
-      it('fails safe AGI victory when faction safety is too low', () => {
+      it('requires an actual launch, however high assurance is', () => {
         const labId = 'us_lab_a';
         state.factions[labId].canDeployAgi = true;
-        state.factions[labId].safetyScore = VICTORY_THRESHOLDS.safeAgi.factionSafety - 20;
-        state.globalSafety = VICTORY_THRESHOLDS.safeAgi.globalSafety + 5;
+        state.factions[labId].safetyScore = 100;
+        state.globalSafety = 100;
 
-        const result = checkVictoryConditions(state, labId, true);
-
-        expect(result.victory).toBe(false);
+        expect(checkVictoryConditions(state, labId, true).victory).toBe(false);
       });
 
-      it('fails safe AGI victory when global safety is too low', () => {
+      it('requires the AGI capability', () => {
         const labId = 'us_lab_a';
-        state.factions[labId].canDeployAgi = true;
-        state.factions[labId].safetyScore = VICTORY_THRESHOLDS.safeAgi.factionSafety + 5;
-        state.globalSafety = VICTORY_THRESHOLDS.safeAgi.globalSafety - 20;
+        ensureCampaignState(state).factions[labId].deployment = { announcedTurn: 0, launchTurn: 0, status: 'launched' };
 
-        const result = checkVictoryConditions(state, labId, true);
-
-        expect(result.victory).toBe(false);
+        expect(checkVictoryConditions(state, labId, true).victory).toBe(false);
       });
     });
 
     describe('Dominant Victory', () => {
-      it('detects dominant victory when all deployment and safety milestones are complete', () => {
+      it('detects dominant victory when the deployment milestones are complete, with no safety gate', () => {
         const labId = 'us_lab_a';
         state.factions[labId].capabilityScore = 100;
-        state.factions[labId].safetyScore = VICTORY_THRESHOLDS.safeAgi.factionSafety;
         state.factions[labId].canDeployAgi = true;
         ensureCampaignState(state).factions[labId].deployment = { announcedTurn: 0, launchTurn: 0, status: 'launched' };
 
@@ -88,8 +82,6 @@ describe('Victory Conditions', () => {
             faction.capabilityScore = 10;
           }
         }
-        state.globalSafety = VICTORY_THRESHOLDS.safeAgi.globalSafety;
-
         const result = checkVictoryConditions(state, labId, false);
 
         expect(result.victory).toBe(true);
@@ -217,7 +209,7 @@ describe('Victory Conditions', () => {
 
   describe('Loss Conditions', () => {
     describe('Catastrophe', () => {
-      it('detects catastrophe when unsafe AGI is deployed', () => {
+      it('does not decide catastrophe from thresholds: the launch roll does', () => {
         const labId = 'us_lab_a';
         state.factions[labId].canDeployAgi = true;
         state.factions[labId].safetyScore = 20;
@@ -227,8 +219,7 @@ describe('Victory Conditions', () => {
 
         const result = checkLossConditions(state, labId, true);
 
-        expect(result.loss).toBe(true);
-        expect(result.type).toBe('catastrophe');
+        expect(result.loss).toBe(false);
       });
     });
 
@@ -350,16 +341,18 @@ describe('Victory Conditions', () => {
   });
 
   describe('Victory Distance Calculation', () => {
-    it('calculates distance to safe AGI victory', () => {
+    it('reports the launch-risk band instead of safety distances', () => {
       const labId = 'us_lab_a';
       state.factions[labId].safetyScore = 50;
       state.globalSafety = 40;
 
       const distances = getVictoryDistances(state, labId);
+      const band = getLaunchRiskBand(state, labId);
 
       expect(distances.safeAgi).toBeDefined();
-      expect(distances.safeAgi!.safetyNeeded).toBe(VICTORY_THRESHOLDS.safeAgi.factionSafety - 50);
-      expect(distances.safeAgi!.globalSafetyNeeded).toBe(VICTORY_THRESHOLDS.safeAgi.globalSafety - 40);
+      expect(distances.safeAgi!.launchRiskLow).toBe(band.low);
+      expect(distances.safeAgi!.launchRiskHigh).toBe(band.high);
+      expect(distances.catastrophe).toEqual({ launchRiskLow: band.low, launchRiskHigh: band.high });
     });
 
     it('calculates distance to dominant victory', () => {

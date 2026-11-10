@@ -15,6 +15,7 @@ import {
   VICTORY_THRESHOLDS,
   calculateVictoryProgress,
 } from '../../core/victoryConditions.js';
+import { BALANCE } from '../../core/constants.js';
 import { createElement } from './base.js';
 
 export interface EndgameStats {
@@ -78,7 +79,7 @@ const OUTCOME_TITLES: Record<string, { title: string; subtitle: string; icon: st
   },
   catastrophe: {
     title: 'Defeat: Global Catastrophe',
-    subtitle: 'Unsafe AGI was deployed, bringing disaster to humanity.',
+    subtitle: 'A launch failed catastrophically, bringing disaster to humanity.',
     icon: icon(OUTCOME_ICON.catastrophe),
   },
   obsolescence: {
@@ -365,10 +366,13 @@ function generateAnalysis(
   }
 
   // Safety analysis
-  if (faction.safetyScore >= VICTORY_THRESHOLDS.safeAgi.factionSafety) {
-    items.push({ text: 'You maintained safe AGI deployment standards.', type: 'positive' });
+  if (faction.safetyScore >= VICTORY_THRESHOLDS.safeAgi.requiredAssurance) {
+    items.push({ text: 'Your assurance reached the level that makes launch risk minimal.', type: 'positive' });
   } else if (faction.safetyScore < 40) {
-    items.push({ text: 'Your safety practices were dangerously low.', type: 'negative' });
+    items.push({ text: 'Your assurance was dangerously low.', type: 'negative' });
+  }
+  if (state.log.some(entry => entry.includes('failure was contained'))) {
+    items.push({ text: 'A launch failed but was contained; the race continued at a cost.', type: 'neutral' });
   }
 
   // Soft-power analysis
@@ -379,7 +383,7 @@ function generateAnalysis(
   }
 
   // Global safety analysis
-  if (state.globalSafety >= VICTORY_THRESHOLDS.safeAgi.globalSafety) {
+  if (state.globalSafety >= BALANCE.risk.globalSafetyFloor) {
     items.push({ text: 'Global AI safety standards remained adequate.', type: 'positive' });
   } else {
     items.push({ text: 'Global AI safety was compromised.', type: 'negative' });

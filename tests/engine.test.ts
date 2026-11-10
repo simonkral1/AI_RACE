@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { resolveTurn, checkGovernmentVictory } from '../src/core/engine.js';
 import { createInitialState } from '../src/core/state.js';
 import { SAFETY_THRESHOLDS, ACTION_POINTS_PER_TURN, GOVERNMENT_VICTORY, MAX_TURN } from '../src/core/constants.js';
+import { makeGenerationComplete } from './helpers/launch.js';
 import { ActionChoice, GameState } from '../src/core/types.js';
 import { ensureCampaignState } from '../src/core/campaign.js';
 
@@ -349,62 +350,43 @@ describe('resolveTurn', () => {
       expect(state.log.some(l => l.includes('Unlock the AGI breakthrough first.'))).toBe(true);
     });
 
-    it('safe AGI deployment wins the game', () => {
+    it('a launch that holds wins the game, whatever the assurance', () => {
       const state = createInitialState();
-      const rng = seededRng(42);
       const factionId = 'us_lab_a';
-
-      state.factions[factionId].canDeployAgi = true;
-      state.factions[factionId].safetyScore = SAFETY_THRESHOLDS.faction + 10;
-
-      // Set ALL factions to high safety so globalSafety will be high after recomputation
-      for (const faction of Object.values(state.factions)) {
-        faction.safetyScore = SAFETY_THRESHOLDS.faction + 10;
-      }
-
-      const choices: Record<string, ActionChoice[]> = {
-        [factionId]: [
-          { actionId: 'deploy_agi', openness: 'open' },
-        ],
-      };
+      makeGenerationComplete(state, factionId, 40);
+      const choices: Record<string, ActionChoice[]> = { [factionId]: [{ actionId: 'deploy_agi', openness: 'open' }] };
 
       // The first action announces a public deployment window. Launch only
       // after two quarters have elapsed.
-      resolveTurn(state, choices, rng);
+      resolveTurn(state, choices, () => 0.99);
       expect(state.gameOver).toBe(false);
       expect(state.campaign?.factions[factionId].deployment?.launchTurn).toBe(state.turn + 2);
-      resolveTurn(state, {}, rng);
+      resolveTurn(state, {}, () => 0.99);
       expect(state.gameOver).toBe(false);
-      resolveTurn(state, choices, rng);
+      resolveTurn(state, choices, () => 0.99);
 
       expect(state.gameOver).toBe(true);
       expect(state.winnerId).toBe(factionId);
-      expect(state.log.some(l => l.includes('safe AGI'))).toBe(true);
+      expect(state.victoryType).toBe('safe_agi');
+      expect(state.log.some(l => l.includes('launched AGI') && l.includes('the system held'))).toBe(true);
     });
 
-    it('unsafe AGI deployment causes catastrophe', () => {
+    it('a catastrophic launch ends the game with no winner', () => {
       const state = createInitialState();
-      const rng = seededRng(42);
       const factionId = 'us_lab_a';
+      makeGenerationComplete(state, factionId, 20);
+      state.globalSafety = 20;
+      const choices: Record<string, ActionChoice[]> = { [factionId]: [{ actionId: 'deploy_agi', openness: 'open' }] };
 
-      state.factions[factionId].canDeployAgi = true;
-      state.factions[factionId].safetyScore = 20; // Below threshold
-      state.globalSafety = 20; // Below threshold
-
-      const choices: Record<string, ActionChoice[]> = {
-        [factionId]: [
-          { actionId: 'deploy_agi', openness: 'open' },
-        ],
-      };
-
-      resolveTurn(state, choices, rng);
+      resolveTurn(state, choices, () => 0);
       expect(state.gameOver).toBe(false);
-      resolveTurn(state, {}, rng);
-      resolveTurn(state, choices, rng);
+      resolveTurn(state, {}, () => 0);
+      resolveTurn(state, choices, () => 0);
 
       expect(state.gameOver).toBe(true);
       expect(state.winnerId).toBeUndefined();
-      expect(state.log.some(l => l.includes('catastrophe'))).toBe(true);
+      expect(state.lossType).toBe('catastrophe');
+      expect(state.log.some(l => l.includes('failed catastrophically'))).toBe(true);
     });
   });
 
@@ -531,10 +513,10 @@ describe('resolveTurn', () => {
       state.year = 2033;
       state.quarter = 4;
 
-      // Make all labs safe
+      // Make all labs safe. Labs sit at their final generation so milestone decay does not apply this quarter.
       for (const faction of Object.values(state.factions)) {
         if (faction.type === 'lab') {
-          faction.safetyScore = GOVERNMENT_VICTORY.allLabsSafeThreshold + 10;
+          makeGenerationComplete(state, faction.id, GOVERNMENT_VICTORY.allLabsSafeThreshold + 10);
         }
       }
 

@@ -93,7 +93,11 @@ export type ActionKind =
   | 'executive_order'    // US Gov
   | 'strategic_initiative'
   | 'investigate_safety'
-  | 'contain_incident';
+  | 'contain_incident'
+  // Deployment-window moves (R5)
+  | 'share_safety'
+  | 'injunction'
+  | 'sabotage';
 
 export interface ActionDefinition {
   id: string;
