@@ -9,7 +9,7 @@ import { TechNode } from '../core/types.js';
  * - Multiple viable rush strategies (capability rush, safety-first, ops fortress)
  * - Cross-branch synergies rewarded (safety + capability combos)
  * - "Verb Rule": 75%+ nodes transform gameplay, not just stat bumps
- * - Tier cost scaling: T1(8-12) → T2(16-22) → T3(30-42) → T4(55-75) → T5(90-120)
+ * - Tier cost scaling: T1(8-12) → T2(16-22) → T3(30-42) → T4(55-400) → T5(90-700)
  *   Early game: 1-2 techs/turn. Late game: multi-turn investment per tech.
  *
  * Core branches:
@@ -141,12 +141,12 @@ export const TECH_TREE: TechNode[] = [
     effects: [{ kind: 'capability', delta: 6 }, { kind: 'resource', key: 'influence', delta: 3 }],
   },
 
-  // --- Tier 4: Superhuman (cost 55-75) ---
+  // --- Tier 4: Superhuman commitments (core projects cost 180-400) ---
   {
     id: 'cap_superhuman_coder',
     name: 'Superhuman Coder',
     branch: 'capabilities',
-    cost: 60,
+    cost: 180,
     prereqs: ['cap_extended_reasoning', 'cap_world_models'],
     effects: [{ kind: 'capability', delta: 9 }],
   },
@@ -163,7 +163,7 @@ export const TECH_TREE: TechNode[] = [
     id: 'cap_agent_swarms',
     name: 'Agent Swarms',
     branch: 'capabilities',
-    cost: 55,
+    cost: 180,
     prereqs: ['cap_superhuman_coder', 'cap_reliable_agent'],
     effects: [{ kind: 'capability', delta: 8 }, { kind: 'resource', key: 'compute', delta: -5 }],
   },
@@ -171,17 +171,17 @@ export const TECH_TREE: TechNode[] = [
     id: 'cap_ai_researcher',
     name: 'AI Research Automation',
     branch: 'capabilities',
-    cost: 70,
+    cost: 280,
     prereqs: ['cap_agent_swarms'],
     effects: [{ kind: 'capability', delta: 10 }],
   },
 
-  // --- Tier 5: Endgame (cost 90-120) ---
+  // --- Tier 5: Endgame investment (400-700 RP) ---
   {
     id: 'cap_recursive_improvement',
     name: 'Recursive Self-Improvement',
     branch: 'capabilities',
-    cost: 95,
+    cost: 400,
     prereqs: ['cap_ai_researcher'],
     effects: [{ kind: 'capability', delta: 12 }],
   },
@@ -189,7 +189,7 @@ export const TECH_TREE: TechNode[] = [
     id: 'cap_agi_breakthrough',
     name: 'Superintelligence',
     branch: 'capabilities',
-    cost: 120,
+    cost: 700,
     prereqs: ['cap_recursive_improvement'],
     effects: [{ kind: 'capability', delta: 15 }, { kind: 'unlockAgi' }],
   },

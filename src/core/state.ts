@@ -2,6 +2,7 @@ import { FACTION_TEMPLATES } from '../data/factions.js';
 import { TURN_START_QUARTER, TURN_START_YEAR } from './constants.js';
 import { FactionState, GameState } from './types.js';
 import { computeGlobalSafety } from './stats.js';
+import { ensureCampaignState } from './campaign.js';
 
 export const createInitialState = (): GameState => {
   const factions: Record<string, FactionState> = {};
@@ -48,5 +49,6 @@ export const createInitialState = (): GameState => {
   };
 
   state.globalSafety = computeGlobalSafety(state);
+  ensureCampaignState(state);
   return state;
 };

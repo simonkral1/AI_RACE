@@ -339,7 +339,7 @@ export class ActionReviewModal {
         text-transform: uppercase;
         font-weight: 700;
         padding: 4px 8px;
-        border-radius: 2px;
+        border-radius: var(--radius-sm);
         border: 1px solid var(--line, #d6d2cb);
         color: #4f4c47;
         background: #fff;

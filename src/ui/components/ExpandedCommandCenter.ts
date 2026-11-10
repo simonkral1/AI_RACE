@@ -1,12 +1,19 @@
 import { div, span, el, button } from './base.js';
+import { icon as svgIcon } from '../icons.js';
+import { renderInlineMarkdown } from '../utils/markdownLite.js';
 import { renderMiniVictoryBars } from './VictoryTracker.js';
+import { renderCampaignPanel } from './CampaignPanel.js';
 import { calculateVictoryProgress } from '../../core/victoryConditions.js';
-import { EARLIEST_DECISIVE_TURN, VICTORY_SUSTAIN_TURNS } from '../../core/constants.js';
+import { EARLIEST_DECISIVE_TURN, SAFETY_THRESHOLDS, VICTORY_SUSTAIN_TURNS } from '../../core/constants.js';
+import { getObservedFaction } from '../../core/intelligence.js';
+import { getResearchMilestone } from '../../core/researchStrategy.js';
 import type {
   ActionDefinition,
+  ActionChoice,
   GameState,
   FactionState,
 } from '../../core/types.js';
+import type { AgreementKind } from '../../core/campaign.js';
 
 export interface ExpandedCommandCenterOptions {
   /** Current game state */
@@ -37,6 +44,10 @@ export interface ExpandedCommandCenterOptions {
   allowedActions?: ActionDefinition[];
   /** Unread inbound faction comms count */
   commsUnreadCount?: number;
+  playerOrders?: ActionChoice[];
+  planPending?: boolean;
+  planNote?: string;
+  busy?: boolean;
 }
 
 export interface StrategicSituation {
@@ -74,6 +85,12 @@ export interface ExpandedCommandCenterCallbacks {
   onStats: () => void;
   onHelp: () => void;
   onSuggestedAction?: (responseText: string) => void;
+  onDirectiveChange?: (text: string) => void;
+  onRetryDirective?: () => void;
+  onResearchGoal?: (techId: string) => void;
+  onAgreementOffer?: (targetId: string, kind: AgreementKind) => void;
+  onAgreementRespond?: (id: string, accept: boolean) => void;
+  onWithdrawDeployment?: () => void;
 }
 
 function createSectionHeader(title: string): HTMLElement {
@@ -104,10 +121,6 @@ function getAdvanceButtonText(
   if (gameOver) return 'Campaign Ended';
   return 'Advance Quarter';
 }
-
-const AGI_CAPABILITY_TRACK_MAX = 100;
-const SAFE_DEPLOY_SAFETY_TARGET = 80;
-const SAFE_DEPLOY_GLOBAL_TARGET = 70;
 
 const FACTION_RACE_COLORS: Record<string, string> = {
   us_lab_a: '#3f7f5f',
@@ -170,9 +183,9 @@ function getFactionRaceColor(faction: FactionState, isPlayer: boolean): string {
 
 function createAgiFrontierMap(state: GameState, playerFactionId: string): HTMLElement {
   const section = div({ className: 'command-center__agi-map' });
-  section.appendChild(createSectionHeader('AGI Frontier Map'));
+  section.appendChild(createSectionHeader('Research Frontier'));
 
-  const factions = Object.values(state.factions).sort((a, b) => b.capabilityScore - a.capabilityScore);
+  const factions = Object.values(state.factions);
   const playerFaction = state.factions[playerFactionId];
   if (!playerFaction || factions.length === 0) {
     section.appendChild(div({
@@ -182,31 +195,26 @@ function createAgiFrontierMap(state: GameState, playerFactionId: string): HTMLEl
     return section;
   }
 
-  const leader = factions[0];
-  const playerRank = factions.findIndex((f) => f.id === playerFactionId) + 1;
-  const leadGap = Math.max(0, Math.round(leader.capabilityScore - playerFaction.capabilityScore));
-  const statusLine = playerRank <= 1
-    ? `You are leading capability development at ${Math.round(playerFaction.capabilityScore)}.`
-    : `You are #${playerRank} and trail ${leader.name} by ${leadGap} capability.`;
+  const milestone = getResearchMilestone(playerFaction);
+  const statusLine = playerFaction.type === 'government'
+    ? `Governance objective: ${milestone.label}. ${milestone.index}/4 institutional milestones complete.`
+    : `Research milestone: ${milestone.label}. ${milestone.index}/4 deployment milestones complete.`;
   section.appendChild(div({
     className: 'command-center__agi-map-summary',
     text: statusLine,
   }));
 
   const milestoneStrip = div({ className: 'command-center__agi-milestones' });
-  const milestones = [
-    { label: 'Frontier Models', value: 25 },
-    { label: 'Agentic Systems', value: 50 },
-    { label: 'Deployment Window', value: 80 },
-    { label: 'AGI Threshold', value: 100 },
-  ];
-  for (const milestone of milestones) {
+  const milestones = playerFaction.type === 'government'
+    ? ['Evaluation authority', 'Incident reporting', 'Treaty verification', 'Safety backstop']
+    : ['Foundation model', 'Reliable agents', 'Automated AI research', 'Deployment-ready system'];
+  for (const [index, label] of milestones.entries()) {
     milestoneStrip.appendChild(div({
       className: 'command-center__agi-milestone',
-      attrs: { style: `left: ${milestone.value}%;` },
+      attrs: { style: `left: ${(index / (milestones.length - 1)) * 100}%;` },
       children: [
         span({ className: 'command-center__agi-milestone-tick', text: '|' }),
-        span({ className: 'command-center__agi-milestone-label', text: milestone.label }),
+        span({ className: 'command-center__agi-milestone-label', text: label }),
       ],
     }));
   }
@@ -215,7 +223,9 @@ function createAgiFrontierMap(state: GameState, playerFactionId: string): HTMLEl
   const raceList = div({ className: 'command-center__agi-race-list' });
   for (const raceFaction of factions) {
     const isPlayer = raceFaction.id === playerFactionId;
-    const progress = percentTowards(raceFaction.capabilityScore, AGI_CAPABILITY_TRACK_MAX);
+    const observed = isPlayer ? null : getObservedFaction(state, playerFactionId, raceFaction.id);
+    const raceMilestone = isPlayer ? getResearchMilestone(raceFaction) : null;
+    const progress = raceMilestone ? raceMilestone.progress * 100 : 0;
 
     const row = div({
       className: `command-center__agi-race-row${isPlayer ? ' command-center__agi-race-row--player' : ''}`,
@@ -233,10 +243,10 @@ function createAgiFrontierMap(state: GameState, playerFactionId: string): HTMLEl
         text: 'YOU',
       }));
     }
-    if (raceFaction.canDeployAgi) {
+    if (raceFaction.canDeployAgi && isPlayer) {
       label.appendChild(span({
         className: 'command-center__agi-race-breakthrough',
-        text: 'AGI UNLOCKED',
+        text: 'DEPLOYMENT READY',
       }));
     }
     row.appendChild(label);
@@ -247,15 +257,16 @@ function createAgiFrontierMap(state: GameState, playerFactionId: string): HTMLEl
       attrs: { style: `width: ${progress.toFixed(1)}%;` },
     }));
     track.appendChild(span({
-      className: `command-center__agi-race-marker${raceFaction.canDeployAgi ? ' command-center__agi-race-marker--breakthrough' : ''}`,
+      className: `command-center__agi-race-marker${raceMilestone?.progress === 1 ? ' command-center__agi-race-marker--breakthrough' : ''}`,
       attrs: { style: `left: ${progress.toFixed(1)}%;` },
-      text: '◆',
     }));
     row.appendChild(track);
 
     row.appendChild(span({
       className: 'command-center__agi-race-value',
-      text: String(Math.round(raceFaction.capabilityScore)),
+      text: isPlayer
+        ? `${raceMilestone?.index ?? 0}/4`
+        : `${raceFaction.type === 'government' ? 'Governance' : 'Research'}: ${observed?.researchTarget ?? 'Unknown goal'}`,
     }));
     raceList.appendChild(row);
   }
@@ -264,28 +275,28 @@ function createAgiFrontierMap(state: GameState, playerFactionId: string): HTMLEl
   const readiness = div({ className: 'command-center__agi-readiness' });
   const unlockProgress = playerFaction.canDeployAgi
     ? 100
-    : percentTowards(playerFaction.capabilityScore, AGI_CAPABILITY_TRACK_MAX);
+    : milestone.progress * 100;
   readiness.appendChild(createReadinessItem(
-    'AGI Unlock',
-    playerFaction.canDeployAgi ? 'Ready' : 'Locked',
+    'Deployment milestone',
+    `${milestone.index}/4`,
     unlockProgress,
-    playerFaction.canDeployAgi ? 'ready' : 'lagging',
+    milestone.progress >= 1 ? 'ready' : milestone.progress >= 0.5 ? 'tracking' : 'lagging',
   ));
 
-  const safetyProgress = percentTowards(playerFaction.safetyScore, SAFE_DEPLOY_SAFETY_TARGET);
+  const safetyProgress = percentTowards(playerFaction.safetyScore, SAFETY_THRESHOLDS.faction);
   readiness.appendChild(createReadinessItem(
-    `Safety >= ${SAFE_DEPLOY_SAFETY_TARGET}`,
-    `${Math.round(playerFaction.safetyScore)}/${SAFE_DEPLOY_SAFETY_TARGET}`,
+    `Safety >= ${SAFETY_THRESHOLDS.faction}`,
+    `${Math.round(playerFaction.safetyScore)}/${SAFETY_THRESHOLDS.faction}`,
     safetyProgress,
-    getReadinessStatus(playerFaction.safetyScore, SAFE_DEPLOY_SAFETY_TARGET),
+    getReadinessStatus(playerFaction.safetyScore, SAFETY_THRESHOLDS.faction),
   ));
 
-  const globalProgress = percentTowards(state.globalSafety, SAFE_DEPLOY_GLOBAL_TARGET);
+  const globalProgress = percentTowards(state.globalSafety, SAFETY_THRESHOLDS.global);
   readiness.appendChild(createReadinessItem(
-    `Global >= ${SAFE_DEPLOY_GLOBAL_TARGET}`,
-    `${Math.round(state.globalSafety)}/${SAFE_DEPLOY_GLOBAL_TARGET}`,
+    `Global >= ${SAFETY_THRESHOLDS.global}`,
+    `${Math.round(state.globalSafety)}/${SAFETY_THRESHOLDS.global}`,
     globalProgress,
-    getReadinessStatus(state.globalSafety, SAFE_DEPLOY_GLOBAL_TARGET),
+    getReadinessStatus(state.globalSafety, SAFETY_THRESHOLDS.global),
   ));
   section.appendChild(readiness);
 
@@ -440,7 +451,8 @@ function generateStrategicSituations(
 
 function createSituationsSection(
   situations: StrategicSituation[],
-  onSuggestedAction?: (text: string) => void
+  onSuggestedAction?: (text: string) => void,
+  busy = false,
 ): HTMLElement {
   const section = div({ className: 'command-center__situations' });
 
@@ -481,25 +493,6 @@ function createSituationsSection(
 
     card.appendChild(cardHeader);
     card.appendChild(cardDesc);
-
-    // Add response buttons
-    if (situation.potentialResponses.length > 0) {
-      const responses = div({ className: 'command-center__situation-responses' });
-      for (const response of situation.potentialResponses) {
-        const responseBtn = button({
-          className: 'command-center__response-btn',
-        });
-        const strongEl = el('strong', {});
-        strongEl.textContent = response.title;
-        responseBtn.appendChild(strongEl);
-        responseBtn.title = response.description;
-        responseBtn.addEventListener('click', () => {
-          onSuggestedAction?.(`${response.title}: ${response.description}`);
-        });
-        responses.appendChild(responseBtn);
-      }
-      card.appendChild(responses);
-    }
 
     list.appendChild(card);
   }
@@ -674,22 +667,13 @@ function createTurnReviewSection(
   return section;
 }
 
-const TARGET_REQUIRED_ACTION_IDS = new Set([
-  'espionage',
-  'subsidize',
-  'regulate',
-  'form_alliance',
-  'executive_order',
-  'strategic_initiative',
-]);
-
 function createDirectiveLockerPanel(
   lockedDirectives: string[],
-  allowedActions: ActionDefinition[],
   callbacks: ExpandedCommandCenterCallbacks,
+  busy = false,
 ): HTMLElement {
   const panel = div({ className: 'command-center__directive-locker' });
-  panel.appendChild(createSectionHeader('Locked Directives And Actions'));
+  panel.appendChild(createSectionHeader('Your Directives'));
 
   const lockedSection = div({ className: 'command-center__directive-group' });
   lockedSection.appendChild(div({
@@ -700,7 +684,7 @@ function createDirectiveLockerPanel(
   if (!lockedDirectives.length) {
     lockedSection.appendChild(div({
       className: 'command-center__directive-empty',
-      text: 'No directives locked. Confirm a directive, then type the next one.',
+      text: 'Write your intentions above. Include any targets, conditions, or trade-offs.',
     }));
   } else {
     const lockedList = div({ className: 'command-center__directive-locked-list' });
@@ -726,6 +710,7 @@ function createDirectiveLockerPanel(
         className: 'command-center__directive-locked-btn',
         text: 'Change',
       }) as HTMLButtonElement;
+      changeBtn.disabled = busy;
       changeBtn.addEventListener('click', () => callbacks.onEditLockedDirective?.(index));
       controls.appendChild(changeBtn);
 
@@ -733,6 +718,7 @@ function createDirectiveLockerPanel(
         className: 'command-center__directive-locked-btn command-center__directive-locked-btn--danger',
         text: 'Remove',
       }) as HTMLButtonElement;
+      removeBtn.disabled = busy;
       removeBtn.addEventListener('click', () => callbacks.onRemoveLockedDirective?.(index));
       controls.appendChild(removeBtn);
 
@@ -742,29 +728,6 @@ function createDirectiveLockerPanel(
     lockedSection.appendChild(lockedList);
   }
   panel.appendChild(lockedSection);
-
-  const availableSection = div({ className: 'command-center__directive-group' });
-  availableSection.appendChild(div({
-    className: 'command-center__directive-subtitle',
-    text: 'All Available Actions',
-  }));
-  if (!allowedActions.length) {
-    availableSection.appendChild(div({
-      className: 'command-center__directive-empty',
-      text: 'No actions available.',
-    }));
-  } else {
-    const availableList = div({ className: 'command-center__directive-available-list' });
-    for (const action of allowedActions) {
-      const requiresTarget = TARGET_REQUIRED_ACTION_IDS.has(action.id);
-      availableList.appendChild(span({
-        className: `command-center__directive-available-tag${requiresTarget ? ' command-center__directive-available-tag--targeted' : ''}`,
-        text: requiresTarget ? `${action.name} (targeted)` : action.name,
-      }));
-    }
-    availableSection.appendChild(availableList);
-  }
-  panel.appendChild(availableSection);
 
   return panel;
 }
@@ -865,6 +828,8 @@ function createFactionStats(faction: FactionState): HTMLElement {
 function createDirectiveInput(
   directiveText: string,
   onSubmit: (text: string) => void,
+  busy = false,
+  onChange?: (text: string) => void,
 ): HTMLElement {
   const section = div({ className: 'command-center__directive' });
 
@@ -876,18 +841,22 @@ function createDirectiveInput(
 
   const inputWrapper = div({ className: 'command-center__directive-wrapper' });
 
-  const input = el('input', {
+  const input = el('textarea', {
     className: 'command-center__directive-input',
-  }) as HTMLInputElement;
-  input.type = 'text';
-  input.placeholder = 'Write directive and confirm to lock it in...';
+  }) as HTMLTextAreaElement;
+  input.rows = 3;
+  input.setAttribute('aria-label', 'Your open-ended directive');
+  input.placeholder = 'What do you want to achieve this quarter? Include targets, priorities, and any conditions.';
   input.value = directiveText;
+  input.disabled = busy;
 
   const submitBtn = button({
     className: 'command-center__directive-submit',
   });
-  submitBtn.textContent = '\u27A4'; // ➤ arrow character
-  submitBtn.title = 'Submit directive';
+  submitBtn.textContent = 'Prepare';
+  submitBtn.title = 'Prepare directive';
+  submitBtn.setAttribute('aria-label', 'Prepare directive');
+  submitBtn.disabled = busy;
 
   const handleSubmit = () => {
     const text = input.value.trim();
@@ -898,8 +867,10 @@ function createDirectiveInput(
   };
 
   submitBtn.addEventListener('click', handleSubmit);
+  input.addEventListener('input', () => onChange?.(input.value));
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
       handleSubmit();
     }
   });
@@ -918,7 +889,8 @@ function createActionButton(
   onClick: () => void
 ): HTMLButtonElement {
   const btn = button({ className }) as HTMLButtonElement;
-  const iconSpan = span({ className: 'command-center__action-icon', text: icon });
+  const iconSpan = span({ className: 'command-center__action-icon' });
+  iconSpan.innerHTML = icon;
   btn.appendChild(iconSpan);
   btn.appendChild(document.createTextNode(` ${text}`));
   btn.addEventListener('click', onClick);
@@ -930,35 +902,39 @@ function createActionButtons(
   pendingEventCount: number,
   pendingActionReviewCount: number,
   commsUnreadCount: number,
-  callbacks: ExpandedCommandCenterCallbacks
+  callbacks: ExpandedCommandCenterCallbacks,
+  busy = false,
 ): HTMLElement {
   const row = div({ className: 'command-center__actions' });
 
   // Tech Tree button
   const techBtn = createActionButton(
-    '🔬',
+    svgIcon('flask'),
     'Tech Tree (T)',
     'command-center__action-btn command-center__action-btn--tech',
     callbacks.onOpenTechTree
   );
+  techBtn.disabled = busy;
   row.appendChild(techBtn);
 
   // Gamemaster button
   const gmBtn = createActionButton(
-    '🎲',
+    svgIcon('compass'),
     'Analyst',
     'command-center__action-btn command-center__action-btn--gamemaster',
     callbacks.onOpenGamemaster
   );
+  gmBtn.disabled = busy;
   row.appendChild(gmBtn);
 
   // Faction comms button
   const chatBtn = createActionButton(
-    '🛰',
+    svgIcon('satellite'),
     'Faction Comms',
     'command-center__action-btn command-center__action-btn--comms',
     callbacks.onOpenFactionChat
   );
+  chatBtn.disabled = busy;
   if (commsUnreadCount > 0) {
     const countSpan = span({
       className: 'command-center__comms-count',
@@ -973,7 +949,9 @@ function createActionButtons(
     const reviewBtn = button({
       className: 'command-center__action-btn command-center__action-btn--review',
     }) as HTMLButtonElement;
-    const iconSpan = span({ className: 'command-center__action-icon', text: '🧾' });
+    reviewBtn.disabled = busy;
+    const iconSpan = span({ className: 'command-center__action-icon' });
+    iconSpan.innerHTML = svgIcon('clipboard');
     const countSpan = span({
       className: 'command-center__event-count',
       text: String(pendingActionReviewCount),
@@ -990,7 +968,9 @@ function createActionButtons(
     const eventBtn = button({
       className: 'command-center__action-btn command-center__action-btn--event',
     }) as HTMLButtonElement;
-    const iconSpan = span({ className: 'command-center__action-icon', text: '⚡' });
+    eventBtn.disabled = busy;
+    const iconSpan = span({ className: 'command-center__action-icon' });
+    iconSpan.innerHTML = svgIcon('zap');
     const countSpan = span({
       className: 'command-center__event-count',
       text: String(pendingEventCount),
@@ -1021,7 +1001,7 @@ function createNarrativeTimeline(entries: string[]): HTMLElement {
   } else {
     for (const entry of visible) {
       const item = el('li', { className: 'command-center__narrative-item' });
-      item.textContent = entry;
+      item.innerHTML = renderInlineMarkdown(entry);
       list.appendChild(item);
     }
   }
@@ -1070,7 +1050,7 @@ export function renderExpandedCommandCenter(
 
   // Advance button inline in the turn bar
   const buttonText = getAdvanceButtonText(campaignStarted, hasPendingEvent, gameState.gameOver);
-  const isDisabled = !campaignStarted || gameState.gameOver;
+  const isDisabled = !campaignStarted || gameState.gameOver || Boolean(options.busy) || Boolean(options.planPending);
   const advanceBtn = el('button', {
     className: 'command-center__advance-btn',
   }) as HTMLButtonElement;
@@ -1079,6 +1059,9 @@ export function renderExpandedCommandCenter(
   turnBar.appendChild(advanceBtn);
 
   container.appendChild(turnBar);
+  container.appendChild(createDirectiveInput(
+    options.directiveText || '', callbacks.onDirectiveSubmit, options.busy, callbacks.onDirectiveChange,
+  ));
 
   // Main content area (2-column: situations + right sidebar)
   const mainContent = div({ className: 'command-center__main' });
@@ -1087,9 +1070,24 @@ export function renderExpandedCommandCenter(
   const leftCol = div({ className: 'command-center__left-col' });
   leftCol.appendChild(createDirectiveLockerPanel(
     options.lockedDirectives ?? [],
-    options.allowedActions ?? [],
     callbacks,
+    options.busy,
   ));
+  leftCol.appendChild(renderCampaignPanel({
+    state: gameState,
+    playerFactionId,
+    allowedActions: options.allowedActions,
+    playerOrders: options.playerOrders,
+    planPending: options.planPending,
+    planNote: options.planNote,
+    busy: options.busy,
+  }, {
+    onRetryDirective: callbacks.onRetryDirective,
+    onResearchGoal: callbacks.onResearchGoal,
+    onAgreementOffer: callbacks.onAgreementOffer,
+    onAgreementRespond: callbacks.onAgreementRespond,
+    onWithdrawDeployment: callbacks.onWithdrawDeployment,
+  }));
   leftCol.appendChild(createTurnReviewSection(
     options.actionDossier ?? [],
     options.pendingActionReviewCount ?? 0,
@@ -1098,7 +1096,7 @@ export function renderExpandedCommandCenter(
     callbacks.onOpenActionReview,
   ));
   leftCol.appendChild(createAgiFrontierMap(gameState, playerFactionId));
-  leftCol.appendChild(createSituationsSection(situations, callbacks.onSuggestedAction));
+  leftCol.appendChild(createSituationsSection(situations, callbacks.onSuggestedAction, options.busy));
   mainContent.appendChild(leftCol);
 
   // Right column: Stats + Victory (tighter)
@@ -1109,12 +1107,6 @@ export function renderExpandedCommandCenter(
 
   container.appendChild(mainContent);
 
-  // Directive input
-  container.appendChild(createDirectiveInput(
-    options.directiveText || '',
-    callbacks.onDirectiveSubmit,
-  ));
-
   // Action bar at bottom
   container.appendChild(createActionButtons(
     hasPendingEvent,
@@ -1122,6 +1114,7 @@ export function renderExpandedCommandCenter(
     options.pendingActionReviewCount ?? 0,
     options.commsUnreadCount ?? 0,
     callbacks,
+    options.busy,
   ));
 
   // Narrative timeline
@@ -1144,10 +1137,10 @@ export const EXPANDED_COMMAND_CENTER_STYLES = `
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 16px 32px;
+  padding: 16px 20px;
   border-bottom: 1px solid var(--line);
   flex-shrink: 0;
-  background: var(--panel, #fff);
+  background: transparent;
 }
 
 .command-center__turn-date {
@@ -1171,7 +1164,7 @@ export const EXPANDED_COMMAND_CENTER_STYLES = `
   padding: 10px 24px;
   background: var(--accent);
   border: none;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   color: white;
   font-size: 11px;
   font-weight: 600;
@@ -1192,32 +1185,35 @@ export const EXPANDED_COMMAND_CENTER_STYLES = `
   cursor: not-allowed;
 }
 
-/* Main Content Grid — situations take most space */
+/* Main content — the command center lives in a ~408px right rail, so its
+   sections stack in ONE scrollable column. Stats + victory (right-col)
+   render first as the at-a-glance dashboard; directives and situations
+   follow below. */
 .command-center__main {
-  display: grid;
-  grid-template-columns: 1fr 240px;
+  display: flex;
+  flex-direction: column;
   gap: 0;
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
 }
 
 .command-center__left-col {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  overflow-y: auto;
-  padding: 20px 32px;
+  padding: 20px;
   position: relative;
 }
 
 .command-center__right-col {
+  order: 0;
   display: flex;
   flex-direction: column;
   gap: 0;
-  border-left: 1px solid var(--line);
-  overflow-y: auto;
-  background: var(--bg-warm, #eae7e1);
+  border-bottom: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  flex-shrink: 0;
 }
 
 .command-center__directive-locker {
@@ -1262,7 +1258,12 @@ export const EXPANDED_COMMAND_CENTER_STYLES = `
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   margin-bottom: 4px;
+}
+
+.command-center__directive-locked-header > * {
+  white-space: nowrap;
 }
 
 .command-center__directive-locked-slot {
@@ -1758,7 +1759,7 @@ export const EXPANDED_COMMAND_CENTER_STYLES = `
 .command-center__situation-card {
   background: var(--panel, #fff);
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   padding: 20px 24px;
   transition: border-color 0.1s;
   position: relative;
@@ -1837,7 +1838,7 @@ export const EXPANDED_COMMAND_CENTER_STYLES = `
   font-weight: 500;
   background: var(--panel, #fff);
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   color: var(--text-2, #4a4a4a);
   cursor: pointer;
   transition: all 0.1s;
@@ -1869,7 +1870,7 @@ export const EXPANDED_COMMAND_CENTER_STYLES = `
   padding: 8px 10px;
   background: var(--panel, #fff);
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .command-center__stat-label {
@@ -2122,7 +2123,7 @@ export const EXPANDED_COMMAND_CENTER_STYLES = `
   flex: 1;
   gap: 0;
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   background: var(--panel, #fff);
 }
@@ -2252,15 +2253,6 @@ export const EXPANDED_COMMAND_CENTER_STYLES = `
 
 /* Responsive */
 @media (max-width: 768px) {
-  .command-center__main {
-    grid-template-columns: 1fr;
-  }
-
-  .command-center__right-col {
-    border-left: none;
-    border-top: 1px solid var(--line);
-  }
-
   .command-center__turn-date {
     font-size: 18px;
   }
@@ -2281,4 +2273,47 @@ export const EXPANDED_COMMAND_CENTER_STYLES = `
     grid-template-columns: 1fr;
   }
 }
+
+/* Keep the legacy command-center surfaces in the same dark glass language as
+   the campaign controls. These overrides are scoped to this component so the
+   global stylesheet remains the final application layer. */
+.command-center .command-center__actions,
+.command-center .command-center__directive,
+.command-center .command-center__footer {
+  background: var(--glass-bg, rgba(13, 20, 31, .86));
+  border-color: var(--glass-border, var(--line));
+}
+.command-center .command-center__turn-review,
+.command-center .command-center__directive-locker,
+.command-center .command-center__agi-map,
+.command-center .command-center__faction-stats,
+.command-center .command-center__victory,
+.command-center .command-center__situation-card,
+.command-center .command-center__review-log,
+.command-center .command-center__victory-detail,
+.command-center .command-center__dossier-card {
+  background: var(--glass-bg, rgba(13, 20, 31, .86));
+  border-color: var(--glass-border, var(--line));
+  color: var(--text, #e9f1fb);
+}
+.command-center .command-center__directive-wrapper {
+  background: rgba(7, 12, 20, .72);
+  border-color: var(--glass-border, var(--line));
+}
+.command-center .command-center__directive-input { color: var(--text, #e9f1fb); }
+.command-center .command-center__directive-locked-card,
+.command-center .command-center__directive-empty,
+.command-center .command-center__response-btn,
+.command-center .command-center__dossier-review-btn {
+  background: rgba(255, 255, 255, .045);
+  border-color: var(--glass-border, var(--line));
+  color: var(--text, #e9f1fb);
+}
+.command-center .command-center__action-btn:hover,
+.command-center .command-center__footer-btn:hover { background: rgba(255, 255, 255, .08); color: var(--text, #e9f1fb); }
+
+.panel--command-center .command-center__directive { display:flex; flex-direction:column; align-items:stretch; gap:8px; padding:14px 20px; flex-shrink:0; background:rgba(10,16,26,.88); border-bottom:1px solid var(--glass-border); }
+.panel--command-center .command-center__directive-wrapper { display:flex; align-items:stretch; gap:8px; width:100%; }
+.panel--command-center .command-center__directive-input { width:100%; min-height:84px; max-height:170px; height:auto; resize:vertical; padding:10px 12px; border-radius:8px !important; line-height:1.5; font-size:13px; font-family:var(--body); }
+.panel--command-center .command-center__directive-submit { width:auto; height:auto; padding:10px; border-radius:8px; align-self:stretch; font-size:11px; }
 `;

@@ -54,7 +54,7 @@ export const COMPACT_ACTIONS_PANEL_STYLES = `
   min-width: 320px;
   max-width: 320px;
   background: var(--panel);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line);
   display: flex;
   flex-direction: column;
@@ -93,7 +93,7 @@ export const COMPACT_ACTIONS_PANEL_STYLES = `
   padding: 14px 20px;
   background: var(--accent);
   border: none;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   color: white;
   font-size: 15px;
   font-weight: 600;
@@ -140,7 +140,7 @@ export const COMPACT_ACTIONS_PANEL_STYLES = `
   padding: 10px 12px;
   background: var(--panel-soft);
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   color: var(--ink);
   font-size: 14px;
   font-family: var(--font), sans-serif;
@@ -169,7 +169,7 @@ export const COMPACT_ACTIONS_PANEL_STYLES = `
   padding: 10px 12px;
   background: var(--panel-soft);
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   color: var(--ink);
   font-size: 14px;
   font-family: var(--font), sans-serif;
@@ -197,7 +197,7 @@ export const COMPACT_ACTIONS_PANEL_STYLES = `
   padding: 10px 14px;
   background: transparent;
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   color: var(--ink);
   font-size: 13px;
   font-weight: 500;
@@ -226,7 +226,7 @@ export const COMPACT_ACTIONS_PANEL_STYLES = `
   padding: 10px 14px;
   background: rgba(180, 76, 66, 0.1);
   border: 1px solid var(--danger);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   color: var(--danger);
   font-size: 13px;
   font-weight: 500;
@@ -256,7 +256,7 @@ export const COMPACT_ACTIONS_PANEL_STYLES = `
   padding: 0 6px;
   background: var(--danger);
   color: white;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   font-size: 11px;
   font-weight: 600;
 }
@@ -277,7 +277,7 @@ export const COMPACT_ACTIONS_PANEL_STYLES = `
   padding: 8px 12px;
   background: transparent;
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
   font-size: 12px;
   font-weight: 500;

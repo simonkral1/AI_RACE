@@ -1,6 +1,11 @@
 // Statistics Tracking - Track player performance across sessions
 
+import { FACTION_TEMPLATES } from '../data/factions.js';
+
 const STORAGE_KEY = 'agi_race_statistics';
+
+const factionDisplayName = (factionId: string): string =>
+  FACTION_TEMPLATES.find(f => f.id === factionId)?.name ?? factionId;
 
 export interface GameStatistics {
   gamesPlayed: number;
@@ -147,8 +152,8 @@ export const createStatisticsOverlay = (): HTMLElement => {
                 .sort((a, b) => b[1] - a[1])
                 .map(([faction, count]) => `
                   <div class="faction-stat">
-                    <span>${faction}</span>
-                    <span>${count} games</span>
+                    <span>${factionDisplayName(faction)}</span>
+                    <span>${count} ${count === 1 ? 'game' : 'games'}</span>
                   </div>
                 `).join('')}
             </div>

@@ -327,6 +327,13 @@ describe('Gamemaster AI', () => {
       });
     });
 
+    it('preserves a single focused directive without adding filler actions', async () => {
+      mockGmInterpretDirective.mockResolvedValueOnce(JSON.stringify({ orders: [{ actionId: 'build_compute', openness: 'open' }] }));
+      const result = await gamemaster.interpretDirectiveActions('Build one compute facility, and make no other new commitments.', state, 'us_lab_a', getAllowedActions(), getTargets(), 2);
+      expect(result.source).toBe('llm');
+      expect(result.orders).toEqual([{ actionId: 'build_compute', openness: 'open', targetFactionId: undefined }]);
+    });
+
     it('maps LLM target names to target ids', async () => {
       mockGmInterpretDirective.mockResolvedValueOnce(JSON.stringify({
         orders: [
@@ -410,6 +417,26 @@ describe('Gamemaster AI', () => {
 
       const prompt = mockGmSummary.mock.calls[0][0];
       expect(prompt).toContain('supply_shock');
+    });
+  });
+
+  describe('narrateTurnSummary', () => {
+    it('summarizes resolved logs without attributing outcomes to diceRoll', async () => {
+      _mockGmTurnSummary.mockResolvedValueOnce(
+        '{"answer":"The quarter closes with the logged actions shaping the next decision."}',
+      );
+
+      await gamemaster.narrateTurnSummary(
+        state,
+        'us_lab_a',
+        ['OpenBrain expanded compute.'],
+        ['Expand compute infrastructure'],
+        20,
+      );
+
+      const prompt = _mockGmTurnSummary.mock.calls[0][0];
+      expect(prompt).not.toMatch(/d20|die roll|variance|exceptional progress/i);
+      expect(prompt).toContain('OpenBrain expanded compute');
     });
   });
 

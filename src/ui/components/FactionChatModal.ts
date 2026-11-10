@@ -260,7 +260,7 @@ export const injectFactionChatModalStyles = (): void => {
       height: min(76vh, 680px);
       background: var(--panel, #fff);
       border: 1px solid var(--line);
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       box-shadow: 0 24px 64px rgba(0, 0, 0, 0.25);
       display: grid;
       grid-template-rows: auto 1fr auto;
@@ -290,7 +290,7 @@ export const injectFactionChatModalStyles = (): void => {
       min-width: 240px;
       padding: 7px 10px;
       border: 1px solid var(--line);
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       background: var(--panel, #fff);
       font-size: 12px;
       color: var(--ink);
@@ -301,7 +301,7 @@ export const injectFactionChatModalStyles = (): void => {
       height: 30px;
       border: 1px solid var(--line);
       background: var(--panel, #fff);
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       cursor: pointer;
       color: var(--muted);
       font-size: 18px;
@@ -348,7 +348,7 @@ export const injectFactionChatModalStyles = (): void => {
       padding: 9px 12px;
       font-size: 13px;
       line-height: 1.5;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       border: 1px solid var(--line);
       background: var(--panel, #fff);
       color: var(--ink);
@@ -373,7 +373,7 @@ export const injectFactionChatModalStyles = (): void => {
     .fchat-modal-input__field {
       border: 1px solid var(--line);
       border-right: none;
-      border-radius: 2px 0 0 2px;
+      border-radius: var(--radius-sm) 0 0 2px;
       padding: 9px 11px;
       font-size: 13px;
       color: var(--ink);

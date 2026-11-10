@@ -63,7 +63,7 @@ const INTRO_STEPS: IntroStep[] = [
       'Three private laboratories are close enough to the frontier to matter. Two governments have decided they cannot afford to watch from the sidelines.',
       'They do not share the same ambitions. They do not share the same constraints. Some will publish everything. Some will steal. Some will regulate. Some will simply move faster than caution allows.',
       'You will lead one of them. The others will pursue their own strategies — negotiating, defecting, spiking global risk if it serves their interests.',
-      'The campaign ends when someone deploys AGI. What happens after depends entirely on whether they were ready.',
+      'A deployment announcement opens a two-quarter window for rivals to respond. A safe launch can win the race; verified international agreements can also secure a government victory.',
     ],
   },
   {
@@ -71,9 +71,9 @@ const INTRO_STEPS: IntroStep[] = [
     label: 'YOUR ROLE',
     title: 'Director',
     lines: [
-      'Every quarter you issue a directive — a plain-language instruction to your faction. Research priorities, diplomatic overtures, espionage, public communications. Your words become policy.',
-      'Between directives, events will break: a whistleblower, a hardware embargo, a breakthrough at a rival lab. Each demands a choice.',
-      'You can ask your analyst for strategic counsel at any time. The Tech Tree shows what your researchers can unlock. The world map tracks every faction\'s position in real time.',
+      'Every quarter you issue a plain-language directive. Include your targets and priorities, prepare it, and review the expected effects before advancing. Revise your wording to change the plan. Your researchers pursue the goal you choose across quarters.',
+      'Between directives, events will break: a whistleblower, a hardware embargo, a rival breakthrough. Choices can return as investigations or obligations in later quarters. Compute and deployed products also carry operating costs.',
+      'You can ask your analyst for strategic counsel at any time. The Tech Tree shows what your researchers can unlock. The map shows public estimates and strategic assets. Inspections and intelligence reveal dated, verified information.',
       'One more thing, Director: the mission is not simply to win. It is to win in a way the world survives.',
     ],
   },
@@ -92,11 +92,11 @@ const INTRO_STEPS: IntroStep[] = [
 ];
 
 const FACTION_DESCRIPTIONS: Record<string, string> = {
-  us_lab_a: 'America\'s foremost safety-focused lab. Your open_research ability lets you publish breakthroughs that build global trust — but also accelerate rivals. Win by reaching AGI first with safety scores that silence every critic.',
-  us_lab_b: 'The aggressive American challenger: superior compute, deep capital reserves, and a move_fast philosophy that treats safety debt as a calculated risk. Sprint to capability dominance before anyone else reaches the threshold.',
-  cn_lab: 'China\'s state-backed AI collective, shielded from scrutiny and backed by unlimited infrastructure. Your state_resources ability bypasses capital constraints — but secrecy erodes soft power. Win by outbuilding everyone, quietly.',
-  us_gov: 'The American government holds more influence than any lab — but no research arm of its own. Your executive_order ability can regulate rivals into slow lanes or flood allies with subsidies. Your victory is a safely governed AGI transition, not a deployment.',
-  cn_gov: 'Beijing\'s central authority: patient, strategic, and willing to use every lever of state power. Your strategic_initiative converts geopolitical tensions into concrete advantages. Win by controlling the global AI order — and choosing who gets to deploy.',
+  us_lab_a: 'America\'s foremost safety-focused lab. Your Open Research doctrine lets you publish breakthroughs that build global trust — but also accelerate rivals. Win by reaching AGI first with safety scores that silence every critic.',
+  us_lab_b: 'The aggressive American challenger: superior compute, deep capital reserves, and a Move Fast philosophy that treats safety debt as a calculated risk. Sprint to capability dominance before anyone else reaches the threshold.',
+  cn_lab: 'China\'s state-backed AI collective, shielded from scrutiny and backed by unlimited infrastructure. Your State Resources pipeline bypasses capital constraints — but secrecy erodes soft power. Win by outbuilding everyone, quietly.',
+  us_gov: 'The American government holds more influence than any lab — and a public research and evaluation program. Your Executive Order power can regulate rivals into slow lanes or flood allies with subsidies. Your victory is a safely governed AGI transition, not a deployment.',
+  cn_gov: 'Beijing\'s central authority: patient, strategic, and willing to use every lever of state power. Your Strategic Initiative converts geopolitical tensions into concrete advantages. Win by controlling the global AI order — and choosing who gets to deploy.',
 };
 
 const STORAGE_KEY = 'agi_race_intro_seen';
@@ -352,6 +352,7 @@ export class IntroSequence {
       <div class="intro-stat">
         <span class="intro-stat__label">${b.label}</span>
         <div class="intro-stat__bar"><div class="intro-stat__fill" style="width:${b.value}%"></div></div>
+        <span class="intro-stat__value">${b.value}</span>
       </div>
     `).join('');
   }
@@ -364,7 +365,7 @@ export const INTRO_SEQUENCE_STYLES = `
 .intro-card {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   padding: 32px 36px 24px;
   width: min(620px, 92vw);
   max-height: 88vh;
@@ -382,7 +383,7 @@ export const INTRO_SEQUENCE_STYLES = `
 .intro-progress {
   height: 3px;
   background: var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 .intro-progress__bar {
@@ -461,7 +462,7 @@ export const INTRO_SEQUENCE_STYLES = `
   font-weight: 600;
   padding: 8px 18px;
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   transition: all 0.15s ease;
   background: var(--panel);
@@ -528,7 +529,7 @@ export const INTRO_SEQUENCE_STYLES = `
   font-size: 10px;
   padding: 1px 5px;
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--bg);
 }
 
@@ -541,7 +542,7 @@ export const INTRO_SEQUENCE_STYLES = `
 .intro-faction {
   padding: 14px 16px;
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--bg);
   cursor: pointer;
   transition: all 0.15s ease;
@@ -574,7 +575,7 @@ export const INTRO_SEQUENCE_STYLES = `
   font-size: 10px;
   letter-spacing: 0.1em;
   padding: 2px 6px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   font-weight: 600;
 }
 .intro-faction__type--lab {
@@ -610,22 +611,34 @@ export const INTRO_SEQUENCE_STYLES = `
   gap: 6px;
 }
 .intro-stat__label {
-  font-size: 11px;
+  font-size: 10px;
   color: var(--muted);
-  width: 52px;
+  width: 86px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.intro-stat__value {
+  font-size: 10px;
+  font-family: var(--mono, 'IBM Plex Mono', monospace);
+  color: var(--text-2, #555);
+  width: 22px;
+  text-align: right;
   flex-shrink: 0;
 }
 .intro-stat__bar {
   flex: 1;
   height: 4px;
   background: var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 .intro-stat__fill {
   height: 100%;
   background: var(--accent);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   transition: width 0.3s ease;
 }
 `;

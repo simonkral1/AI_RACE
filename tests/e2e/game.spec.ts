@@ -83,25 +83,26 @@ test.describe('AGI Race Game Flow', () => {
     expect(turnLabel).not.toBe('2026Q1');
   });
 
-  test('faction list shows all factions', async ({ page }) => {
+  test('world map shows all faction markers', async ({ page }) => {
     await startCampaignViaIntro(page);
 
-    const factionCards = page.locator('#factionList .faction-card, #factionList [data-faction-id]');
-    await expect(factionCards.count()).resolves.toBeGreaterThanOrEqual(4);
+    const markers = page.locator('.world-map__marker[data-faction-id]');
+    await expect(markers.count()).resolves.toBeGreaterThanOrEqual(4);
   });
 
-  test('can focus on different factions', async ({ page }) => {
+  test('clicking a faction marker opens its dossier', async ({ page }) => {
     await startCampaignViaIntro(page);
     // Wait for overlay to be hidden
     await page.locator('#startOverlay.is-hidden').waitFor({ state: 'attached', timeout: 5000 });
     await page.waitForTimeout(300);
 
-    const factionCards = page.locator('#factionList .faction-card, #factionList [data-faction-id]');
-    const secondFaction = factionCards.nth(1);
+    const markers = page.locator('.world-map__marker[data-faction-id]');
+    await markers.nth(1).locator('.world-map__marker-core').click();
 
-    await secondFaction.click();
+    const dossier = page.locator('.world-map__dossier');
+    await expect(dossier).toBeVisible();
 
-    // Faction stats panel should remain visible after focus change
+    // Faction stats panel should remain visible alongside the dossier
     const factionStats = page.locator('.command-center__faction-stats');
     await expect(factionStats).toBeVisible();
   });
@@ -163,20 +164,19 @@ test.describe('AGI Race Game Flow', () => {
     await expect(page.locator('.command-center__directive-locker')).not.toContainText('Current Interpreted Actions');
   });
 
-  test('natural-language directive is locked in on submit when LLM is disabled', async ({ page }) => {
+  test('locks the directive and surfaces interpretation failure before commitment', async ({ page }) => {
     await page.goto('/?autostart=1&no_llm=1');
-    await page.waitForTimeout(300);
-
-    await page.locator('.command-center__directive-input').fill('Build compute infrastructure this quarter.');
+    const directive = 'Build compute infrastructure this quarter.';
+    await page.locator('.command-center__directive-input').fill(directive);
     await page.locator('.command-center__directive-submit').click();
-    await page.waitForFunction(() => {
+    await expect.poll(async () => page.evaluate(() => {
       const payload = JSON.parse((window as any).render_game_to_text?.() || '{}');
-      return typeof payload.directiveInterpretation?.note === 'string'
-        && payload.directiveInterpretation.note.toLowerCase().includes('locked');
-    });
-
+      return payload.directiveInterpretation?.source;
+    })).toBe('error');
     const payload = await page.evaluate(() => JSON.parse((window as any).render_game_to_text?.() || '{}'));
-    expect(payload.directiveInterpretation.note.toLowerCase()).toContain('locked');
+    expect(payload.lockedDirectives).toContain(directive);
+    expect(payload.directiveInterpretation.note).toContain('[AI Error]');
+    expect(payload.turn).toBe(0);
   });
 
   test('natural-language directive preserves existing orders when interpretation fails on advance', async ({ page }) => {

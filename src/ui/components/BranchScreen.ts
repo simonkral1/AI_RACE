@@ -5,6 +5,7 @@ import { getUnifiedResearchPool } from '../../core/research.js';
 import { isTechAvailableForFaction } from '../../core/techAccess.js';
 import { TECH_TREE } from '../../data/techTree.js';
 import { getTabInfo, BRANCH_TABS } from './TechTreeTabs.js';
+import { icon as svgIcon } from '../icons.js';
 
 export interface BranchScreenCallbacks {
   onResearch: (techId: string) => void;
@@ -93,73 +94,35 @@ function renderTechNode(
   } else if (status === 'available') {
     statusIcon.innerHTML = `<span class="branch-node__dot"></span>`;
   } else {
-    statusIcon.innerHTML = `<span class="branch-node__lock">\uD83D\uDD12</span>`;
+    statusIcon.innerHTML = `<span class="branch-node__lock">${svgIcon('lock')}</span>`;
   }
 
-  // Node content
+  // Node content — the graph node stays compact: name + one status line.
+  // Effects, prerequisites, and the research button live in the detail panel.
   const content = div({ className: 'branch-node__content' });
 
-  // Title row
-  const titleRow = div({ className: 'branch-node__title-row' });
   const title = el('h4', {
     className: 'branch-node__title',
     text: tech.name,
   });
-  titleRow.appendChild(title);
+  content.appendChild(title);
 
-  // Effects list
-  const effectsList = div({ className: 'branch-node__effects' });
-  for (const effect of tech.effects) {
-    const effectEl = el('span', {
-      className: `branch-node__effect branch-node__effect--${effect.kind}`,
-      text: formatEffect(effect),
-    });
-    effectsList.appendChild(effectEl);
-  }
-
-  content.appendChild(titleRow);
-  content.appendChild(effectsList);
-
-  // Action area
-  const actionArea = div({ className: 'branch-node__action' });
-
+  let metaText: string;
   if (status === 'unlocked') {
-    const badge = el('span', {
-      className: 'branch-node__badge branch-node__badge--unlocked',
-      text: 'Researched',
-    });
-    actionArea.appendChild(badge);
+    metaText = 'Researched';
   } else if (status === 'available') {
-    const costLabel = el('span', {
-      className: 'branch-node__cost',
-      text: `${cost} RP`,
-    });
-
-    const researchBtn = button({
-      className: `branch-node__btn ${canAfford ? 'branch-node__btn--ready' : 'branch-node__btn--locked'}`,
-      text: canAfford ? 'Research' : 'Need RP',
-      onClick: (e) => {
-        e.stopPropagation();
-        if (canAfford) {
-          callbacks.onResearch(tech.id);
-        }
-      },
-    });
-
-    actionArea.appendChild(costLabel);
-    actionArea.appendChild(researchBtn);
+    metaText = canAfford ? `${cost} RP — ready` : `${cost} RP (have ${Math.floor(researchPool)})`;
   } else {
-    const prereqNames = getPrereqNames(tech);
-    const prereqLabel = el('span', {
-      className: 'branch-node__prereqs',
-      text: `Requires: ${prereqNames.join(', ')}`,
-    });
-    actionArea.appendChild(prereqLabel);
+    metaText = `${cost} RP — locked`;
   }
+  const meta = el('span', {
+    className: `branch-node__meta branch-node__meta--${status}`,
+    text: metaText,
+  });
+  content.appendChild(meta);
 
   node.appendChild(statusIcon);
   node.appendChild(content);
-  node.appendChild(actionArea);
 
   // Click handler for selection
   node.addEventListener('click', () => {
@@ -194,7 +157,7 @@ function renderTechDetail(
   if (!tech) {
     panel.innerHTML = `
       <div class="branch-detail__empty">
-        <div class="branch-detail__empty-icon">\uD83D\uDD2C</div>
+        <div class="branch-detail__empty-icon">${svgIcon('flask')}</div>
         <p>Select a technology to view details</p>
       </div>
     `;
@@ -211,10 +174,8 @@ function renderTechDetail(
   const header = div({ className: 'branch-detail__header' });
   header.style.setProperty('--branch-color', tabInfo?.color || '#666');
 
-  const headerIcon = el('span', {
-    className: 'branch-detail__icon',
-    text: tabInfo?.icon || '',
-  });
+  const headerIcon = el('span', { className: 'branch-detail__icon' });
+  headerIcon.innerHTML = tabInfo ? svgIcon(tabInfo.icon) : '';
 
   const headerTitle = el('h3', {
     className: 'branch-detail__title',
@@ -287,7 +248,7 @@ function renderTechDetail(
     costContent.innerHTML = '<span class="branch-detail__completed">Already researched</span>';
   } else {
     const requiredRP = cost;
-    const currentRP = researchPool;
+    const currentRP = Math.floor(researchPool);
     const progressPercent = requiredRP > 0 ? Math.min(100, Math.round((currentRP / requiredRP) * 100)) : 100;
 
     costContent.innerHTML = `
@@ -440,7 +401,7 @@ export function renderBranchScreen(
   if (branchTechs.length === 0) {
     const empty = div({ className: 'branch-screen__empty' });
     empty.innerHTML = `
-      <div class="branch-screen__empty-icon">🏛️</div>
+      <div class="branch-screen__empty-icon">${svgIcon('landmark')}</div>
       <div class="branch-screen__empty-text">No technologies available for this branch.</div>
     `;
     container.appendChild(empty);
@@ -462,7 +423,9 @@ export function renderBranchScreen(
 
   const header = div({ className: 'branch-screen__header' });
   const headerLeft = div({ className: 'branch-screen__header-left' });
-  headerLeft.appendChild(el('span', { className: 'branch-screen__icon', text: tabInfo?.icon || '' }));
+  const bsIcon = el('span', { className: 'branch-screen__icon' });
+  bsIcon.innerHTML = tabInfo ? svgIcon(tabInfo.icon) : '';
+  headerLeft.appendChild(bsIcon);
   headerLeft.appendChild(el('h2', { className: 'branch-screen__title', text: tabInfo?.name || branch }));
   headerLeft.appendChild(el('p', { className: 'branch-screen__desc', text: tabInfo?.description || '' }));
 

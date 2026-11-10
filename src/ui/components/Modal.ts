@@ -382,7 +382,7 @@ export const MODAL_STYLES = `
 .modal-card {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   max-height: 85vh;
   overflow: hidden;
   display: flex;
@@ -465,7 +465,7 @@ export const MODAL_STYLES = `
 .modal-close:focus {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 /* Modal Body */
@@ -485,7 +485,7 @@ export const MODAL_STYLES = `
 
 .modal-body::-webkit-scrollbar-thumb {
   background: var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .modal-body::-webkit-scrollbar-thumb:hover {

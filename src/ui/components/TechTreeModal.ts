@@ -294,7 +294,7 @@ export const TECH_TREE_MODAL_STYLES = `
 .tech-tree-modal {
   background: var(--panel, #ffffff);
   border: 1px solid var(--line, rgba(0, 0, 0, 0.08));
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   width: min(900px, 95vw);
   max-height: 90vh;
   overflow: hidden;
@@ -337,7 +337,7 @@ export const TECH_TREE_MODAL_STYLES = `
   color: var(--accent, #1a3a2a);
   background: var(--green-bg, rgba(26, 58, 42, 0.06));
   padding: 6px 12px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   display: inline-block;
   width: fit-content;
 }
@@ -352,7 +352,7 @@ export const TECH_TREE_MODAL_STYLES = `
   width: 36px;
   height: 36px;
   border: 1px solid var(--line, rgba(0, 0, 0, 0.08));
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-3, #7a7a7a);
   font-size: 24px;
@@ -395,7 +395,7 @@ export const TECH_TREE_MODAL_STYLES = `
   .tech-tree-modal {
     width: 98vw;
     max-height: 95vh;
-    border-radius: 2px;
+    border-radius: var(--radius-sm);
   }
 
   .tech-tree-modal__header {

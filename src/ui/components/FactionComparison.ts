@@ -71,7 +71,7 @@ function createComparisonRadarChart(
       cy,
       r,
       fill: 'none',
-      stroke: 'rgba(0, 0, 0, 0.06)',
+      stroke: 'var(--surface-hover)',
       'stroke-width': 1,
     });
     gridGroup.appendChild(circle);

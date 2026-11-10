@@ -88,7 +88,8 @@ describe('decideActionsHeuristic', () => {
   describe('government faction decisions', () => {
     it('regulates non-allied labs when global safety is low', () => {
       state.globalSafety = SAFETY_THRESHOLDS.global - 10;
-      // Set a non-allied lab (cn_lab) with high capability so us_gov targets it
+      // Domestic jurisdiction takes priority; the US government can regulate
+      // its own lab directly even when a rival is stronger.
       state.factions['cn_lab'].capabilityScore = 80;
       state.factions['us_lab_a'].capabilityScore = 20;
       state.factions['us_lab_b'].capabilityScore = 30;
@@ -96,7 +97,7 @@ describe('decideActionsHeuristic', () => {
       const choices = decideActionsHeuristic(state, 'us_gov', deterministicRng);
       const regulateAction = choices.find(c => c.actionId === 'regulate');
       expect(regulateAction).toBeDefined();
-      expect(regulateAction?.targetFactionId).toBe('cn_lab');
+      expect(regulateAction?.targetFactionId).toBe('us_lab_a');
     });
 
     it('does policy instead of regulating allied labs', () => {
@@ -106,10 +107,10 @@ describe('decideActionsHeuristic', () => {
       state.factions['cn_lab'].capabilityScore = 20;
 
       const choices = decideActionsHeuristic(state, 'us_gov', deterministicRng);
-      // Should not regulate allied lab, should do policy instead
+      // Regulation of a domestic lab is now a legal, meaningful action.
       const regulateAction = choices.find(c => c.actionId === 'regulate');
       if (regulateAction) {
-        expect(regulateAction.targetFactionId).not.toBe('us_lab_a');
+        expect(regulateAction.targetFactionId).toBe('us_lab_a');
       }
     });
 
@@ -186,8 +187,9 @@ describe('decideActionsHeuristic', () => {
 
       const choices = decideActionsHeuristic(state, 'us_gov', deterministicRng);
       const regulateAction = choices.find(c => c.actionId === 'regulate');
-      // cn_lab is not allied to us_gov and has highest capability
-      expect(regulateAction?.targetFactionId).toBe('cn_lab');
+      // The US government targets its covered domestic lab first because
+      // cross-border regulation requires an agreement or export leverage.
+      expect(regulateAction?.targetFactionId).toBe('us_lab_a');
     });
 
     it('CN gov subsidizes CN lab', () => {
@@ -218,7 +220,7 @@ describe('decideActionsHeuristic', () => {
       state.factions['us_lab_a'].resources = { capital: 0, compute: 0, cybersecurity: 0, influence: 0, trust: 0 };
       const choices = decideActionsHeuristic(state, 'us_lab_a', deterministicRng);
       expect(choices.length).toBeGreaterThan(0);
-      expect(choices.some(c => c.actionId === 'deploy_products')).toBe(true);
+      expect(choices.some(c => c.actionId === 'research_safety')).toBe(true);
     });
 
     it('handles no valid targets for regulation', () => {

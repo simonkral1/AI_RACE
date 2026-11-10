@@ -1,6 +1,50 @@
 # AGI Race Agent Handoff
 
-Last updated: 2026-06-11
+Last updated: 2026-09-07
+
+Update (2026-09-07): Open-ended directives and map navigation.
+  - Player quarter actions are entered only as freeform directives. The composer is
+    a pinned textarea; Prepare or Ctrl/Meta+Enter interprets up to two supported
+    actions. Enter inserts a newline. No action dropdown or preset map orders.
+  - `.campaign-panel__resolution-preview` contains read-only expected effects.
+    Revise the directive to change them; `.campaign-panel__retry` retries errors.
+    An empty directive executes no new player actions; ongoing commitments continue.
+  - Map dossiers offer Write directive to seed a contextual draft. Camera controls:
+    drag, wheel/pinch, arrows, +/−, and Reset (0/R). Geography projects into the width
+    beside the command rail, so China is visible; selecting a faction preserves view.
+  - `docs/GAME_MECHANICS.md` describes implemented rules and navigation.
+  - Browser coverage: `tests/e2e/campaign.spec.ts` and `map-navigation.spec.ts`.
+
+Update (2026-09-06): Campaign design implementation.
+  - Read `docs/GAME_DESIGN_IMPLEMENTATION.md` for the design-to-code map and test scope.
+  - Core commitments/economy/safety/diplomacy live in `src/core/campaign.ts`;
+    public observations and journal filtering live in `src/core/intelligence.ts`.
+  - `src/core/actionRules.ts` validates plans and drives card previews.
+  - Persistent research goals buy at most one prerequisite per quarter. Clearing or
+    completing the player's goal stops automatic purchases; narration is prose-only.
+  - Expanded events and persisted chains use `src/core/campaignEvents.ts`.
+  - Every lab ending requires an actual launch after a two-quarter announcement,
+    with canonical safety 85/75. Government regulatory deadline/thresholds: 32, 70/65.
+  - New UI: `.campaign-panel__order-card`, `.campaign-panel__research-select`,
+    `.campaign-panel__secondary` (collapsible), `.campaign-panel__agreements`.
+  - `npm run sim -- --turns 32 --seed 1 --runs 100` runs deterministic campaigns;
+    live agents require explicit `--live` in CLI simulations.
+
+Update (2026-07-05): Graphics overhaul (Pax Historia-inspired).
+  - All emojis removed from the UI. Icons come from `src/ui/icons.ts` (stroke SVG,
+    currentColor, `icon(name)` / `iconEl(name)`); outcome ids map via `OUTCOME_ICON`.
+    Do NOT add emojis to player-facing UI.
+  - One cohesive dark frosted-glass theme: modal/overlay cards remap to dark glass
+    in `tokens.css` (the old always-light "paper" overlay context is gone).
+    Glass tokens: `--glass-bg`, `--glass-border`, `--glass-blur`; radius scale is
+    4/8/12/16/20px.
+  - Layout: full-bleed map with a floating command rail
+    (`.panel--command-center`, 416px, absolute right). Map markers clamp left of
+    the rail (`RAIL_SAFE` in WorldMapCanvas.ts); right-side HUD cards
+    (dossier, world relations) sit at `right: 452px` on wide screens.
+  - Typography: Space Grotesk display face (`--display`) for headings/wordmark,
+    IBM Plex Sans body, IBM Plex Mono data; loaded via Google Fonts in index.html.
+  - The overhaul cascade layer lives at the END of styles.css — keep it last.
 
 Update (2026-06-11): UI overhaul on branch `ui-overhaul`.
   - Command center decluttered: removed vestigial Geopolitical Map section (duplicated canvas world map). Remaining sections: turn bar (advance button), directive locker + locked directives, turn review / action dossier, AGI frontier race, strategic situations, faction stats, victory progress, directive input, action bar (tech/analyst/comms/events), narrative timeline.
@@ -94,19 +138,18 @@ The old three-process workflow (adding `npm run llm-proxy`) is no longer needed 
 | `GM_TIMEOUT_MS` | `20000` | Per-call timeout; client falls back on expiry |
 | `GM_MAX_HISTORY_EVENTS` | `12` | Rolling context cap for GM session |
 
-## Test Status Snapshot
+## Test Status Snapshot (2026-07-04)
 
-- Browser E2E gameplay suites are aligned with current UI and passing:
-  - `tests/e2e/game.spec.ts` (18 passing)
-  - `tests/e2e/endgame.spec.ts` (8 passing)
-- Focused deterministic gameplay slices are currently the most reliable quick check during ongoing intro/directive flow changes:
-  - `npx playwright test tests/e2e/game.spec.ts -g "natural-language directive|action review does not auto-block" --reporter=list`
+- All gates green as of the 2026-07-04 UI/UX overhaul pass:
+  - `npm test -- --run` — 16 files, 337/337 passing
+  - `npx playwright test` — 34/34 passing (game.spec.ts + endgame.spec.ts)
+  - `npx tsc --noEmit` — clean
+  - `npm run build` — succeeds
+  - `npm run sim -- --turns 24 --seed 101` — completes with a winner
+- The two former `#factionList` e2e tests were rewritten for the map-based
+  faction UI (markers + dossier) after the left faction panel was removed.
 - Deterministic gameplay assertions:
   - `scripts/playtest_assert.mjs` uses `?autostart=1&no_llm=1` and current selectors.
-- Type-checking is a separate gate and currently fails:
-  - `npx tsc --noEmit`
-  - Current failures include `src/core/persistence.ts` and `src/ui/main.ts` type mismatches.
-- Unit/integration test suites outside E2E currently have known failures (see `progress.md` latest entries). Do not assume `npm test` is green.
 
 ## Continuous Browser Monitoring
 

@@ -1,4 +1,6 @@
 import type { GameState } from '../core/types.js';
+import { getObservedFaction, observedCapability } from '../core/intelligence.js';
+import { activeAgreements, bilateralTrust } from '../core/campaign.js';
 import { FACTION_TEMPLATES } from '../data/factions.js';
 import { callLlm, type LlmMessage } from './llmClient.js';
 import { extractJsonSnippet } from './llmParsing.js';
@@ -70,8 +72,8 @@ const buildNegotiationPrompt = (state: GameState, factionId: string): string => 
       id: f.id,
       name: f.name,
       type: f.type,
-      capabilityScore: round(f.capabilityScore),
-      safetyScore: round(f.safetyScore),
+      intel: getObservedFaction(state, factionId, f.id),
+      bilateralTrust: bilateralTrust(state, factionId, f.id),
       trust: round(f.resources.trust),
       influence: round(f.resources.influence),
       tensionWithYou: round(getPairTension(state, factionId, f.id)),
@@ -102,6 +104,7 @@ const buildNegotiationPrompt = (state: GameState, factionId: string): string => 
       influence: round(faction.resources.influence),
     },
     counterparts,
+    activeAgreements: activeAgreements(state, factionId),
   };
 
   return JSON.stringify(payload);
@@ -143,7 +146,7 @@ const fallbackExchange = (state: GameState, factionId: string): NegotiationExcha
     };
   }
 
-  const leader = [...others].sort((a, b) => b.capabilityScore - a.capabilityScore)[0];
+  const leader = [...others].sort((a, b) => observedCapability(state, factionId, b.id) - observedCapability(state, factionId, a.id))[0];
   return {
     turn: state.turn,
     fromFactionId: factionId,

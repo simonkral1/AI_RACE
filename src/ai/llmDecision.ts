@@ -5,8 +5,19 @@ import { FACTION_TEMPLATES } from '../data/factions.js';
 import { callLlm } from './llmClient.js';
 import { extractJsonSnippet } from './llmParsing.js';
 import { agentDecide } from './agentClient.js';
+import { getObservedFaction } from '../core/intelligence.js';
+import { activeAgreements, ensureCampaignState } from '../core/campaign.js';
+import { getActionIssue } from '../core/actionRules.js';
 
-const TARGET_REQUIRED = new Set(['espionage', 'subsidize', 'regulate']);
+const TARGET_REQUIRED = new Set([
+  'espionage',
+  'subsidize',
+  'regulate',
+  'form_alliance',
+  'executive_order',
+  'strategic_initiative',
+]);
+const TARGET_LAB_ONLY = new Set(['subsidize', 'regulate', 'executive_order', 'strategic_initiative']);
 const DEFAULT_GAMEMASTER_MODEL = 'google/gemini-3-flash';
 const DEFAULT_GAMEMASTER_TIMEOUT_MS = 20_000;
 
@@ -49,10 +60,7 @@ const buildPrompt = (
       id: f.id,
       name: f.name,
       type: f.type,
-      capabilityScore: formatNumber(f.capabilityScore),
-      safetyScore: formatNumber(f.safetyScore),
-      trust: formatNumber(f.resources.trust),
-      compute: formatNumber(f.resources.compute),
+      intelligence: getObservedFaction(state, factionId, f.id),
     }));
 
   const strategy = getFactionStrategy(factionId);
@@ -68,6 +76,7 @@ const buildPrompt = (
     constraints: {
       maxActions: ACTION_POINTS_PER_TURN,
       targetRequiredFor: Array.from(TARGET_REQUIRED),
+      targetMustBeLabFor: Array.from(TARGET_LAB_ONLY),
       deployAgiRule: 'Only choose deploy_agi if canDeployAgi is true and safety thresholds are met.',
     },
     actionReference: allowedActions.map((action) => ({
@@ -77,6 +86,8 @@ const buildPrompt = (
       requiresTarget: TARGET_REQUIRED.has(action.id),
       baseResearch: action.baseResearch,
       baseResourceDelta: action.baseResourceDelta,
+      scoreEffects: action.scoreEffects,
+      securityLevelDelta: action.securityLevelDelta,
       exposure: action.exposure,
     })),
     opennessEffects: OPENNESS_MULTIPLIERS,
@@ -103,9 +114,12 @@ const buildPrompt = (
     guidance: [
       'Choose 1-2 actions that best advance the objective.',
       'If an action requires a target, choose a valid target from otherFactions.',
+      'Subsidize, Regulate, Executive Order, and Strategic Initiative require a lab target.',
       'If unsure, prioritize safety when globalSafety is low.',
       'Secret actions increase exposure; high exposure can trigger detection penalties.',
     ],
+    commitments: ensureCampaignState(state).factions[factionId],
+    activeAgreements: activeAgreements(state, factionId),
     playerCommsContext: context?.playerCommsContext ?? null,
     roleBoundary:
       'You are the faction decision engine, not the Gamemaster. Produce action decisions only.',
@@ -114,13 +128,25 @@ const buildPrompt = (
   return `You are a strategy game AI.\n\n${JSON.stringify(payload)}`;
 };
 
-const normalizeChoices = (
+const isDeployAgiAvailable = (state: GameState, factionId: string): boolean => {
+  const faction = state.factions[factionId];
+  return Boolean(
+    faction?.type === 'lab'
+      && faction.canDeployAgi
+      && faction.safetyScore >= SAFETY_THRESHOLDS.faction
+      && state.globalSafety >= SAFETY_THRESHOLDS.global,
+  );
+};
+
+export const normalizeChoices = (
   raw: unknown,
   allowedActions: Set<string>,
   factionId: string,
   state: GameState,
 ): ActionChoice[] => {
   if (!raw || typeof raw !== 'object') return [];
+  const faction = state.factions[factionId];
+  if (!faction) return [];
   const obj = raw as { actions?: unknown };
   if (!Array.isArray(obj.actions)) return [];
 
@@ -130,11 +156,16 @@ const normalizeChoices = (
     const choice = item as { actionId?: unknown; openness?: unknown; targetFactionId?: unknown };
     const actionId = String(choice.actionId ?? '').trim();
     if (!allowedActions.has(actionId)) continue;
+    const action = ACTIONS.find((candidate) => candidate.id === actionId);
+    if (!action || action.id === 'form_alliance' || !action.allowedFor.includes(faction.type)) continue;
+    if (action.factionSpecific && action.factionSpecific !== factionId) continue;
+    if (actionId === 'deploy_agi' && !isDeployAgiAvailable(state, factionId)) continue;
     const openness = choice.openness === 'secret' ? 'secret' : 'open';
 
     let targetFactionId = typeof choice.targetFactionId === 'string' ? choice.targetFactionId.trim() : '';
     if (TARGET_REQUIRED.has(actionId)) {
-      if (!targetFactionId || targetFactionId === factionId || !state.factions[targetFactionId]) {
+      const target = targetFactionId ? state.factions[targetFactionId] : undefined;
+      if (!target || target.id === factionId || (TARGET_LAB_ONLY.has(actionId) && target.type !== 'lab')) {
         continue;
       }
     } else {
@@ -149,13 +180,10 @@ const normalizeChoices = (
   }
 
   const trimmed = normalized.slice(0, ACTION_POINTS_PER_TURN);
-  const faction = state.factions[factionId];
-  const fallback: ActionChoice =
-    faction?.type === 'government'
-      ? { actionId: 'policy', openness: 'open' }
-      : { actionId: 'research_capabilities', openness: 'open' };
+  const fallbackActionId = faction?.type === 'government' ? 'policy' : 'research_capabilities';
+  const fallback: ActionChoice = { actionId: fallbackActionId, openness: 'open' };
 
-  while (trimmed.length < ACTION_POINTS_PER_TURN) {
+  while (trimmed.length < ACTION_POINTS_PER_TURN && allowedActions.has(fallbackActionId)) {
     trimmed.push({ ...fallback });
   }
 
@@ -172,9 +200,12 @@ export const decideActionsWithLlm = async (
 
   // form_alliance is excluded: AI alliances form through the diplomatic
   // consent flow (propose_alliance intent), never unilaterally.
-  const allowed = ACTIONS.filter(
-    (action) => action.allowedFor.includes(faction.type) && action.id !== 'form_alliance',
-  );
+  const allowed = ACTIONS.filter((action) => {
+    if (!action.allowedFor.includes(faction.type) || action.id === 'form_alliance') return false;
+    if (action.factionSpecific && action.factionSpecific !== factionId) return false;
+    if (action.id === 'deploy_agi' && !isDeployAgiAvailable(state, factionId)) return false;
+    return true;
+  });
   const allowedSet = new Set(allowed.map((action) => action.id));
   const prompt = buildPrompt(state, factionId, allowed, context);
   const gamemasterModel = readGamemasterModel();

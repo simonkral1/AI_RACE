@@ -9,7 +9,7 @@
  * - LAB_DRAMA: Cybersecurity, leadership, mergers, whistleblowers
  */
 
-import type { BranchId, GameState, ResourceKey } from '../core/types.js';
+import type { BranchId, FactionType, GameState, ResourceKey } from '../core/types.js';
 
 export type EventCategory =
   | 'capability'
@@ -82,6 +82,8 @@ export type ExpandedEventDefinition = {
   category: EventCategory;
   weight: number;
   cooldown: number; // turns before this event can trigger again
+  /** Optional explicit audience. Category defaults are applied by the selector. */
+  allowedFactionTypes?: FactionType[];
   conditions?: EventCondition[];
   choices: EventChoice[];
 };
@@ -1424,30 +1426,32 @@ const LAB_DRAMA_EVENTS: ExpandedEventDefinition[] = [
     conditions: [{ kind: 'safetyDeficit', margin: 15 }],
     choices: [
       {
-        id: 'embrace_transparency',
-        label: 'Embrace transparency',
-        description: 'Acknowledge concerns and commit to improvements.',
+        id: 'audit',
+        label: 'Order an independent audit',
+        description: 'Give the claims a formal hearing before deciding what to disclose.',
         effects: [
-          { kind: 'score', target: 'faction', key: 'safetyScore', delta: 8 },
-          { kind: 'resource', target: 'faction', key: 'trust', delta: 5 },
-          { kind: 'score', target: 'faction', key: 'capabilityScore', delta: -4 },
+          { kind: 'score', target: 'faction', key: 'safetyScore', delta: 3 },
+          { kind: 'resource', target: 'faction', key: 'capital', delta: -5 },
+          { kind: 'stat', target: 'faction', key: 'opsec', delta: 2 },
         ],
       },
       {
-        id: 'discredit_claims',
-        label: 'Discredit the claims',
-        description: 'Challenge the accuracy of the allegations.',
+        id: 'disclose',
+        label: 'Disclose the concerns',
+        description: 'Publish the concerns and your response before the story breaks elsewhere.',
+        effects: [
+          { kind: 'resource', target: 'faction', key: 'trust', delta: 7 },
+          { kind: 'resource', target: 'faction', key: 'influence', delta: 3 },
+          { kind: 'score', target: 'faction', key: 'capabilityScore', delta: -3 },
+        ],
+      },
+      {
+        id: 'conceal',
+        label: 'Conceal the incident',
+        description: 'Contain the story and keep the development program on schedule.',
         effects: [
           { kind: 'resource', target: 'faction', key: 'trust', delta: -6 },
           { kind: 'resource', target: 'faction', key: 'capital', delta: -4 },
-        ],
-      },
-      {
-        id: 'quiet_settlement',
-        label: 'Quiet settlement',
-        description: 'Resolve the situation privately.',
-        effects: [
-          { kind: 'resource', target: 'faction', key: 'capital', delta: -10 },
           { kind: 'stat', target: 'faction', key: 'safetyCulture', delta: -3 },
         ],
       },
@@ -1805,8 +1809,16 @@ export const getEligibleEvents = (
   eventHistory: Array<{ eventId: string; turn: number }>,
 ): ExpandedEventDefinition[] => {
   return EXPANDED_EVENTS.filter((event) => {
+    const faction = state.factions[factionId];
+    if (!faction) return false;
     // Check cooldown
-    const lastOccurrence = eventHistory.find((h) => h.eventId === event.id);
+    // Histories are append-only; use the latest occurrence, not the first one.
+    const lastOccurrence = eventHistory
+      .filter((h) => h.eventId === event.id)
+      .reduce<{ eventId: string; turn: number } | undefined>(
+        (latest, occurrence) => (!latest || occurrence.turn > latest.turn ? occurrence : latest),
+        undefined,
+      );
     if (lastOccurrence && state.turn - lastOccurrence.turn < event.cooldown) {
       return false;
     }
@@ -1819,6 +1831,14 @@ export const getEligibleEvents = (
         }
       }
     }
+
+    // Lab-drama incidents are internal company stories. Government factions
+    // should receive geopolitical briefs instead of company-board events.
+    if (event.allowedFactionTypes && !event.allowedFactionTypes.includes(faction.type)) {
+      return false;
+    }
+    if (event.category === 'lab_drama' && faction.type !== 'lab') return false;
+    if (event.category === 'geopolitical' && faction.type !== 'government') return false;
 
     return true;
   });

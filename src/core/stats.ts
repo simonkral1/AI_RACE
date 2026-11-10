@@ -10,7 +10,7 @@ export const computeGlobalSafety = (state: GameState): number => {
     (sum, faction) => sum + faction.safetyScore * Math.max(10, faction.capabilityScore),
     0,
   );
-  return round1(weighted / totalWeight);
+  return round1(clamp(weighted / totalWeight + (state.globalSafetyModifier ?? 0), 0, 100));
 };
 
 export const applyResourceDelta = (faction: FactionState, delta: Partial<Record<ResourceKey, number>>): void => {
@@ -38,6 +38,8 @@ export const computeResearchGain = (
   branch: BranchId,
   base: number,
 ): number => {
+  // Penalties are signed costs, not a fresh research project with production bonuses.
+  if (base <= 0) return base;
   const r = faction.resources;
   switch (branch) {
     case 'capabilities':

@@ -21,20 +21,20 @@ export const ACTIONS: ActionDefinition[] = [
   },
   {
     id: 'build_compute',
-    name: 'Build Compute',
+    name: 'Build Owned Compute',
     kind: 'build_compute',
     allowedFor: ['lab'],
     baseResearch: {},
-    baseResourceDelta: { capital: -10, compute: 8 },
+    baseResourceDelta: { capital: -12 },
     exposure: 0,
   },
   {
     id: 'deploy_products',
-    name: 'Deploy Products',
+    name: 'Launch Revenue Product',
     kind: 'deploy_products',
     allowedFor: ['lab'],
     baseResearch: {},
-    baseResourceDelta: { capital: 12, trust: 2 },
+    baseResourceDelta: { capital: -8, trust: 2 },
     exposure: 0,
   },
   {
@@ -79,7 +79,7 @@ export const ACTIONS: ActionDefinition[] = [
     kind: 'regulate',
     allowedFor: ['government'],
     baseResearch: {},
-    baseResourceDelta: {},
+    baseResourceDelta: { influence: -2 },
     exposure: 0,
   },
   {
@@ -143,11 +143,11 @@ export const ACTIONS: ActionDefinition[] = [
   // Hardware Partnership - compute deals
   {
     id: 'hardware_partnership',
-    name: 'Hardware Partnership',
+    name: 'Lease Compute',
     kind: 'hardware_partnership',
     allowedFor: ['lab'],
     baseResearch: {},
-    baseResourceDelta: { compute: 12, capital: -6 },
+    baseResourceDelta: { capital: -4 },
     exposure: 0,
   },
 
@@ -237,7 +237,7 @@ export const ACTIONS: ActionDefinition[] = [
     allowedFor: ['lab'],
     factionSpecific: 'cn_lab',
     baseResearch: { capabilities: 10 },
-    baseResourceDelta: { compute: 15, cybersecurity: 8 },
+    baseResourceDelta: { capital: -4, compute: 10, cybersecurity: 4 },
     exposure: 0,
   },
 
@@ -263,5 +263,15 @@ export const ACTIONS: ActionDefinition[] = [
     baseResearch: { policy: 6 },
     baseResourceDelta: { capital: -10 },
     exposure: 0,
+  },
+  {
+    id: 'investigate_safety', name: 'Investigate Safety Warning', kind: 'investigate_safety',
+    allowedFor: ['lab', 'government'], baseResearch: { safety: 6 },
+    baseResourceDelta: { capital: -4 }, exposure: 0, scoreEffects: { safetyDelta: 5 },
+  },
+  {
+    id: 'contain_incident', name: 'Contain Incident', kind: 'contain_incident',
+    allowedFor: ['lab'], baseResearch: {}, baseResourceDelta: { capital: -6, trust: 3 },
+    exposure: 0, scoreEffects: { safetyDelta: 9, capabilityDelta: -2 },
   },
 ];

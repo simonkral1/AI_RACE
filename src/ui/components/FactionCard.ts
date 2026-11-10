@@ -559,7 +559,7 @@ export const FACTION_CARD_CSS = `
   justify-content: space-between;
   align-items: baseline;
   padding: 6px 10px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: rgba(0, 0, 0, 0.03);
 }
 
@@ -624,7 +624,7 @@ export const FACTION_CARD_CSS = `
   padding: 3px 8px;
   background: var(--accent);
   color: #0c130f;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   font-weight: 600;
 }
 

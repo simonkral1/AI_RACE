@@ -1,10 +1,6 @@
-import { applyResourceDelta, applyScoreDelta, applyStatDelta, computeGlobalSafety } from '../core/stats.js';
-import { unlockAvailableTechs } from '../core/tech.js';
-import { addUnifiedResearch, normalizeUnifiedResearch } from '../core/research.js';
-import { clamp } from '../core/utils.js';
 import { ActionChoice, BranchId, GameState, ResourceKey } from '../core/types.js';
+import { getObservedFaction } from '../core/intelligence.js';
 import { ACTIONS } from '../data/actions.js';
-import { TECH_TREE } from '../data/techTree.js';
 import { FACTION_TEMPLATES } from '../data/factions.js';
 import { callLlm, LlmMessage } from './llmClient.js';
 import { extractJsonSnippet } from './llmParsing.js';
@@ -61,11 +57,6 @@ type GmResult = {
 };
 
 const ACTION_NAME = new Map(ACTIONS.map((action) => [action.id, action.name]));
-const TECH_BY_ID = new Map(TECH_TREE.map((node) => [node.id, node]));
-const RESOURCE_KEYS = new Set<ResourceKey>(['compute', 'cybersecurity', 'capital', 'influence', 'trust']);
-const BRANCH_KEYS = new Set<BranchId>(['capabilities', 'safety', 'ops', 'hardPower', 'policy']);
-const STAT_KEYS = new Set(['safetyCulture', 'opsec', 'hardPower']);
-const SCORE_KEYS = new Set(['capabilityScore', 'safetyScore']);
 
 const formatNumber = (value: number): number => Math.round(value * 10) / 10;
 
@@ -159,11 +150,7 @@ export const generateDirective = async (
         id: other.id,
         name: other.name,
         type: other.type,
-        capabilityScore: formatNumber(other.capabilityScore),
-        safetyScore: formatNumber(other.safetyScore),
-        hardPower: formatNumber(other.hardPower),
-        trust: formatNumber(other.resources.trust),
-        influence: formatNumber(other.resources.influence),
+        intelligence: getObservedFaction(state, factionId, other.id),
       })),
     guidance: [
       'Be specific and actionable.',
@@ -290,75 +277,47 @@ export const applyNarrativeEffects = (state: GameState, result: GmResult): strin
   const logEntries: string[] = [];
   const effects = Array.isArray(result.effects) ? result.effects : [];
 
-  for (const faction of Object.values(state.factions)) {
-    normalizeUnifiedResearch(faction);
-  }
-
   for (const effect of effects) {
     if (!effect || typeof effect !== 'object') continue;
     switch (effect.kind) {
       case 'resource': {
         const faction = state.factions[effect.factionId];
         if (!faction) break;
-        if (!RESOURCE_KEYS.has(effect.key)) break;
-        const delta = clamp(effect.delta ?? 0, -12, 12);
-        if (!Number.isFinite(delta)) break;
-        applyResourceDelta(faction, { [effect.key]: delta });
         logEntries.push(
-          `${faction.name} ${delta >= 0 ? 'gained' : 'lost'} ${Math.abs(delta)} ${effect.key}.`,
+          `${faction.name} would ${effect.delta >= 0 ? 'gain' : 'lose'} ${Math.abs(effect.delta)} ${effect.key}: ${effect.reason ?? 'the directive changes resource pressure'}.`,
         );
         break;
       }
       case 'score': {
         const faction = state.factions[effect.factionId];
         if (!faction) break;
-        if (!SCORE_KEYS.has(effect.key)) break;
-        const delta = clamp(effect.delta ?? 0, -8, 8);
-        if (!Number.isFinite(delta)) break;
-        applyScoreDelta(faction, effect.key, delta);
         logEntries.push(
-          `${faction.name} ${effect.key === 'capabilityScore' ? 'capability' : 'safety'} ${
-            delta >= 0 ? 'improved' : 'declined'
-          } by ${Math.abs(delta)}.`,
+          `${faction.name} would ${effect.delta >= 0 ? 'improve' : 'decline'} ${effect.key} by ${Math.abs(effect.delta)}: ${effect.reason ?? 'the directive changes strategic momentum'}.`,
         );
         break;
       }
       case 'stat': {
         const faction = state.factions[effect.factionId];
         if (!faction) break;
-        if (!STAT_KEYS.has(effect.key)) break;
-        const delta = clamp(effect.delta ?? 0, -6, 6);
-        if (!Number.isFinite(delta)) break;
-        applyStatDelta(faction, effect.key, delta);
         logEntries.push(
-          `${faction.name} ${effect.key} ${delta >= 0 ? 'rose' : 'fell'} by ${Math.abs(delta)}.`,
+          `${faction.name} would see ${effect.key} ${effect.delta >= 0 ? 'rise' : 'fall'} by ${Math.abs(effect.delta)}: ${effect.reason ?? 'the directive changes operating conditions'}.`,
         );
         break;
       }
       case 'research': {
         const faction = state.factions[effect.factionId];
         if (!faction) break;
-        if (!BRANCH_KEYS.has(effect.branch)) break;
-        const delta = clamp(effect.delta ?? 0, -16, 16);
-        if (!Number.isFinite(delta)) break;
-        addUnifiedResearch(faction, delta);
         logEntries.push(
-          `${faction.name} research pool ${delta >= 0 ? 'advanced' : 'set back'} by ${Math.abs(
-            delta,
-          )} RP.`,
+          `${faction.name} would ${effect.delta >= 0 ? 'advance' : 'lose'} ${Math.abs(effect.delta)} RP in ${effect.branch}: ${effect.reason ?? 'the directive changes research momentum'}.`,
         );
         break;
       }
       case 'unlock': {
         const faction = state.factions[effect.factionId];
         if (!faction) break;
-        const node = TECH_BY_ID.get(effect.techId);
-        if (!node) break;
-        const prereqsMet = node.prereqs.every((id) => faction.unlockedTechs.has(id));
-        if (!prereqsMet) break;
-        if (faction.unlockedTechs.has(node.id)) break;
-        faction.unlockedTechs.add(node.id);
-        logEntries.push(`${faction.name} unlocked ${node.name}.`);
+        logEntries.push(
+          `${faction.name} would consider unlocking ${effect.techId}: ${effect.reason ?? 'the directive identifies a possible research milestone'}.`,
+        );
         break;
       }
       case 'log': {
@@ -369,16 +328,6 @@ export const applyNarrativeEffects = (state: GameState, result: GmResult): strin
         break;
     }
   }
-
-  for (const faction of Object.values(state.factions)) {
-    const unlocked = unlockAvailableTechs(faction);
-    for (const techId of unlocked) {
-      const node = TECH_BY_ID.get(techId);
-      logEntries.push(`${faction.name} unlocked ${node?.name ?? techId}.`);
-    }
-  }
-
-  state.globalSafety = computeGlobalSafety(state);
 
   if (result.summary) {
     logEntries.push(`Narrative: ${result.summary}`);

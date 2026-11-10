@@ -5,7 +5,7 @@
   gap: 12px;
   padding: 12px;
   background: var(--panel);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   max-height: 400px;
   overflow-y: auto;
 }
@@ -13,7 +13,7 @@
 .simple-tech__branch {
   background: var(--bg, #f4f1ec);
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   padding: 8px;
 }
 
@@ -23,7 +23,7 @@
   gap: 6px;
   padding: 6px 8px;
   background: color-mix(in srgb, var(--branch-color) 20%, transparent);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   margin-bottom: 8px;
   border-left: 3px solid var(--branch-color);
 }
@@ -53,9 +53,9 @@
 
 .simple-tech__node {
   padding: 8px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line);
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--surface-inset);
   transition: all 0.15s ease;
 }
 
@@ -100,7 +100,7 @@
   font-size: 11px;
   background: var(--accent);
   border: none;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   color: white;
   cursor: pointer;
   width: 100%;
@@ -114,7 +114,7 @@
 .simple-actions {
   padding: 12px;
   background: var(--panel);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .simple-actions__header {
@@ -138,8 +138,8 @@
   gap: 6px;
   margin-bottom: 16px;
   padding: 10px;
-  background: rgba(0, 0, 0, 0.04);
-  border-radius: 2px;
+  background: var(--surface-inset);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line);
 }
 
@@ -149,7 +149,7 @@
   gap: 8px;
   padding: 8px;
   background: var(--bg, #f4f1ec);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .simple-actions__slot-num {
@@ -193,7 +193,7 @@
   padding: 10px;
   background: var(--bg, #f4f1ec);
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   transition: all 0.15s ease;
 }
 
@@ -223,7 +223,7 @@
   padding: 6px 10px;
   background: var(--accent);
   border: none;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   color: white;
   font-size: 12px;
   cursor: pointer;
@@ -238,7 +238,7 @@
   padding: 6px;
   background: var(--panel-soft);
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   color: var(--ink);
   font-size: 11px;
 }
@@ -260,7 +260,7 @@
 
 .layout--simple .panel {
   background: var(--panel);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   padding: 12px;
 }
 
@@ -346,7 +346,7 @@
 .freeform-actions__situation {
   background: rgba(0, 0, 0, 0.15);
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   transition: all 0.2s ease;
 }
@@ -412,7 +412,7 @@
 .freeform-actions__response {
   background: rgba(0, 0, 0, 0.03);
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   padding: 10px 12px;
   text-align: left;
   cursor: pointer;
@@ -420,7 +420,7 @@
 }
 
 .freeform-actions__response:hover {
-  background: rgba(0, 0, 0, 0.06);
+  background: var(--surface-hover);
   border-color: var(--accent);
 }
 
@@ -454,9 +454,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--surface-inset);
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   padding: 8px 12px;
 }
 
@@ -505,8 +505,8 @@
   display: flex;
   gap: 4px;
   padding: 4px;
-  background: rgba(0, 0, 0, 0.04);
-  border-radius: 2px;
+  background: var(--surface-inset);
+  border-radius: var(--radius-sm);
   margin-bottom: 16px;
 }
 
@@ -515,7 +515,7 @@
   padding: 10px 16px;
   background: transparent;
   border: none;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
   font-size: 13px;
   font-weight: 500;
@@ -524,7 +524,7 @@
 }
 
 .main-tabs__tab:hover {
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--surface-inset);
   color: var(--ink);
 }
 
@@ -617,7 +617,7 @@ body.theme-light .theme-icon {
   gap: 8px;
   padding: 8px 12px;
   background: rgba(0, 0, 0, 0.1);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   margin-bottom: 8px;
 }
 
@@ -701,7 +701,7 @@ body.theme-light .main-screen .orders__label {
 .modal-card {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   max-height: 85vh;
   overflow: hidden;
   display: flex;
@@ -795,7 +795,7 @@ body.theme-light .main-screen .orders__label {
 .modal-close:focus {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 /* Modal Body */
@@ -815,7 +815,7 @@ body.theme-light .main-screen .orders__label {
 
 .modal-body::-webkit-scrollbar-thumb {
   background: var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .modal-body::-webkit-scrollbar-thumb:hover {
@@ -882,7 +882,7 @@ body.theme-light .main-screen .orders__label {
 
 .modal-footer .btn--ghost:hover {
   color: var(--ink);
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--surface-inset);
 }
 
 /* Light theme is default - modal overrides removed */
@@ -929,7 +929,7 @@ body.theme-light .main-screen .orders__label {
 }
 .command-center-container::-webkit-scrollbar-thumb {
   background: rgba(0, 0, 0, 0.1);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 .command-center-container::-webkit-scrollbar-thumb:hover {
   background: rgba(0, 0, 0, 0.2);
@@ -952,38 +952,71 @@ body.theme-light .main-screen .orders__label {
 }
 
 /* ================================================
-   TWO-COLUMN LAYOUT (World Map as Main)
-   world map | command center
-   (Left faction panel removed — rival intel lives on
-    the map: click any marker for its dossier.)
+   FULL-BLEED MAP + FLOATING COMMAND RAIL
+   The map fills the viewport below the topbar; the
+   command center floats over it as a frosted-glass
+   panel (graphics overhaul).
    ================================================ */
 
 .layout--two-col,
 .layout--three-col {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 408px;
-  gap: 0;
+  display: block;
+  position: relative;
   padding: 0;
   height: calc(100vh - 48px);
   overflow: hidden;
 }
 
+.layout--two-col .panel--map,
+.layout--three-col .panel--map {
+  position: absolute;
+  inset: 0;
+}
+
+.layout--two-col .panel--command-center,
+.layout--three-col .panel--command-center {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  width: 416px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-xl);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--shadow-shell-md);
+  overflow: hidden;
+  z-index: 5;
+}
+
 @media (max-width: 1280px) {
-  .layout--two-col,
-  .layout--three-col {
-    grid-template-columns: minmax(0, 1fr) 360px;
+  .layout--two-col .panel--command-center,
+  .layout--three-col .panel--command-center {
+    width: 372px;
   }
 }
 
 @media (max-width: 980px) {
   .layout--two-col,
   .layout--three-col {
-    grid-template-columns: 1fr;
     height: auto;
     overflow: visible;
   }
 
-  .panel--map {
+  .layout--two-col .panel--map,
+  .layout--three-col .panel--map {
+    position: relative;
     min-height: 420px;
+  }
+
+  .layout--two-col .panel--command-center,
+  .layout--three-col .panel--command-center {
+    position: relative;
+    top: auto;
+    right: auto;
+    bottom: auto;
+    width: auto;
+    margin: 12px;
   }
 }

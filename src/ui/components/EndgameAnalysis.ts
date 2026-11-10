@@ -8,6 +8,7 @@
  */
 
 import { GameState, FactionState } from '../../core/types.js';
+import { icon, OUTCOME_ICON } from '../icons.js';
 import {
   VictoryType,
   LossType,
@@ -48,57 +49,57 @@ const OUTCOME_TITLES: Record<string, { title: string; subtitle: string; icon: st
   safe_agi: {
     title: 'Victory: Safe AGI',
     subtitle: 'You successfully deployed safe artificial general intelligence!',
-    icon: '🧠',
+    icon: icon(OUTCOME_ICON.safe_agi),
   },
   dominant: {
     title: 'Victory: Technological Dominance',
     subtitle: 'Your faction achieved overwhelming technological superiority!',
-    icon: '👑',
+    icon: icon(OUTCOME_ICON.dominant),
   },
   public_trust: {
     title: 'Victory: Public Champion',
     subtitle: 'Through soft power and transparency, you won the hearts and minds of the public!',
-    icon: '🤝',
+    icon: icon(OUTCOME_ICON.public_trust),
   },
   regulatory: {
     title: 'Victory: Regulatory Success',
     subtitle: 'Your careful oversight kept AI development safe and controlled!',
-    icon: '📜',
+    icon: icon(OUTCOME_ICON.regulatory),
   },
   alliance: {
     title: 'Victory: Global Alliance',
     subtitle: 'You forged a powerful international coalition for AI safety!',
-    icon: '🌐',
+    icon: icon(OUTCOME_ICON.alliance),
   },
   control: {
     title: 'Victory: Total Control',
     subtitle: 'You established complete governmental control over AI development!',
-    icon: '🔒',
+    icon: icon(OUTCOME_ICON.control),
   },
   catastrophe: {
     title: 'Defeat: Global Catastrophe',
     subtitle: 'Unsafe AGI was deployed, bringing disaster to humanity.',
-    icon: '💥',
+    icon: icon(OUTCOME_ICON.catastrophe),
   },
   obsolescence: {
     title: 'Defeat: Obsolescence',
     subtitle: 'Your faction fell too far behind and became irrelevant.',
-    icon: '📉',
+    icon: icon(OUTCOME_ICON.obsolescence),
   },
   collapse: {
     title: 'Defeat: Public Collapse',
     subtitle: 'Loss of soft power destroyed your organization.',
-    icon: '🏚️',
+    icon: icon(OUTCOME_ICON.collapse),
   },
   coup: {
     title: 'Defeat: Government Overthrown',
     subtitle: 'AI labs grew too powerful and seized control.',
-    icon: '⚔️',
+    icon: icon(OUTCOME_ICON.coup),
   },
   stalemate: {
     title: 'Stalemate',
     subtitle: 'The AGI race ended without a clear victor.',
-    icon: '⏱️',
+    icon: icon(OUTCOME_ICON.stalemate),
   },
 };
 
@@ -137,7 +138,7 @@ export function renderEndgameAnalysis(
 
   const icon = createElement('div', {
     className: 'endgame-analysis__icon',
-    textContent: outcome.icon,
+    innerHTML: outcome.icon,
   });
 
   const titleContainer = createElement('div', { className: 'endgame-analysis__title-container' });
@@ -458,7 +459,7 @@ function renderTurningPoints(turningPoints: TurningPoint[]): HTMLElement {
 export const ENDGAME_ANALYSIS_STYLES = `
 .endgame-analysis {
   background: var(--panel-bg, #ffffff);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   padding: 24px;
   max-width: 800px;
   margin: 0 auto;
@@ -515,8 +516,8 @@ export const ENDGAME_ANALYSIS_STYLES = `
   align-items: center;
   gap: 8px;
   padding: 12px 16px;
-  background: rgba(0, 0, 0, 0.04);
-  border-radius: 2px;
+  background: var(--surface-inset);
+  border-radius: var(--radius-sm);
   margin-bottom: 24px;
 }
 
@@ -549,8 +550,8 @@ export const ENDGAME_ANALYSIS_STYLES = `
 }
 
 .endgame-analysis__stat-card {
-  background: rgba(0, 0, 0, 0.04);
-  border-radius: 2px;
+  background: var(--surface-inset);
+  border-radius: var(--radius-sm);
   padding: 12px;
   text-align: center;
 }
@@ -693,7 +694,7 @@ export const ENDGAME_ANALYSIS_STYLES = `
 
 .endgame-analysis__btn {
   padding: 12px 32px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
@@ -717,6 +718,6 @@ export const ENDGAME_ANALYSIS_STYLES = `
 }
 
 .endgame-analysis__btn--secondary:hover {
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--surface-inset);
 }
 `;

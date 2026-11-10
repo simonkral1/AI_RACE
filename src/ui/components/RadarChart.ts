@@ -97,7 +97,7 @@ export function renderMiniRadarChart(
     size = 80,
     fillColor = RADAR_COLORS.player.fill,
     strokeColor = RADAR_COLORS.player.stroke,
-    gridColor = 'rgba(0, 0, 0, 0.06)',
+    gridColor = 'var(--surface-hover)',
     showLabels = false,
   } = options;
 

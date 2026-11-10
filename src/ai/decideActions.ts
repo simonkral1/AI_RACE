@@ -1,75 +1,248 @@
 import { ACTIONS } from '../data/actions.js';
 import { FACTION_TEMPLATES } from '../data/factions.js';
-import { ACTION_POINTS_PER_TURN } from '../core/constants.js';
-import { ActionChoice, FactionState, GameState } from '../core/types.js';
+import { ACTION_POINTS_PER_TURN, SAFETY_THRESHOLDS } from '../core/constants.js';
+import { ensureCampaignState, homeGovernment } from '../core/campaign.js';
+import { getActionIssue } from '../core/actionRules.js';
+import { observedCapability } from '../core/intelligence.js';
+import { getResearchPerks, getDefaultResearchTarget } from '../core/researchStrategy.js';
+import { setResearchTarget } from '../core/tech.js';
+import { ActionChoice, ActionDefinition, FactionState, GameState, Openness } from '../core/types.js';
 import { decideActionsWithLlm, type DecisionContext } from './llmDecision.js';
+
+const ACTION_MAP = new Map(ACTIONS.map((action) => [action.id, action]));
+
+export interface DecisionDiagnostics {
+  rejectedActions: number;
+  rejectionReasons: Record<string, number>;
+}
+
+let decisionDiagnostics: DecisionDiagnostics = { rejectedActions: 0, rejectionReasons: {} };
+
+export const resetDecisionDiagnostics = (): void => {
+  decisionDiagnostics = { rejectedActions: 0, rejectionReasons: {} };
+};
+
+export const getDecisionDiagnostics = (): DecisionDiagnostics => ({ ...decisionDiagnostics });
+
+const recordRejection = (reason: string): void => {
+  decisionDiagnostics.rejectedActions += 1;
+  decisionDiagnostics.rejectionReasons[reason] = (decisionDiagnostics.rejectionReasons[reason] ?? 0) + 1;
+};
 
 const getStrategy = (factionId: string) => {
   const template = FACTION_TEMPLATES.find((item) => item.id === factionId);
-  if (!template) {
-    throw new Error(`Missing strategy for ${factionId}`);
-  }
+  if (!template) throw new Error(`Missing strategy for ${factionId}`);
   return template.strategy;
 };
 
-/**
- * Minimal fallback when LLM is unavailable - just basic research
- * This ensures the game doesn't break but encourages fixing LLM issues
- */
-const minimalFallback = (faction: FactionState): ActionChoice[] => {
-  const primary: ActionChoice =
-    faction.type === 'government'
-      ? { actionId: 'policy', openness: 'open' }
-      : { actionId: 'research_capabilities', openness: 'open' };
+const getOpenness = (preference: number, rng: () => number): Openness =>
+  rng() * 100 < preference ? 'open' : 'secret';
 
-  return [primary, primary];
+const labs = (state: GameState): FactionState[] =>
+  Object.values(state.factions).filter((faction) => faction.type === 'lab');
+
+const rivalLabs = (state: GameState, factionId: string): FactionState[] =>
+  labs(state).filter((lab) => lab.id !== factionId);
+
+const observedTopLab = (state: GameState, observerId: string, predicate?: (lab: FactionState) => boolean): FactionState | undefined =>
+  rivalLabs(state, observerId)
+    .filter((lab) => !predicate || predicate(lab))
+    .sort((a, b) => observedCapability(state, observerId, b.id) - observedCapability(state, observerId, a.id))[0];
+
+const localLabs = (state: GameState, governmentId: string): FactionState[] =>
+  labs(state).filter((lab) => homeGovernment(lab.id) === governmentId);
+
+const action = (actionId: string, openness: Openness = 'open', targetFactionId?: string): ActionChoice => ({
+  actionId,
+  openness,
+  ...(targetFactionId ? { targetFactionId } : {}),
+});
+
+const campaignFor = (state: GameState, factionId: string) => ensureCampaignState(state).factions[factionId];
+
+const safetyDebt = (state: GameState, faction: FactionState): number =>
+  campaignFor(state, faction.id).safety.debt;
+
+const hasSafetyPressure = (state: GameState, faction: FactionState): boolean => {
+  if (faction.type !== 'lab') return false;
+  const campaign = campaignFor(state, faction.id);
+  return campaign.safety.stage !== 'stable'
+    || safetyDebt(state, faction) >= 15
+    || faction.capabilityScore - faction.safetyScore >= 12;
 };
 
-const ensureActionSlots = (faction: FactionState, choices: ActionChoice[]): ActionChoice[] => {
-  const normalized = choices.slice(0, ACTION_POINTS_PER_TURN);
-  const fallback: ActionChoice =
-    faction.type === 'government'
-      ? { actionId: 'policy', openness: 'open' }
-      : { actionId: 'research_capabilities', openness: 'open' };
+const canAfford = (faction: FactionState, definition: ActionDefinition, reserved: Record<string, number>): boolean =>
+  Object.entries(definition.baseResourceDelta).every(([key, delta]) =>
+    delta === undefined || delta >= 0 || faction.resources[key as keyof typeof faction.resources] + (reserved[key] ?? 0) >= -delta,
+  );
 
-  while (normalized.length < ACTION_POINTS_PER_TURN) {
-    normalized.push({ ...fallback });
+const reserveCosts = (definition: ActionDefinition, reserved: Record<string, number>): void => {
+  for (const [key, delta] of Object.entries(definition.baseResourceDelta)) {
+    if (delta !== undefined && delta < 0) reserved[key] = (reserved[key] ?? 0) + delta;
+  }
+};
+
+const fallbackFor = (faction: FactionState): ActionChoice =>
+  faction.type === 'government' ? action('policy') : action('research_capabilities');
+
+/**
+ * Validate the complete two-action plan against shared capital/resources and
+ * per-turn campaign limits. Invalid LLM output and heuristic edge cases are
+ * replaced with a legal research/policy action.
+ */
+const normalizeChoices = (state: GameState, faction: FactionState, choices: ActionChoice[]): ActionChoice[] => {
+  const campaign = campaignFor(state, faction.id);
+  const reserved: Record<string, number> = {};
+  const accepted: ActionChoice[] = [];
+  const acceptedIds = new Set<string>();
+
+  for (const proposed of choices.slice(0, ACTION_POINTS_PER_TURN)) {
+    const definition = ACTION_MAP.get(proposed.actionId);
+    if (!definition || acceptedIds.has(proposed.actionId) && definition.factionSpecific) {
+      recordRejection(!definition ? 'unknown_action' : 'duplicate_special');
+      continue;
+    }
+    const candidate = { ...proposed };
+    // Decisions are prepared for the upcoming resolution window; validate
+    // cooldowns and agreement coverage one turn ahead.
+    const issue = getActionIssue(state, faction.id, candidate, state.turn + 1);
+    if (issue || !canAfford(faction, definition, reserved)) {
+      recordRejection(issue ? 'action_issue' : 'shared_cost');
+      continue;
+    }
+    if (candidate.actionId === 'deploy_products' && (campaign.products + accepted.filter((c) => c.actionId === 'deploy_products').length >= 3 || acceptedIds.has('deploy_products'))) {
+      recordRejection('product_limit');
+      continue;
+    }
+    if (candidate.actionId === 'build_compute' && campaign.projects.length + accepted.filter((c) => c.actionId === 'build_compute').length >= 2) {
+      recordRejection('project_limit');
+      continue;
+    }
+    if (candidate.actionId === 'hardware_partnership' && campaign.leases.length + accepted.filter((c) => c.actionId === 'hardware_partnership').length >= 2) {
+      recordRejection('lease_limit');
+      continue;
+    }
+    accepted.push(candidate);
+    acceptedIds.add(candidate.actionId);
+    reserveCosts(definition, reserved);
+    if (candidate.actionId === 'deploy_agi') return accepted;
   }
 
-  return normalized;
+  const fallbacks = [fallbackFor(faction), action(faction.type === 'government' ? 'counterintel' : 'research_safety')];
+  for (const candidate of fallbacks) {
+    if (accepted.length >= ACTION_POINTS_PER_TURN) break;
+    const definition = ACTION_MAP.get(candidate.actionId);
+    if (!definition || getActionIssue(state, faction.id, candidate) || !canAfford(faction, definition, reserved)) continue;
+    accepted.push(candidate);
+    reserveCosts(definition, reserved);
+  }
+  while (accepted.length < ACTION_POINTS_PER_TURN) accepted.push(fallbackFor(faction));
+  return accepted;
 };
 
-/**
- * Decide actions for an AI faction using LLM only.
- * The heuristic system has been removed in favor of consistent LLM behavior
- * that matches the narrator/gamemaster personality.
- */
+const chooseLabResearch = (state: GameState, faction: FactionState, strategy: ReturnType<typeof getStrategy>): ActionChoice => {
+  const campaign = campaignFor(state, faction.id);
+  const deficit = safetyDebt(state, faction);
+  const safetyDue = hasSafetyPressure(state, faction);
+  // Give each lab a stable research identity on first planning.  This only
+  // fills the optional default; a player or engine-provided doctrine remains
+  // authoritative and is never overwritten.
+  if (!faction.researchDoctrine) {
+    faction.researchDoctrine = faction.id === 'us_lab_a'
+      ? 'reasoning'
+      : faction.id === 'us_lab_b'
+        ? 'agents'
+        : 'scaling';
+  }
+  // DeepCent's state-infrastructure identity is a capability race with
+  // periodic controls, rather than an all-safety institutional path.
+  const target = faction.researchTarget ?? (faction.id === 'cn_lab' ? 'cap_agi_breakthrough' : getDefaultResearchTarget(faction));
+  if (target && !faction.researchTarget) setResearchTarget(faction, target);
+
+  // Safe AGI is the only condition that permits announcing the deployment
+  // window. announceDeployment itself schedules launch two turns later.
+  if (faction.canDeployAgi && faction.safetyScore >= SAFETY_THRESHOLDS.faction && state.globalSafety >= SAFETY_THRESHOLDS.global && deficit < 25) {
+    return action('deploy_agi', 'open');
+  }
+  if (campaign.safety.stage === 'crisis' && faction.resources.capital >= 6) return action('contain_incident', 'open');
+  if ((campaign.safety.stage === 'warning' || campaign.safety.stage === 'incident') && faction.resources.capital >= 4) return action('investigate_safety', 'open');
+  if (deficit >= 25) return action('safety_pause', 'open');
+  if (state.turn === 0 && faction.safetyScore < 70 && strategy.safetyFocus > strategy.riskTolerance) return action('research_safety', 'open');
+  if (faction.id === 'cn_lab' && faction.safetyScore < 75 && state.turn > 0 && state.turn % 3 === 0) return action('research_safety', 'open');
+  if (safetyDue || (state.turn > 0 && state.turn % 5 === 0 && faction.safetyScore < 85)) return action('research_safety', getOpenness(strategy.opennessPreference, () => 0.25));
+  return action('research_capabilities', getOpenness(strategy.opennessPreference, () => 0.25));
+};
+
+const chooseLabSecondary = (state: GameState, faction: FactionState, strategy: ReturnType<typeof getStrategy>, rng: () => number): ActionChoice => {
+  const campaign = campaignFor(state, faction.id);
+  const lowRunway = campaign.netIncome < 0 && campaign.runway !== null && campaign.runway <= 3;
+  const productReady = (campaign.cooldowns.deploy_products ?? -1) <= state.turn + 1;
+  if (faction.resources.capital < 30 || lowRunway) {
+    if (campaign.products < 3 && faction.resources.capital >= 8 && productReady) return action('deploy_products', 'open');
+    if (faction.id === 'cn_lab' && faction.resources.capital >= 4) return action('state_resources', 'secret');
+  }
+  if (faction.id === 'us_lab_b' && campaign.products < 2 && faction.resources.capital >= 8 && productReady && state.turn >= 4) return action('deploy_products', 'open');
+  if (faction.resources.compute < 50 && campaign.projects.length < 2 && faction.resources.capital >= 12) return action('build_compute', 'open');
+  if (faction.resources.compute < 70 && campaign.leases.length < 2 && faction.resources.capital >= 4) return action('hardware_partnership', getOpenness(strategy.opennessPreference, rng));
+  if (faction.id === 'cn_lab' && faction.resources.compute < 82 && faction.resources.capital >= 4 && (campaign.cooldowns.state_resources ?? -1) <= state.turn) return action('state_resources', 'secret');
+  if (faction.opsec < 45 && faction.resources.capital >= 5) return action('defensive_measures', 'open');
+  if (faction.safetyScore < 75) return action('publish_research', 'open');
+  if (faction.id === 'us_lab_a' && faction.resources.trust < 78 && (campaign.cooldowns.open_research ?? -1) <= state.turn) return action('open_research', 'open');
+  if (faction.id === 'us_lab_b' && strategy.riskTolerance > 50 && faction.resources.compute > 70 && (campaign.cooldowns.move_fast ?? -1) <= state.turn && rng() < 0.25) return action('move_fast', 'secret');
+  return action('policy', 'open');
+};
+
+const chooseGovernmentActions = (state: GameState, faction: FactionState, rng: () => number): ActionChoice[] => {
+  const strategy = getStrategy(faction.id);
+  const local = localLabs(state, faction.id);
+  const campaign = campaignFor(state, faction.id);
+  const uncovered = local.find((lab) => (campaign.regulatoryCoverage[lab.id] ?? -1) < state.turn);
+  const external = observedTopLab(state, faction.id, (lab) => homeGovernment(lab.id) !== faction.id);
+  const topLegal = [uncovered, external].find((target) => target && getActionIssue(state, faction.id, action('regulate', 'open', target.id), state.turn + 1) === null);
+  const choices: ActionChoice[] = [];
+
+  if (faction.resources.capital < 30) choices.push(action('policy', 'open'));
+  else if (topLegal && (state.globalSafety < SAFETY_THRESHOLDS.global || !uncovered)) choices.push(action('regulate', 'open', topLegal.id));
+  else if (faction.resources.capital >= 8 && local.length > 0) {
+    const target = [...local].sort((a, b) => observedCapability(state, faction.id, a.id) - observedCapability(state, faction.id, b.id))[0];
+    choices.push(action('subsidize', 'open', target.id));
+  }
+  else choices.push(action('policy', 'open'));
+
+  if (state.globalSafety < SAFETY_THRESHOLDS.global && faction.id === 'us_gov' && external && (campaign.cooldowns.executive_order ?? -1) <= state.turn) {
+    const choice = action('executive_order', 'open', external.id);
+    if (!getActionIssue(state, faction.id, choice, state.turn + 1)) choices.push(choice);
+  } else if (faction.resources.capital < 35) choices.push(action('secure_funding', 'open'));
+  else if (strategy.espionageFocus > 35 && external) choices.push(action('espionage', 'secret', external.id));
+  else choices.push(action('research_safety', 'open'));
+
+  if (faction.id === 'cn_gov' && local.length > 0 && faction.resources.capital >= 10 && rng() < 0.3) {
+    choices[1] = action('strategic_initiative', 'open', local[0].id);
+  }
+  return choices;
+};
+
+/** Deterministic, campaign-aware fallback planner. */
+export const decideActionsHeuristic = (state: GameState, factionId: string, rng: () => number): ActionChoice[] => {
+  const faction = state.factions[factionId];
+  if (!faction) return [];
+  const strategy = getStrategy(factionId);
+  const raw = faction.type === 'lab'
+    ? [chooseLabResearch(state, faction, strategy), chooseLabSecondary(state, faction, strategy, rng)]
+    : chooseGovernmentActions(state, faction, rng);
+  return normalizeChoices(state, faction, raw);
+};
+
+/** Preserve the async LLM path while applying the same legality filter. */
 export const decideActions = async (
   state: GameState,
   factionId: string,
-  _rng: () => number,
+  rng: () => number,
   context?: DecisionContext,
 ): Promise<ActionChoice[]> => {
   const faction = state.factions[factionId];
   if (!faction) return [];
-
-  // Use LLM for all faction decisions - same model as narrator
   const llmChoices = await decideActionsWithLlm(state, factionId, context);
-  if (llmChoices && llmChoices.length > 0) {
-    return ensureActionSlots(faction, llmChoices);
-  }
-
-  // Minimal fallback only if LLM completely fails
-  console.warn(`[decideActions] LLM failed for ${factionId}, using minimal fallback`);
-  return minimalFallback(faction);
-};
-
-// Re-export for any code that still references the old heuristic
-// This is now deprecated and will be removed
-export const decideActionsHeuristic = (_state: GameState, factionId: string, _rng: () => number): ActionChoice[] => {
-  console.warn(`[deprecated] decideActionsHeuristic called for ${factionId} - this is deprecated`);
-  return [
-    { actionId: 'research_capabilities', openness: 'open' },
-    { actionId: 'research_capabilities', openness: 'open' },
-  ];
+  if (llmChoices && llmChoices.length > 0) return normalizeChoices(state, faction, llmChoices);
+  return decideActionsHeuristic(state, factionId, rng);
 };

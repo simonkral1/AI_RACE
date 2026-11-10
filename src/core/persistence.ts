@@ -12,6 +12,7 @@ export interface SerializedGameState {
   gameOver: boolean;
   winnerId?: string;
   log: string[];
+  logVisibility?: GameState['logVisibility'];
   version: number;
   // Faction relationships serialized as arrays
   alliances?: [string, string[]][];
@@ -20,6 +21,10 @@ export interface SerializedGameState {
   victoryType?: string;
   lossType?: string;
   loserId?: string;
+  campaign?: GameState['campaign'];
+  eventState?: GameState['eventState'];
+  globalSafetyModifier?: number;
+  victoryWatch?: GameState['victoryWatch'];
   // Campaign session context (v2+)
   playerFactionId?: string;
   eventHistory?: string[];
@@ -62,6 +67,7 @@ export const serializeState = (
     globalSafety: state.globalSafety,
     gameOver: state.gameOver,
     winnerId: state.winnerId,
+    logVisibility: state.logVisibility,
     log: state.log.slice(-50), // Keep last 50 log entries
     version: SAVE_VERSION,
     // Serialize Maps as arrays of entries
@@ -71,6 +77,10 @@ export const serializeState = (
     victoryType: state.victoryType,
     lossType: state.lossType,
     loserId: state.loserId,
+    campaign: state.campaign,
+    eventState: state.eventState,
+    globalSafetyModifier: state.globalSafetyModifier,
+    victoryWatch: state.victoryWatch,
     // Session context
     playerFactionId: sessionContext?.playerFactionId,
     eventHistory: sessionContext?.eventHistory,
@@ -154,12 +164,17 @@ export const deserializeState = (json: SerializedGameState): GameState => {
     gameOver: json.gameOver,
     winnerId: json.winnerId,
     log: json.log,
+    logVisibility: json.logVisibility,
     alliances,
     tensions,
     treaties: json.treaties || [],
     victoryType: json.victoryType,
     lossType: json.lossType,
     loserId: json.loserId,
+    campaign: json.campaign,
+    eventState: json.eventState,
+    globalSafetyModifier: json.globalSafetyModifier ?? 0,
+    victoryWatch: json.victoryWatch,
   };
 };
 

@@ -41,6 +41,10 @@ export interface FactionState {
   securityLevel: number;
   /** National hard-power projection capacity (0-100) */
   hardPower: number;
+  /** Committed research goal and strategic emphasis, persisted across quarters. */
+  researchTarget?: string;
+  researchFocus?: BranchId;
+  researchDoctrine?: 'scaling' | 'agents' | 'reasoning';
 }
 
 export interface TechNode {
@@ -87,7 +91,9 @@ export type ActionKind =
   | 'move_fast'          // Nexus Labs
   | 'state_resources'    // DeepCent
   | 'executive_order'    // US Gov
-  | 'strategic_initiative'; // CN Gov
+  | 'strategic_initiative'
+  | 'investigate_safety'
+  | 'contain_incident';
 
 export interface ActionDefinition {
   id: string;
@@ -126,9 +132,16 @@ export interface GameState {
   quarter: number;
   factions: Record<string, FactionState>;
   globalSafety: number;
+  /** Persistent institutional contributions from events, separate from lab controls. */
+  globalSafetyModifier?: number;
+  campaign?: import('./campaign.js').CampaignState;
+  eventState?: import('./campaignEvents.js').EventCampaignState;
+  actionResults?: Array<{ factionId: string; actionId: string; executed: boolean; reason?: string; deltas: Record<string, number> }>;
   gameOver: boolean;
   winnerId?: string;
   log: string[];
+  /** Audiences for private log messages; omitted messages are public. */
+  logVisibility?: Record<string, string[]>;
   // New faction relationship systems
   /** Alliances between factions: factionId -> array of allied faction IDs */
   alliances: Map<string, string[]>;

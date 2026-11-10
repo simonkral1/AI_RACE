@@ -7,9 +7,11 @@
 
 import type { EventEffect } from '../data/events.js';
 import type { GameState } from './types.js';
-import { applyResourceDelta, applyScoreDelta, applyStatDelta } from './stats.js';
+import { applyResourceDelta, applyScoreDelta, applyStatDelta, computeGlobalSafety } from './stats.js';
 import { addUnifiedResearch } from './research.js';
 import { clamp } from './utils.js';
+
+type GlobalSafetyState = GameState & { globalSafetyModifier?: number };
 
 function getEventTargetFactionIds(
   target: 'faction' | 'all_labs' | 'all_factions' | undefined,
@@ -70,7 +72,19 @@ export function applyEventEffects(
         break;
       }
       case 'globalSafety': {
-        state.globalSafety = clamp(state.globalSafety + effect.delta, 0, 100);
+        const safetyState = state as GlobalSafetyState;
+        const beforeRecompute = computeGlobalSafety(state);
+        safetyState.globalSafetyModifier = (safetyState.globalSafetyModifier ?? 0) + effect.delta;
+        const afterRecompute = computeGlobalSafety(state);
+
+        // Newer state computation includes globalSafetyModifier. Keep the
+        // legacy direct-delta behavior while older callers are still using the
+        // pre-modifier computeGlobalSafety implementation.
+        if (afterRecompute !== beforeRecompute) {
+          state.globalSafety = clamp(afterRecompute, 0, 100);
+        } else {
+          state.globalSafety = clamp(state.globalSafety + effect.delta, 0, 100);
+        }
         break;
       }
       case 'exposure': {

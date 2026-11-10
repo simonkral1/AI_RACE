@@ -1,5 +1,8 @@
 import type { GameState, FactionState } from '../../core/types.js';
+import { icon as svgIcon } from '../icons.js';
 import type { NegotiationExchange } from '../../ai/negotiation.js';
+import { ensureCampaignState } from '../../core/campaign.js';
+import { getObservedFaction } from '../../core/intelligence.js';
 
 /**
  * WorldMapCanvas — cinematic satellite world map (canvas 2D).
@@ -59,9 +62,12 @@ const INTENT_LABELS: Record<string, string> = {
   warn: 'Warning',
   demand: 'Demand',
   probe: 'Probe',
-  alliance_formed: '🤝 Alliance formed',
+  alliance_formed: 'Alliance formed',
   alliance_declined: 'Alliance declined',
 };
+
+const escapeHtmlWM = (t: string): string =>
+  t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // World coordinates: u in [0,1] (lon), v in [0,0.5] (lat, 2:1 equirect)
 const WORLD_H = 0.5;
@@ -85,6 +91,7 @@ type Instance = {
   ctx: CanvasRenderingContext2D;
   hitLayer: HTMLElement;
   hudLayer: HTMLElement;
+  cameraControls: HTMLElement;
   feedEl: HTMLElement;
   statusEl: HTMLElement;
   props: WorldMapProps;
@@ -111,7 +118,62 @@ export const resetWorldMapView = (): void => {
 
 // Centered between the US west coast and eastern China so all five faction
 // HQs are on screen at game start; vertical letterboxing is allowed.
-const HOME_VIEW: View = { cx: 0.485, cy: 0.21, zoom: 1.3 };
+// cx is nudged right so the action centers in the area left of the floating
+// command rail (which covers the right ~430px of the full-bleed canvas).
+const HOME_VIEW: View = { cx: 0.52, cy: 0.21, zoom: 1.05 };
+const MAP_RAIL_SAFE = 452;
+
+/** Width available to the map before the floating command rail begins. */
+const mapViewportWidth = (width: number): number =>
+  width > 980 ? Math.max(320, width - MAP_RAIL_SAFE) : width;
+
+const ASSET_OFFSETS: Record<string, { x: number; y: number }> = {
+  virginia_compute: { x: 38, y: -42 },
+  shanghai_compute: { x: 42, y: 58 },
+  chip_supply: { x: -26, y: -22 },
+  us_market: { x: 30, y: 24 },
+  cn_market: { x: -28, y: -42 },
+};
+
+const assetScreenPosition = (inst: Instance, asset: { id: string; longitude: number; latitude: number }, w: number, h: number): { x: number; y: number } => {
+  const position = worldToScreen(inst, projectWorld(asset.longitude, asset.latitude).x, projectWorld(asset.longitude, asset.latitude).y, w, h);
+  const offset = ASSET_OFFSETS[asset.id] ?? { x: 0, y: 0 };
+  return { x: position.x + offset.x, y: position.y + offset.y };
+};
+
+const factionLabel = (faction: FactionState, canvasWidth: number): string => {
+  if (canvasWidth >= 700) return faction.name;
+  if (canvasWidth >= 500) {
+    const medium: Record<string, string> = {
+      us_lab_a: 'OpenBrain',
+      us_lab_b: 'Nexus',
+      us_gov: 'US Gov',
+      cn_lab: 'DeepCent',
+      cn_gov: 'PRC Gov',
+    };
+    return medium[faction.id] ?? faction.name;
+  }
+  const compact: Record<string, string> = {
+    us_lab_a: 'OB',
+    us_lab_b: 'Nexus',
+    us_gov: 'US Gov',
+    cn_lab: 'DC',
+    cn_gov: 'PRC Gov',
+  };
+  return compact[faction.id] ?? faction.name;
+};
+
+const factionLabelOffset = (factionId: string, canvasWidth: number): number => {
+  if (canvasWidth >= 700) return 0;
+  const denseRows: Record<string, number> = {
+    us_lab_a: -20,
+    us_lab_b: 18,
+    us_gov: 0,
+    cn_lab: 18,
+    cn_gov: -18,
+  };
+  return denseRows[factionId] ?? 0;
+};
 
 // ---------------------------------------------------------------------------
 // Mount / update
@@ -149,6 +211,10 @@ export const mountWorldMap = (
   hudLayer.className = 'world-map__hud-layer';
   root.appendChild(hudLayer);
 
+  const cameraControls = document.createElement('div');
+  cameraControls.className = 'world-map__camera-controls';
+  root.appendChild(cameraControls);
+
   const statusEl = document.createElement('div');
   statusEl.className = 'world-map__status';
   root.appendChild(statusEl);
@@ -172,6 +238,7 @@ export const mountWorldMap = (
     ctx,
     hitLayer,
     hudLayer,
+    cameraControls,
     feedEl,
     statusEl,
     props,
@@ -197,6 +264,7 @@ export const mountWorldMap = (
   nightImg.src = '/assets/earth-night-8k.jpg';
 
   attachInteractions(inst);
+  createCameraControls(inst);
   inst.resizeObserver.observe(root);
 
   container.replaceChildren(root);
@@ -236,26 +304,31 @@ const resizeCanvas = (inst: Instance): void => {
 
 const viewScale = (inst: Instance, width: number): number => width * inst.view.zoom;
 
+const viewWidth = (width: number): number => mapViewportWidth(width);
+
 const worldToScreen = (inst: Instance, wx: number, wy: number, w: number, h: number): { x: number; y: number } => {
-  const s = viewScale(inst, w);
+  const usableW = viewWidth(w);
+  const s = viewScale(inst, usableW);
   return {
-    x: (wx - inst.view.cx) * s + w / 2,
+    x: (wx - inst.view.cx) * s + usableW / 2,
     y: (wy - inst.view.cy) * s + h / 2,
   };
 };
 
 const screenToWorld = (inst: Instance, sx: number, sy: number, w: number, h: number): { x: number; y: number } => {
-  const s = viewScale(inst, w);
+  const usableW = viewWidth(w);
+  const s = viewScale(inst, usableW);
   return {
-    x: (sx - w / 2) / s + inst.view.cx,
+    x: (sx - usableW / 2) / s + inst.view.cx,
     y: (sy - h / 2) / s + inst.view.cy,
   };
 };
 
 const clampView = (view: View, w: number, h: number): void => {
   view.zoom = Math.min(14, Math.max(1, view.zoom));
-  const s = w * view.zoom;
-  const halfW = (w / 2) / s;
+  const usableW = viewWidth(w);
+  const s = usableW * view.zoom;
+  const halfW = (usableW / 2) / s;
   view.cx = Math.min(1 - halfW, Math.max(halfW, view.cx));
   if (s * WORLD_H <= h) {
     // Whole world height fits: letterbox against the space backdrop
@@ -276,33 +349,78 @@ const attachInteractions = (inst: Instance): void => {
   let moved = false;
   let lastX = 0;
   let lastY = 0;
+  const pointers = new Map<number, { x: number; y: number }>();
+  let pinchDistance = 0;
+  let pinchCenter = { x: 0, y: 0 };
 
-  el.addEventListener('pointerdown', (event) => {
-    dragging = true;
-    moved = false;
-    lastX = event.clientX;
-    lastY = event.clientY;
-    el.setPointerCapture(event.pointerId);
-  });
-
-  el.addEventListener('pointermove', (event) => {
-    if (!dragging) return;
-    const rect = el.getBoundingClientRect();
-    const dx = event.clientX - lastX;
-    const dy = event.clientY - lastY;
-    if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
-    const s = viewScale(inst, rect.width);
+  const panByPixels = (dx: number, dy: number, rect: DOMRect): void => {
+    const s = viewScale(inst, viewWidth(rect.width));
     inst.targetView.cx -= dx / s;
     inst.targetView.cy -= dy / s;
     inst.view.cx -= dx / s;
     inst.view.cy -= dy / s;
     clampView(inst.targetView, rect.width, rect.height);
     clampView(inst.view, rect.width, rect.height);
+  };
+
+  const zoomAt = (factor: number, sx: number, sy: number, rect: DOMRect): void => {
+    const before = screenToWorld(inst, sx, sy, rect.width, rect.height);
+    inst.targetView.zoom *= factor;
+    clampView(inst.targetView, rect.width, rect.height);
+    const s = viewScale(inst, viewWidth(rect.width)) * (inst.targetView.zoom / inst.view.zoom);
+    const usableW = viewWidth(rect.width);
+    inst.targetView.cx = before.x - (sx - usableW / 2) / s;
+    inst.targetView.cy = before.y - (sy - rect.height / 2) / s;
+    clampView(inst.targetView, rect.width, rect.height);
+  };
+
+  el.addEventListener('pointerdown', (event) => {
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    dragging = true;
+    moved = false;
+    lastX = event.clientX;
+    lastY = event.clientY;
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinchDistance = Math.hypot(a.x - b.x, a.y - b.y);
+      pinchCenter = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    }
+    el.setPointerCapture(event.pointerId);
+  });
+
+  el.addEventListener('pointermove', (event) => {
+    if (!dragging) return;
+    const rect = el.getBoundingClientRect();
+    if (pointers.has(event.pointerId)) pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.size >= 2) {
+      const [a, b] = [...pointers.values()];
+      const distance = Math.hypot(a.x - b.x, a.y - b.y);
+      const center = { x: (a.x + b.x) / 2 - rect.left, y: (a.y + b.y) / 2 - rect.top };
+      if (pinchDistance > 0) zoomAt(distance / pinchDistance, center.x, center.y, rect);
+      panByPixels(center.x - (pinchCenter.x - rect.left), center.y - (pinchCenter.y - rect.top), rect);
+      pinchDistance = distance;
+      pinchCenter = { x: center.x + rect.left, y: center.y + rect.top };
+      moved = true;
+      return;
+    }
+    const dx = event.clientX - lastX;
+    const dy = event.clientY - lastY;
+    if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
+    panByPixels(dx, dy, rect);
     lastX = event.clientX;
     lastY = event.clientY;
   });
 
-  const endDrag = (): void => { dragging = false; };
+  const endDrag = (event: PointerEvent): void => {
+    pointers.delete(event.pointerId);
+    if (pointers.size < 2) pinchDistance = 0;
+    if (pointers.size === 1) {
+      const remaining = [...pointers.values()][0];
+      lastX = remaining.x;
+      lastY = remaining.y;
+    }
+    dragging = pointers.size > 0;
+  };
   el.addEventListener('pointerup', endDrag);
   el.addEventListener('pointercancel', endDrag);
 
@@ -316,16 +434,90 @@ const attachInteractions = (inst: Instance): void => {
     const rect = el.getBoundingClientRect();
     const mx = event.clientX - rect.left;
     const my = event.clientY - rect.top;
-    const before = screenToWorld(inst, mx, my, rect.width, rect.height);
     const factor = event.deltaY > 0 ? 1 / 1.18 : 1.18;
-    inst.targetView.zoom *= factor;
-    clampView(inst.targetView, rect.width, rect.height);
-    // Keep the point under the cursor fixed
-    const s = rect.width * inst.targetView.zoom;
-    inst.targetView.cx = before.x - (mx - rect.width / 2) / s;
-    inst.targetView.cy = before.y - (my - rect.height / 2) / s;
-    clampView(inst.targetView, rect.width, rect.height);
+    zoomAt(factor, mx, my, rect);
   }, { passive: false });
+
+  el.tabIndex = 0;
+  el.setAttribute('role', 'application');
+  el.setAttribute('aria-label', 'Strategic world map. Drag to pan, scroll to zoom, or use the map controls.');
+  el.addEventListener('keydown', (event) => {
+    const rect = el.getBoundingClientRect();
+    if (event.key === '+' || event.key === '=') {
+      event.preventDefault();
+      zoomAt(1.18, viewWidth(rect.width) / 2, rect.height / 2, rect);
+    } else if (event.key === '-' || event.key === '_') {
+      event.preventDefault();
+      zoomAt(1 / 1.18, viewWidth(rect.width) / 2, rect.height / 2, rect);
+    } else if (event.key === '0' || event.key.toLowerCase() === 'r') {
+      event.preventDefault();
+      resetWorldMapView();
+    } else if (event.key.startsWith('Arrow')) {
+      event.preventDefault();
+      const distance = event.shiftKey ? 60 : 24;
+      const dx = event.key === 'ArrowLeft' ? distance : event.key === 'ArrowRight' ? -distance : 0;
+      const dy = event.key === 'ArrowUp' ? distance : event.key === 'ArrowDown' ? -distance : 0;
+      panByPixels(dx, dy, rect);
+    }
+  });
+};
+
+const createCameraControls = (inst: Instance): void => {
+  const style = document.createElement('style');
+  style.textContent = `
+    .world-map__camera-controls { position:absolute; top:54px; left:14px; z-index:3; display:flex; align-items:center; gap:4px; padding:4px; border:1px solid rgba(120,180,255,.18); border-radius:10px; background:rgba(8,16,28,.72); backdrop-filter:blur(8px); pointer-events:auto; }
+    .world-map__camera-btn { min-width:40px; height:36px; padding:0 9px; border:1px solid rgba(120,180,255,.25); border-radius:6px; background:rgba(20,36,58,.82); color:#cfe4ff; font:600 11px "IBM Plex Mono",monospace; cursor:pointer; }
+    .world-map__camera-btn:hover, .world-map__camera-btn:focus-visible { border-color:#5fd4ff; background:rgba(35,60,95,.9); outline:none; }
+    .world-map__camera-hint { margin-left:5px; padding:0 5px; color:rgba(160,190,225,.7); font:9px "IBM Plex Mono",monospace; white-space:nowrap; }
+    @media (max-width:520px) { .world-map__camera-hint { display:none; } .world-map__camera-controls { top:52px; left:10px; } }
+  `;
+  inst.cameraControls.appendChild(style);
+  const makeButton = (label: string, visibleLabel: string, action: () => void): HTMLButtonElement => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'world-map__camera-btn';
+    button.textContent = visibleLabel;
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      action();
+      inst.canvas.focus();
+    });
+    return button;
+  };
+  const rect = (): DOMRect => inst.canvas.getBoundingClientRect();
+  inst.cameraControls.append(
+    makeButton('Zoom in', '+', () => {
+      const bounds = rect();
+      const usableW = viewWidth(bounds.width);
+      const factor = 1.18;
+      const before = screenToWorld(inst, usableW / 2, bounds.height / 2, bounds.width, bounds.height);
+      inst.targetView.zoom *= factor;
+      clampView(inst.targetView, bounds.width, bounds.height);
+      const scale = viewScale(inst, usableW);
+      inst.targetView.cx = before.x - (usableW / 2 - usableW / 2) / scale;
+      inst.targetView.cy = before.y - (bounds.height / 2 - bounds.height / 2) / scale;
+      clampView(inst.targetView, bounds.width, bounds.height);
+    }),
+    makeButton('Zoom out', '−', () => {
+      const bounds = rect();
+      const usableW = viewWidth(bounds.width);
+      const factor = 1 / 1.18;
+      const before = screenToWorld(inst, usableW / 2, bounds.height / 2, bounds.width, bounds.height);
+      inst.targetView.zoom *= factor;
+      clampView(inst.targetView, bounds.width, bounds.height);
+      const scale = viewScale(inst, usableW);
+      inst.targetView.cx = before.x - (usableW / 2 - usableW / 2) / scale;
+      inst.targetView.cy = before.y - (bounds.height / 2 - bounds.height / 2) / scale;
+      clampView(inst.targetView, bounds.width, bounds.height);
+    }),
+    makeButton('Reset map view', 'Reset', () => resetWorldMapView()),
+  );
+  const hint = document.createElement('span');
+  hint.className = 'world-map__camera-hint';
+  hint.textContent = 'Drag · scroll · arrows';
+  inst.cameraControls.appendChild(hint);
 };
 
 // ---------------------------------------------------------------------------
@@ -396,7 +588,7 @@ const drawFrame = (inst: Instance): void => {
   easeView(inst, w, h);
 
   const now = performance.now();
-  const s = viewScale(inst, w);
+  const s = viewScale(inst, viewWidth(w));
   const origin = worldToScreen(inst, 0, 0, w, h);
   const mapW = s;
   const mapH = s * WORLD_H;
@@ -506,15 +698,17 @@ const drawFrame = (inst: Instance): void => {
     });
   }
 
-  // Markers — clamp to visible canvas with margin so labels and glyphs are
-  // never clipped under the left panel or outside canvas edges.
+  // The camera projects the world into the usable map viewport. Markers use
+  // that same projection, so China and the US remain geographically correct
+  // instead of being independently pushed away from the command rail.
   const MARKER_MARGIN = 32; // px clearance from each edge
+  const usableW = viewWidth(w);
   for (const faction of Object.values(state.factions)) {
     const rawPos = screenPos.get(faction.id);
     const geo = FACTION_GEO[faction.id];
     if (!rawPos || !geo) continue;
     const clampedPos = {
-      x: Math.max(MARKER_MARGIN, Math.min(w - MARKER_MARGIN, rawPos.x)),
+      x: Math.max(MARKER_MARGIN, Math.min(usableW - MARKER_MARGIN, rawPos.x)),
       y: Math.max(MARKER_MARGIN, Math.min(h - MARKER_MARGIN, rawPos.y)),
     };
     drawMarker(ctx, faction, clampedPos, geo.align, {
@@ -522,7 +716,43 @@ const drawFrame = (inst: Instance): void => {
       isPlayer: faction.id === playerFactionId,
       isSelected: faction.id === selectedFactionId,
       time: now,
+      canvasWidth: usableW,
+      labelYOffset: factionLabelOffset(faction.id, usableW),
     });
+  }
+
+  // Strategic assets give the map a small number of concrete stakes without
+  // turning it into a territory layer. Their labels and descriptions live in
+  // DOM hit areas so they remain accessible and inspectable.
+  const assets = ensureCampaignState(state).assets.slice(0, 6);
+  for (const asset of assets) {
+    const projected = projectWorld(asset.longitude, asset.latitude);
+    const anchor = worldToScreen(inst, projected.x, projected.y, w, h);
+    const pos = assetScreenPosition(inst, asset, w, h);
+    if (pos.x < 0 || pos.x > w || pos.y < 0 || pos.y > h) continue;
+    const color = FACTION_MAP_COLORS[asset.ownerId] ?? '#d8e6ff';
+    if (Math.abs(pos.x - anchor.x) > 1 || Math.abs(pos.y - anchor.y) > 1) {
+      ctx.save();
+      ctx.strokeStyle = `${color}88`;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(anchor.x, anchor.y);
+      ctx.lineTo(pos.x, pos.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.fillStyle = `${color}cc`;
+    ctx.strokeStyle = 'rgba(240,248,255,.9)';
+    ctx.lineWidth = 1;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 7;
+    ctx.beginPath();
+    ctx.rect(anchor.x - 4, anchor.y - 4, 8, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   // Vignette
@@ -540,9 +770,9 @@ const drawMarker = (
   faction: FactionState,
   pos: { x: number; y: number },
   align: 'left' | 'right',
-  opts: { color: string; isPlayer: boolean; isSelected: boolean; time: number },
+  opts: { color: string; isPlayer: boolean; isSelected: boolean; time: number; canvasWidth: number; labelYOffset: number },
 ): void => {
-  const { color, isPlayer, isSelected, time } = opts;
+  const { color, isPlayer, isSelected, time, canvasWidth, labelYOffset } = opts;
   const pulse = 1 + 0.12 * Math.sin(time / 320);
 
   // Outer glow
@@ -611,20 +841,26 @@ const drawMarker = (
     ctx.restore();
   }
 
-  // Label with dark halo
+  // Label with dark halo. Draw on the preferred side of the marker, but flip
+  // sides (and finally clamp) if the text would run off the canvas edge.
   ctx.save();
   ctx.font = '600 12px "IBM Plex Mono", monospace';
   ctx.textBaseline = 'middle';
-  ctx.textAlign = align === 'right' ? 'right' : 'left';
-  const lx = align === 'right' ? pos.x - 20 : pos.x + 20;
-  const label = faction.name + (isPlayer ? ' ◂ you' : '');
+  ctx.textAlign = 'left';
+  const label = factionLabel(faction, canvasWidth) + (isPlayer ? ' · you' : '');
+  const labelW = ctx.measureText(label).width;
+  const EDGE = 6;
+  let lx = align === 'right' ? pos.x - 20 - labelW : pos.x + 20;
+  if (lx < EDGE) lx = pos.x + 20; // flip to right side
+  if (lx + labelW > canvasWidth - EDGE) lx = pos.x - 20 - labelW; // flip to left side
+  lx = Math.max(EDGE, Math.min(lx, canvasWidth - labelW - EDGE)); // last-resort clamp
   ctx.shadowColor = 'rgba(0,0,0,0.9)';
   ctx.shadowBlur = 6;
   ctx.lineWidth = 3;
   ctx.strokeStyle = 'rgba(2, 8, 16, 0.85)';
-  ctx.strokeText(label, lx, pos.y);
+  ctx.strokeText(label, lx, pos.y + labelYOffset);
   ctx.fillStyle = '#e8f2ff';
-  ctx.fillText(label, lx, pos.y);
+  ctx.fillText(label, lx, pos.y + labelYOffset);
   ctx.restore();
 };
 
@@ -668,6 +904,44 @@ const syncHitAreas = (
     const label = inst.props.state.factions[factionId]?.name ?? factionId;
     if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
   }
+
+  const assets = ensureCampaignState(inst.props.state).assets.slice(0, 6);
+  const usableW = viewWidth(w);
+  for (const asset of assets) {
+    let marker = inst.hitLayer.querySelector<HTMLButtonElement>(
+      `.world-map__asset-marker[data-asset-id="${asset.id}"]`,
+    );
+    if (!marker) {
+      marker = document.createElement('button');
+      marker.type = 'button';
+      marker.className = 'world-map__asset-marker';
+      marker.dataset.assetId = asset.id;
+      marker.textContent = asset.kind.toUpperCase();
+      marker.style.position = 'absolute';
+      marker.style.width = '36px';
+      marker.style.height = '18px';
+      marker.style.padding = '0';
+      marker.style.border = '1px solid rgba(210,230,255,.65)';
+      marker.style.borderRadius = '4px';
+      marker.style.background = 'rgba(4,12,24,.82)';
+      marker.style.color = '#dcecff';
+      marker.style.font = '8px "IBM Plex Mono", monospace';
+      marker.style.cursor = 'help';
+      marker.addEventListener('click', (event) => event.stopPropagation());
+      inst.hitLayer.appendChild(marker);
+    }
+    marker.title = `${asset.name}: ${asset.description}`;
+    marker.setAttribute('aria-label', `${asset.name}. ${asset.description}`);
+    const pos = assetScreenPosition(inst, asset, w, h);
+    const x = Math.max(18, Math.min(usableW - 18, pos.x));
+    const y = Math.max(18, Math.min(h - 18, pos.y));
+    const transform = `translate(${Math.round(x - 18)}px, ${Math.round(y - 9)}px)`;
+    if (marker.dataset.t !== transform) {
+      marker.dataset.t = transform;
+      marker.style.transform = transform;
+    }
+    marker.style.display = pos.x > -30 && pos.x < w + 30 && pos.y > -30 && pos.y < h + 30 ? 'block' : 'none';
+  }
 };
 
 const bandFor = (value: number): string => {
@@ -699,6 +973,7 @@ const buildDossier = (inst: Instance): HTMLElement | null => {
   if (!faction) return null;
 
   const isPlayer = factionId === props.playerFactionId;
+  const observed = isPlayer ? null : getObservedFaction(props.state, props.playerFactionId, factionId);
   const dossier = document.createElement('aside');
   dossier.className = 'world-map__dossier world-map__dossier--hud';
   dossier.dataset.factionId = factionId;
@@ -728,15 +1003,20 @@ const buildDossier = (inst: Instance): HTMLElement | null => {
   stats.className = 'world-map__dossier-stats';
   const fmt = (value: number): string => (isPlayer ? String(Math.round(value)) : bandFor(value));
   stats.append(
-    statRow('Capability', fmt(faction.capabilityScore)),
-    statRow('Safety', fmt(faction.safetyScore)),
+    statRow('Capability', observed?.capability ?? fmt(faction.capabilityScore)),
+    statRow('Safety', observed?.safety ?? fmt(faction.safetyScore)),
     statRow('Trust', fmt(faction.resources.trust)),
-    statRow('Compute', fmt(faction.resources.compute)),
+    statRow('Compute', observed?.compute ?? fmt(faction.resources.compute)),
     statRow('Influence', fmt(faction.resources.influence)),
   );
   if (!isPlayer) {
     const tension = props.state.tensions.get(tensionKeyFor(factionId, props.playerFactionId)) ?? 0;
     stats.append(statRow('Tension with you', String(Math.round(tension))));
+    stats.append(
+      statRow('Intelligence', `${observed?.confidence ?? 'Public estimate'} · turn ${observed?.observedTurn ?? props.state.turn}`),
+      statRow('Research goal', observed?.researchTarget ?? 'Unknown'),
+      statRow('Deployment', observed?.deployment ?? 'No public announcement'),
+    );
   }
   dossier.appendChild(stats);
 
@@ -854,13 +1134,13 @@ const buildRelationsCard = (inst: Instance): HTMLElement | null => {
   for (const row of allianceRows) {
     const el = document.createElement('div');
     el.className = 'world-map__relations-row world-map__relations-row--alliance';
-    el.textContent = `🤝 ${row}`;
+    el.innerHTML = `${svgIcon('handshake')} ${escapeHtmlWM(row)}`;
     card.appendChild(el);
   }
   for (const row of tensionRows) {
     const el = document.createElement('div');
     el.className = 'world-map__relations-row world-map__relations-row--tension';
-    el.textContent = `⚡ ${row.label} — ${row.value}`;
+    el.innerHTML = `${svgIcon('zap')} ${escapeHtmlWM(`${row.label} — ${row.value}`)}`;
     card.appendChild(el);
   }
   return card;
@@ -881,10 +1161,14 @@ const syncOverlays = (inst: Instance): void => {
     actions: inst.props.targetActions.map((a) => a.id),
     alliances: [...inst.props.state.alliances.entries()].map(([k, v]) => `${k}:${v.join(',')}`),
     tensions: [...inst.props.state.tensions.entries()].map(([k, v]) => `${k}:${Math.round(v)}`),
+    assets: ensureCampaignState(inst.props.state).assets.map((asset) => `${asset.id}:${asset.ownerId}:${asset.longitude}:${asset.latitude}`),
     stats: inst.props.selectedFactionId
       ? (() => {
         const f = inst.props.state.factions[inst.props.selectedFactionId!];
-        return f ? [f.capabilityScore, f.safetyScore, f.resources.trust] : [];
+        const observed = f && f.id !== inst.props.playerFactionId
+          ? getObservedFaction(inst.props.state, inst.props.playerFactionId, f.id)
+          : null;
+        return f ? [f.capabilityScore, f.safetyScore, f.resources.trust, observed] : [];
       })()
       : [],
   });

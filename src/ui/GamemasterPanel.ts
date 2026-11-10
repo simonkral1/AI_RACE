@@ -1,4 +1,6 @@
 import { el, div, span, button, ICONS } from './components/base.js';
+import { renderMarkdownLite } from './utils/markdownLite.js';
+import { icon as svgIcon } from './icons.js';
 import { GameState } from '../core/types.js';
 
 /**
@@ -44,11 +46,11 @@ export type GamemasterPanelUpdateOptions = {
 
 // Quick action definitions
 const QUICK_ACTIONS: { id: QuickActionType; label: string; icon: string }[] = [
-  { id: 'explain-safety', label: 'Explain Safety', icon: '🛡️' },
-  { id: 'explain-capability', label: 'Explain Capability', icon: '⚡' },
-  { id: 'explain-actions', label: 'Explain Actions', icon: '📘' },
-  { id: 'get-advice', label: 'What Should I Do?', icon: '🎯' },
-  { id: 'get-summary', label: 'Game Summary', icon: '📊' },
+  { id: 'explain-safety', label: 'Explain Safety', icon: 'shield' },
+  { id: 'explain-capability', label: 'Explain Capability', icon: 'zap' },
+  { id: 'explain-actions', label: 'Explain Actions', icon: 'book' },
+  { id: 'get-advice', label: 'What Should I Do?', icon: 'target' },
+  { id: 'get-summary', label: 'Game Summary', icon: 'chart' },
 ];
 
 // Create a chat message element
@@ -63,10 +65,12 @@ const createMessageElement = (message: ChatMessage): HTMLElement => {
     text: isUser ? 'You' : 'Analyst',
   });
 
-  const content = div({
-    className: 'gm-message__content',
-    text: message.content,
-  });
+  const content = div({ className: 'gm-message__content' });
+  if (isUser) {
+    content.textContent = message.content;
+  } else {
+    content.innerHTML = renderMarkdownLite(message.content);
+  }
 
   messageDiv.appendChild(roleLabel);
   messageDiv.appendChild(content);
@@ -139,10 +143,10 @@ const createQuickActions = (
   for (const action of QUICK_ACTIONS) {
     const btn = button({
       className: 'gm-quick-btn',
-      text: `${action.icon} ${action.label}`,
       attrs: { disabled: isLoading },
       dataset: { action: action.id },
     });
+    btn.innerHTML = `${svgIcon(action.icon)} ${action.label}`;
 
     btn.addEventListener('click', () => {
       if (!isLoading) {
@@ -165,10 +169,8 @@ const createNarrativeSection = (narrative?: string): HTMLElement => {
     text: 'Current Analysis',
   });
 
-  const content = div({
-    className: 'gm-narrative__content',
-    text: narrative ?? 'The race for AGI begins...',
-  });
+  const content = div({ className: 'gm-narrative__content' });
+  content.innerHTML = renderMarkdownLite(narrative ?? 'The race for AGI begins...');
 
   section.appendChild(header);
   section.appendChild(content);
@@ -224,7 +226,7 @@ export const renderGamemasterPanel = (options: GamemasterPanelOptions): HTMLElem
   const header = div({
     className: 'gm-header',
     children: [
-      span({ className: 'gm-header__icon', text: '🎭' }),
+      (() => { const s2 = span({ className: 'gm-header__icon' }); s2.innerHTML = svgIcon('compass'); return s2; })(),
       span({ className: 'gm-header__title', text: 'Analyst' }),
     ],
   });
@@ -336,7 +338,7 @@ export const injectGamemasterStyles = (): void => {
       flex-direction: column;
       height: 100%;
       background: var(--panel, #ffffff);
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       overflow: hidden;
     }
 
@@ -420,7 +422,7 @@ export const injectGamemasterStyles = (): void => {
 
     .gm-message__content {
       padding: 8px 12px;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       font-size: 0.875rem;
       line-height: 1.5;
       max-width: 85%;
@@ -474,7 +476,7 @@ export const injectGamemasterStyles = (): void => {
     .gm-quick-btn {
       padding: 6px 10px;
       font-size: 0.75rem;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       background: var(--panel, #ffffff);
       color: var(--muted, #7a7a7a);
       border: 1px solid var(--border-color, rgba(0,0,0,0.08));
@@ -505,7 +507,7 @@ export const injectGamemasterStyles = (): void => {
       flex: 1;
       padding: 8px 12px;
       font-size: 0.875rem;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       background: var(--panel, #ffffff);
       color: var(--ink, #1a1a1a);
       border: 1px solid var(--border-color, rgba(0,0,0,0.08));
@@ -529,7 +531,7 @@ export const injectGamemasterStyles = (): void => {
       padding: 8px 16px;
       font-size: 0.875rem;
       font-weight: 500;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       background: var(--accent-color, #1a3a2a);
       color: white;
       border: none;

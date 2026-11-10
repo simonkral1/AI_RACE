@@ -1,0 +1,77 @@
+import type { ActionChoice, ActionDefinition, GameState } from './types.js';
+import { ACTIONS } from '../data/actions.js';
+import { activeAgreements, canRegulate, ensureCampaignState, homeGovernment } from './campaign.js';
+import { computeResearchGain } from './stats.js';
+import { getResearchPerks } from './researchStrategy.js';
+import { OPENNESS_MULTIPLIERS, SAFETY_THRESHOLDS } from './constants.js';
+
+const TARGETED = new Set(['espionage', 'subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'form_alliance']);
+const LAB_TARGETED = new Set(['subsidize', 'regulate', 'executive_order', 'strategic_initiative']);
+
+export function getActionIssue(state: GameState, factionId: string, choice: ActionChoice, turn = state.turn): string | null {
+  const faction = state.factions[factionId];
+  const action = ACTIONS.find(a => a.id === choice.actionId);
+  if (!faction || !action || !action.allowedFor.includes(faction.type) || (action.factionSpecific && action.factionSpecific !== factionId)) return 'Action unavailable to this faction.';
+  if (choice.openness !== 'open' && choice.openness !== 'secret') return 'Choose a public or private action.';
+  const target = state.factions[choice.targetFactionId ?? ''];
+  if (TARGETED.has(action.id) && (!target || target.id === factionId)) return 'Choose another faction as the target.';
+  if (LAB_TARGETED.has(action.id) && target?.type !== 'lab') return 'This action requires a laboratory target.';
+  if (['regulate', 'executive_order'].includes(action.id) && !canRegulate(state, factionId, target.id)) return 'Requires domestic jurisdiction, an inspection agreement, or enforceable chip export controls.';
+  if (action.id === 'strategic_initiative' && homeGovernment(target.id) !== factionId && !activeAgreements(state, factionId).some(a => [a.proposerId, a.targetId].includes(target.id))) return 'Requires a domestic lab or an active agreement.';
+  const f = ensureCampaignState(state).factions[factionId];
+  if ((f.cooldowns[action.id] ?? -1) > turn) return `Available again on turn ${f.cooldowns[action.id]}.`;
+  if (action.id === 'deploy_agi' && !faction.canDeployAgi) return 'Unlock the AGI breakthrough first.';
+  if (action.id === 'deploy_products' && f.products >= 3) return 'Three products are already operating.';
+  if (action.id === 'build_compute' && f.projects.length >= 2) return 'Two compute projects are already under construction.';
+  if (action.id === 'hardware_partnership' && f.leases.length >= 2) return 'Two compute leases are already active.';
+  for (const [key, delta] of Object.entries(action.baseResourceDelta)) {
+    if (delta! < 0 && faction.resources[key as keyof typeof faction.resources] < -delta!) return `Insufficient ${key}: requires ${-delta!}.`;
+  }
+  return null;
+}
+
+export function describeActionPlan(state: GameState, factionId: string, choice: ActionChoice, effectBoost = 1): { name: string; cost: string; effect: string; risk: string; issue: string | null } {
+  const action = ACTIONS.find(a => a.id === choice.actionId)!;
+  const faction = state.factions[factionId];
+  if (!action || !faction) return { name: 'Unavailable action', cost: '', effect: '', risk: '', issue: 'Choose an action.' };
+  const cost = Object.entries(action.baseResourceDelta).filter(([, d]) => d! < 0).map(([k, d]) => `${-d!} ${k}`).join(', ') || 'One action slot';
+  const research = Object.entries(action.baseResearch).reduce((n, [b, base]) => n + computeResearchGain(faction, b as keyof ActionDefinition['baseResearch'], base! > 0 ? base! * effectBoost : base!) * OPENNESS_MULTIPLIERS[choice.openness].research * (base! > 0 ? getResearchPerks(faction).researchMultiplier : 1), 0);
+  const effects = [research ? `About ${Math.round(research)} RP toward your research plan` : '', ...Object.entries(action.baseResourceDelta).filter(([, d]) => d! > 0).map(([k, d]) => `+${d} ${k}`)];
+  if (action.kind === 'research_safety') effects.push('+3 immediate safety');
+  if (action.scoreEffects?.safetyDelta) effects.push(`${action.scoreEffects.safetyDelta > 0 ? '+' : ''}${action.scoreEffects.safetyDelta} safety`);
+  if (action.scoreEffects?.capabilityDelta) effects.push(`${action.scoreEffects.capabilityDelta > 0 ? '+' : ''}${action.scoreEffects.capabilityDelta} capability`);
+  const specific: Record<string, string> = {
+    build_compute: '12 owned compute after two quarters; ongoing infrastructure upkeep',
+    hardware_partnership: '12 compute immediately for three quarters; 3 capital upkeep each quarter',
+    deploy_products: 'One revenue product; recurring revenue and additional safety exposure',
+    deploy_agi: 'Announce a two-quarter deployment window, or launch once your window opens',
+    investigate_safety: 'Improve controls and investigate the current safety warning',
+    contain_incident: 'Withdraw the launch window and stabilize the safety incident',
+    state_resources: 'State infrastructure support creates three quarters of political obligations',
+    regulate: 'Inspection coverage for three quarters; reduce capability growth and improve safety',
+    executive_order: 'Enforce a three-quarter inspection order within your jurisdiction',
+  };
+  let risk = choice.openness === 'secret' ? 'Secrecy erodes reputation and can breach inspection agreements.' : 'Public research can benefit rivals.';
+  if (action.id === 'deploy_agi') risk = `Launch requires safety ${SAFETY_THRESHOLDS.faction} and global safety ${SAFETY_THRESHOLDS.global}; launching below either causes catastrophe.`;
+  if (['move_fast', 'accelerate_timeline'].includes(action.id)) risk = 'Raises safety deficit; breaks an active deployment pause.';
+  return { name: action.name, cost, effect: specific[action.id] ?? (effects.filter(Boolean).join('; ') || 'Apply the selected policy.'), risk, issue: getActionIssue(state, factionId, choice, state.turn + 1) };
+}
+
+/** Reserve the shared budget in slot order, without executing a forecast. */
+export function validateActionPlan(state: GameState, factionId: string, choices: ActionChoice[]): string | null {
+  const projected = structuredClone(state);
+  const faction = projected.factions[factionId];
+  for (const [index, choice] of choices.entries()) {
+    const issue = getActionIssue(projected, factionId, choice, state.turn + 1);
+    if (issue) return `Action ${index + 1}: ${issue}`;
+    const action = ACTIONS.find(a => a.id === choice.actionId)!;
+    for (const [key, delta] of Object.entries(action.baseResourceDelta)) {
+      if (delta! < 0) faction.resources[key as keyof typeof faction.resources] += delta!;
+    }
+    const commitments = ensureCampaignState(projected).factions[factionId];
+    if (action.id === 'build_compute') commitments.projects.push({ readyTurn: state.turn + 3, compute: 12 });
+    if (action.id === 'hardware_partnership') commitments.leases.push({ endTurn: state.turn + 3, compute: 12, upkeep: 3 });
+    if (action.factionSpecific || action.id === 'deploy_products') ensureCampaignState(projected).factions[factionId].cooldowns[action.id] = state.turn + 3;
+  }
+  return null;
+}

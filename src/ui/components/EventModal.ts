@@ -327,7 +327,7 @@ export const EVENT_MODAL_STYLES = `
 .event-modal {
   background: var(--panel, #ffffff);
   border: 1px solid var(--line, rgba(0, 0, 0, 0.08));
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   width: min(560px, 90vw);
   max-height: 85vh;
   overflow: hidden;
@@ -364,14 +364,14 @@ export const EVENT_MODAL_STYLES = `
   color: var(--warning, #8b6914);
   background: var(--warning-bg, rgba(139, 105, 20, 0.06));
   padding: 6px 12px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .event-modal__close {
   width: 32px;
   height: 32px;
   border: 1px solid var(--line, rgba(0, 0, 0, 0.08));
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted, #7d9182);
   font-size: 20px;
@@ -415,7 +415,7 @@ export const EVENT_MODAL_STYLES = `
   color: var(--text-2, #4a4a4a);
   padding: 16px;
   background: var(--warning-bg, rgba(139, 105, 20, 0.06));
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   border-left: 3px solid var(--warning, #8b6914);
   margin-bottom: 24px;
 }
@@ -433,7 +433,7 @@ export const EVENT_MODAL_STYLES = `
   text-align: left;
   padding: 16px 20px;
   border: 1px solid var(--line, rgba(0, 0, 0, 0.08));
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--bg, #f4f1ec);
   cursor: pointer;
   position: relative;
@@ -516,7 +516,7 @@ export const EVENT_MODAL_STYLES = `
   font-size: 11px;
   font-weight: 500;
   padding: 4px 10px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   text-transform: lowercase;
 }
 

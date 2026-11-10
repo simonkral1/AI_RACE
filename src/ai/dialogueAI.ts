@@ -1,3 +1,4 @@
+import { getObservedFaction } from '../core/intelligence.js';
 import type { GameState } from '../core/types.js';
 import type { NarrativeDirective } from './narrativeAI.js';
 import { FACTION_TEMPLATES } from '../data/factions.js';
@@ -62,6 +63,7 @@ const extractJsonArray = (raw: string): DialogueLine[] | null => {
 export const generateDialogue = async (
   state: GameState,
   directives: NarrativeDirective[],
+  observerId?: string,
 ): Promise<DialogueLine[]> => {
   const payload = {
     instruction:
@@ -74,8 +76,7 @@ export const generateDialogue = async (
       name: faction.name,
       type: faction.type,
       strategy: getFactionStrategy(faction.id),
-      capabilityScore: faction.capabilityScore,
-      safetyScore: faction.safetyScore,
+      intelligence: getObservedFaction(state, observerId ?? 'public-observer', faction.id),
       trust: faction.resources.trust,
     })),
   };

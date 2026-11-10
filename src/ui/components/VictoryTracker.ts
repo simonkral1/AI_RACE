@@ -17,6 +17,7 @@ import {
   LossType,
 } from '../../core/victoryConditions.js';
 import { createElement, createSvgElement } from './base.js';
+import { icon, OUTCOME_ICON } from '../icons.js';
 
 export interface VictoryTrackerOptions {
   collapsed?: boolean;
@@ -25,16 +26,16 @@ export interface VictoryTrackerOptions {
 }
 
 const VICTORY_ICONS: Record<VictoryType | LossType, string> = {
-  safe_agi: '🧠',
-  dominant: '👑',
-  public_trust: '🤝',
-  regulatory: '📜',
-  alliance: '🌐',
-  control: '🔒',
-  catastrophe: '💥',
-  obsolescence: '📉',
-  collapse: '🏚️',
-  coup: '⚔️',
+  safe_agi: icon(OUTCOME_ICON.safe_agi),
+  dominant: icon(OUTCOME_ICON.dominant),
+  public_trust: icon(OUTCOME_ICON.public_trust),
+  regulatory: icon(OUTCOME_ICON.regulatory),
+  alliance: icon(OUTCOME_ICON.alliance),
+  control: icon(OUTCOME_ICON.control),
+  catastrophe: icon(OUTCOME_ICON.catastrophe),
+  obsolescence: icon(OUTCOME_ICON.obsolescence),
+  collapse: icon(OUTCOME_ICON.collapse),
+  coup: icon(OUTCOME_ICON.coup),
 };
 
 const VICTORY_COLORS: Record<VictoryType | LossType, string> = {
@@ -170,7 +171,7 @@ function renderProgressItem(
 
   const icon = createElement('span', {
     className: 'victory-tracker__item-icon',
-    textContent: VICTORY_ICONS[item.type],
+    innerHTML: VICTORY_ICONS[item.type],
   });
 
   const label = createElement('span', {
@@ -289,7 +290,7 @@ export function renderMiniVictoryBars(
 
     const icon = createElement('span', {
       className: 'victory-mini-bars__icon',
-      textContent: VICTORY_ICONS[item.type],
+      innerHTML: VICTORY_ICONS[item.type],
     });
 
     // Visible text label (not just icon)
@@ -329,7 +330,7 @@ export const VICTORY_TRACKER_STYLES = `
 .victory-tracker {
   background: var(--panel, #ffffff);
   border: 1px solid var(--line, rgba(0,0,0,0.08));
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   padding: 12px;
   margin: 8px 0;
 }
@@ -395,7 +396,7 @@ export const VICTORY_TRACKER_STYLES = `
 .victory-tracker__section--warnings {
   background: rgba(244, 67, 54, 0.1);
   padding: 8px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   border-left: 3px solid var(--danger-color, #f44336);
 }
 
@@ -412,7 +413,7 @@ export const VICTORY_TRACKER_STYLES = `
   margin-bottom: 12px;
   padding: 8px;
   background: rgba(0, 0, 0, 0.02);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .victory-tracker__item--warning {
@@ -449,14 +450,14 @@ export const VICTORY_TRACKER_STYLES = `
   position: relative;
   height: 8px;
   background: rgba(0, 0, 0, 0.08);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   margin-bottom: 4px;
 }
 
 .victory-tracker__bar {
   height: 100%;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   transition: width 0.3s ease;
 }
 
@@ -506,8 +507,8 @@ export const VICTORY_TRACKER_STYLES = `
   align-items: center;
   gap: 4px;
   padding: 4px 8px;
-  border-radius: 2px;
-  background: rgba(0, 0, 0, 0.04);
+  border-radius: var(--radius-sm);
+  background: var(--surface-inset);
 }
 
 .victory-summary__closest {
@@ -583,13 +584,13 @@ export const VICTORY_TRACKER_STYLES = `
   width: 56px;
   height: 5px;
   background: rgba(0, 0, 0, 0.08);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 
 .victory-mini-bars__fill {
   height: 100%;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   transition: width 0.3s ease;
 }
 

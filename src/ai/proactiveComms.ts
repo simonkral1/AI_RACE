@@ -1,5 +1,6 @@
 import type { GameState } from '../core/types.js';
 import { clamp } from '../core/utils.js';
+import { getObservedFaction, observedCapability } from '../core/intelligence.js';
 
 export type ProactiveComms = {
   fromFactionId: string;
@@ -30,8 +31,7 @@ export const generateProactiveComms = (
   if (!player) return [];
 
   const labs = Object.values(state.factions).filter((f) => f.type === 'lab');
-  const leader = labs.sort((a, b) => b.capabilityScore - a.capabilityScore)[0];
-  const playerLeads = leader?.id === playerFactionId;
+
 
   const candidates: Candidate[] = [];
 
@@ -43,8 +43,12 @@ export const generateProactiveComms = (
 
     const tension = getPairTension(state, faction.id, playerFactionId);
     const allied = isAllied(state, faction.id, playerFactionId);
-    const capabilityGap = player.capabilityScore - faction.capabilityScore;
-    const playerSafetyGap = player.capabilityScore - player.safetyScore;
+    const playerEstimate = observedCapability(state, faction.id, playerFactionId);
+    const playerLeads = labs.every(lab => observedCapability(state, faction.id, lab.id) <= playerEstimate);
+    const capabilityGap = playerEstimate - faction.capabilityScore;
+    const observed = getObservedFaction(state, faction.id, playerFactionId);
+    const verifiedSafety = Number(observed.safety);
+    const playerSafetyGap = Number.isFinite(verifiedSafety) ? playerEstimate - verifiedSafety : 0;
 
     // High tension: warnings / demands
     if (tension >= 45) {
@@ -80,7 +84,7 @@ export const generateProactiveComms = (
             : `${faction.name}: We need a clear safety case for your next capability push. Voluntary safeguards can prevent harsher intervention.`;
         candidates.push({
           fromFactionId: faction.id,
-          score: 80 + clamp(0, 30, playerSafetyGap) + clamp(0, 20, 45 - state.globalSafety),
+          score: 80 + clamp(playerSafetyGap, 0, 30) + clamp(45 - state.globalSafety, 0, 20),
           content: ask,
         });
       }
@@ -94,7 +98,7 @@ export const generateProactiveComms = (
           : `${faction.name}: We’re open to limited cooperation—compute-sharing or joint benchmarks—if the terms are credible and reciprocal.`;
       candidates.push({
         fromFactionId: faction.id,
-        score: 70 + clamp(0, 40, capabilityGap),
+        score: 70 + clamp(capabilityGap, 0, 40),
         content: offer,
       });
     }
@@ -105,7 +109,7 @@ export const generateProactiveComms = (
   const pick = candidates[0]!;
 
   // Probabilistic send to avoid “every turn” chatter; higher score => more likely.
-  const probability = clamp(0.18, 0.78, pick.score / 170);
+  const probability = clamp(pick.score / 170, 0.18, 0.78);
   if (rng() >= probability) return [];
 
   lastInboundTurnByFaction.set(pick.fromFactionId, state.turn);

@@ -130,12 +130,19 @@
   --shadow-shell-md:    0 12px 36px rgba(0, 0, 0, 0.50);
   --shadow-shell-lg:    0 30px 80px rgba(0, 0, 0, 0.60);
 
-  /* --- Border radius scale --- */
-  --radius-xs: 2px;
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 12px;
+  /* --- Border radius scale (graphics overhaul: soft, modern) --- */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
   --radius-full: 999px;
+
+  /* --- Glass surfaces (floating panels over the map) --- */
+  --glass-bg:        rgba(13, 20, 31, 0.86);
+  --glass-bg-strong: rgba(10, 16, 25, 0.94);
+  --glass-border:    rgba(148, 178, 210, 0.14);
+  --glass-blur:      14px;
 
   /* --- Spacing scale (4px base) --- */
   --space-0: 0px;
@@ -148,10 +155,11 @@
   --space-7: 48px;
   --space-8: 64px;
 
-  /* --- Type scale (keep existing fonts, systematize sizes) --- */
-  --font:  'IBM Plex Sans', -apple-system, sans-serif;
-  --mono:  'IBM Plex Mono', monospace;
-  --serif: 'IBM Plex Serif', Georgia, serif;
+  /* --- Type scale --- */
+  --font:    'IBM Plex Sans', -apple-system, sans-serif;
+  --mono:    'IBM Plex Mono', monospace;
+  --display: 'Space Grotesk', 'IBM Plex Sans', -apple-system, sans-serif;
+  --serif:   'Space Grotesk', 'IBM Plex Sans', Georgia, serif; /* legacy alias — headings now use the display face */
 
   --text-xs:   11px;
   --text-sm:   13px;
@@ -260,14 +268,13 @@ body.theme-light {
 }
 
 /* ============================================================
-   EDITORIAL OVERLAY CONTEXT
+   OVERLAY CONTEXT — DARK GLASS (graphics overhaul)
    Applied to .overlay, .event-modal-overlay, .tech-tree-modal-overlay,
    .faction-detail-overlay, .comparison-overlay, .relationships-overlay,
    .intro-overlay, and their card children.
-   These ALWAYS use paper tokens regardless of shell theme.
+   One cohesive frosted-glass language over the map — no more paper.
    ============================================================ */
 
-/* All modal/overlay cards get paper surface regardless of shell */
 .overlay__card,
 .event-modal,
 .tech-tree-modal,
@@ -277,62 +284,79 @@ body.theme-light {
 .relationships-modal,
 .save-manager,
 .statistics-panel,
+.gm-modal-card,
+.fchat-modal,
 .shortcuts-overlay .overlay__content {
-  --bg:        var(--paper-0);
-  --bg-warm:   var(--paper-2);
-  --panel:     var(--paper-1);
-  --panel-soft: var(--paper-2);
-  --ink:       var(--text-on-paper-primary);
-  --muted:     var(--text-on-paper-muted);
-  --text-2:    var(--text-on-paper-secondary);
-  --text-3:    var(--text-on-paper-muted);
-  --text-4:    #aaaaaa;
-  --line:      var(--border-paper-default);
-  --accent:    var(--text-on-paper-accent);
-  --accent-bright: #2d5a42;
-  --accent-2:  #8b6914;
-  --warning:   #8b6914;
-  --danger:    #8b2020;
-  background:  var(--paper-1);
-  color:       var(--text-on-paper-primary);
+  --bg:        var(--surface-1);
+  --bg-warm:   var(--surface-2);
+  --panel:     var(--surface-3);
+  --panel-soft: var(--surface-4);
+  --ink:       var(--text-on-dark-primary);
+  --muted:     var(--text-on-dark-secondary);
+  --text-2:    #c5d0da;
+  --text-3:    var(--text-on-dark-secondary);
+  --text-4:    var(--text-on-dark-muted);
+  --line:      rgba(148, 178, 210, 0.13);
+  --accent:    var(--accent-primary);
+  --accent-bright: #3a9a6a;
+  --accent-2:  var(--accent-warning);
+  --warning:   var(--accent-warning);
+  --danger:    var(--accent-danger);
+  background:  var(--glass-bg-strong);
+  color:       var(--text-on-dark-primary);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-xl);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--shadow-shell-lg);
 }
 
-/* Endgame overlay card — always paper */
+/* Endgame overlay card — same glass language */
 .overlay__card--endgame {
-  --bg:        var(--paper-0);
-  --bg-warm:   var(--paper-2);
-  --panel:     var(--paper-1);
-  --panel-soft: var(--paper-2);
-  --ink:       var(--text-on-paper-primary);
-  --muted:     var(--text-on-paper-muted);
-  --text-2:    var(--text-on-paper-secondary);
-  --text-3:    var(--text-on-paper-muted);
-  --line:      var(--border-paper-default);
-  --accent:    var(--text-on-paper-accent);
-  --accent-bright: #2d5a42;
-  --accent-2:  #8b6914;
-  --danger:    #8b2020;
-  background:  var(--paper-1);
-  color:       var(--text-on-paper-primary);
+  --bg:        var(--surface-1);
+  --bg-warm:   var(--surface-2);
+  --panel:     var(--surface-3);
+  --panel-soft: var(--surface-4);
+  --ink:       var(--text-on-dark-primary);
+  --muted:     var(--text-on-dark-secondary);
+  --text-2:    #c5d0da;
+  --text-3:    var(--text-on-dark-secondary);
+  --line:      rgba(148, 178, 210, 0.13);
+  --accent:    var(--accent-primary);
+  --accent-bright: #3a9a6a;
+  --accent-2:  var(--accent-warning);
+  --danger:    var(--accent-danger);
+  background:  var(--glass-bg-strong);
+  color:       var(--text-on-dark-primary);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-xl);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--shadow-shell-lg);
 }
 
-/* Overlays with dark backdrop always have dark scrim */
+/* Scrim behind modals */
 .overlay,
 .event-modal-overlay,
 .tech-tree-modal-overlay,
 .faction-detail-overlay,
 .comparison-overlay,
 .relationships-overlay {
-  background: rgba(10, 16, 24, 0.65);
-  backdrop-filter: blur(8px);
+  background: rgba(5, 9, 15, 0.55);
+  backdrop-filter: blur(6px);
 }
 
-/* Light-theme: slightly lighter scrim */
-body.theme-light .overlay,
-body.theme-light .event-modal-overlay,
-body.theme-light .tech-tree-modal-overlay,
-body.theme-light .faction-detail-overlay,
-body.theme-light .comparison-overlay,
-body.theme-light .relationships-overlay {
-  background: rgba(26, 26, 26, 0.50);
+/* Icon system base */
+.ic {
+  width: 1em;
+  height: 1em;
+  display: inline-block;
+  vertical-align: -0.14em;
+  flex-shrink: 0;
+}
+
+.icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }

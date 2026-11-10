@@ -180,7 +180,7 @@ export const EVENTS: EventDefinition[] = [
       {
         id: 'cybersecurity_investment',
         label: 'Invest in cybersecurity',
-        description: 'Spend big to recruit the best researchers in the world.',
+        description: 'Harden your systems against model-weight theft and espionage.',
         effects: [
           { kind: 'resource', target: 'faction', key: 'cybersecurity', delta: 6 },
           { kind: 'resource', target: 'faction', key: 'capital', delta: -6 },

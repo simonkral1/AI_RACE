@@ -13,6 +13,7 @@ import {
 } from '../src/core/victoryConditions.js';
 import { createInitialState } from '../src/core/state.js';
 import { GameState, FactionState } from '../src/core/types.js';
+import { ensureCampaignState } from '../src/core/campaign.js';
 
 const seededRng = (seed: number) => {
   let s = seed;
@@ -41,6 +42,7 @@ describe('Victory Conditions', () => {
           faction.safetyScore = VICTORY_THRESHOLDS.safeAgi.factionSafety + 5;
         }
         state.globalSafety = VICTORY_THRESHOLDS.safeAgi.globalSafety + 5;
+        ensureCampaignState(state).factions[labId].deployment = { announcedTurn: 0, launchTurn: 0, status: 'launched' };
 
         const result = checkVictoryConditions(state, labId, true);
 
@@ -73,9 +75,12 @@ describe('Victory Conditions', () => {
     });
 
     describe('Dominant Victory', () => {
-      it('detects dominant victory when lab has 80%+ capability lead', () => {
+      it('detects dominant victory when all deployment and safety milestones are complete', () => {
         const labId = 'us_lab_a';
         state.factions[labId].capabilityScore = 100;
+        state.factions[labId].safetyScore = VICTORY_THRESHOLDS.safeAgi.factionSafety;
+        state.factions[labId].canDeployAgi = true;
+        ensureCampaignState(state).factions[labId].deployment = { announcedTurn: 0, launchTurn: 0, status: 'launched' };
 
         // Set other factions to low capability
         for (const [id, faction] of Object.entries(state.factions)) {
@@ -83,6 +88,7 @@ describe('Victory Conditions', () => {
             faction.capabilityScore = 10;
           }
         }
+        state.globalSafety = VICTORY_THRESHOLDS.safeAgi.globalSafety;
 
         const result = checkVictoryConditions(state, labId, false);
 
@@ -217,6 +223,7 @@ describe('Victory Conditions', () => {
         state.factions[labId].safetyScore = 20;
         state.factions[labId].capabilityScore = 80;
         state.globalSafety = 30;
+        ensureCampaignState(state).factions[labId].deployment = { announcedTurn: 0, launchTurn: 0, status: 'launched' };
 
         const result = checkLossConditions(state, labId, true);
 

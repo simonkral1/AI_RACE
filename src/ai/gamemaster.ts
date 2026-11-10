@@ -20,6 +20,7 @@ import {
   gmActionReview,
 } from './gmClient.js';
 import { extractJsonSnippet } from './llmParsing.js';
+import { getObservedFaction } from '../core/intelligence.js';
 
 const GENERIC_TEXT_FALLBACK = 'The AGI race continues. Choose your path wisely.';
 const DEFAULT_GAMEMASTER_TIMEOUT_MS = 20_000;
@@ -150,8 +151,8 @@ export interface Gamemaster {
     targets: DirectiveActionTarget[],
     maxActions: number,
   ): Promise<DirectiveActionInterpretation>;
-  getGameSummary(state: GameState): Promise<string>;
-  askQuestion(question: string, state: GameState): Promise<string>;
+  getGameSummary(state: GameState, factionId?: string): Promise<string>;
+  askQuestion(question: string, state: GameState, factionId?: string): Promise<string>;
   /** Generate an analytical opening briefing when the game starts */
   generateOpeningNarration(state: GameState, factionId: string): Promise<string>;
   /** Narrate what happened during a turn — GM summarizes player and AI actions */
@@ -274,26 +275,11 @@ const TEMPLATE_RESPONSES = {
   eventIntro: (event: EventDefinition) => {
     return `Event brief: ${event.title}. ${event.description} Evaluate each option by short-term gain, exposure, and downstream safety impact.`;
   },
-  turnSummary: (state: GameState, playerActions: string[] = [], diceRoll?: number) => {
+  turnSummary: (state: GameState, playerActions: string[] = [], _diceRoll?: number) => {
     const actionsText = playerActions.length > 0
       ? ` You attempted: ${playerActions.join(', ')}.`
       : '';
-
-    if (diceRoll === undefined) {
-      return `Quarter ${state.quarter} of ${state.year} concludes.${actionsText} Global safety stands at ${Math.round(state.globalSafety)}%.`;
-    }
-
-    const rollBand = diceRoll <= 5
-      ? 'adverse variance'
-      : diceRoll <= 10
-        ? 'mild setback'
-        : diceRoll <= 15
-          ? 'expected progress'
-          : diceRoll <= 19
-            ? 'strong progress'
-            : 'exceptional progress';
-
-    return `Quarter ${state.quarter} of ${state.year} closes.${actionsText} Uncertainty signal: ${diceRoll} (${rollBand}). Global safety is ${Math.round(state.globalSafety)}%.`;
+    return `Quarter ${state.quarter} of ${state.year} concludes.${actionsText} Global safety stands at ${Math.round(state.globalSafety)}%.`;
   },
 };
 
@@ -551,68 +537,32 @@ const buildJsonAnswerInstruction = (maxWords: number): string =>
     `- Keep the answer under ${maxWords} words.`,
   ].join('\n');
 
-// Format state for prompts
+// All player-facing advice uses the same information boundary as the dossier.
 const formatStateForPrompt = (state: GameState, factionId?: string): string => {
-  const factionData = Object.values(state.factions).map(f => ({
-    id: f.id,
-    name: f.name,
-    type: f.type,
-    capabilityScore: Math.round(f.capabilityScore * 10) / 10,
-    safetyScore: Math.round(f.safetyScore * 10) / 10,
-    trust: Math.round(f.resources.trust * 10) / 10,
-    hardPower: Math.round(f.hardPower * 10) / 10,
-    canDeployAgi: f.canDeployAgi,
+  const factions = Object.values(state.factions).map(faction => ({
+    id: faction.id,
+    name: faction.name,
+    type: faction.type,
+    intelligence: getObservedFaction(state, factionId ?? 'public-observer', faction.id),
+    publicTrust: Math.round(faction.resources.trust),
   }));
-
-  const focusFaction = factionId ? state.factions[factionId] : null;
-
+  const focus = factionId ? state.factions[factionId] : null;
   return JSON.stringify({
-    year: state.year,
-    quarter: state.quarter,
-    turn: state.turn,
-    globalSafety: Math.round(state.globalSafety * 10) / 10,
-    gameOver: state.gameOver,
+    year: state.year, quarter: state.quarter, turn: state.turn,
+    globalSafety: state.globalSafety, gameOver: state.gameOver,
     winnerId: state.winnerId ?? null,
-    factions: factionData,
-    focusFaction: focusFaction ? {
-      id: focusFaction.id,
-      name: focusFaction.name,
-      resources: focusFaction.resources,
-      research: focusFaction.research,
-      safetyCulture: focusFaction.safetyCulture,
-      opsec: focusFaction.opsec,
-      hardPower: focusFaction.hardPower,
+    factions,
+    focusFaction: focus ? {
+      id: focus.id, name: focus.name, resources: focus.resources,
+      research: focus.research, researchTarget: focus.researchTarget,
+      safetyCulture: focus.safetyCulture, opsec: focus.opsec,
+      commitments: state.campaign?.factions[focus.id],
     } : null,
+    informationRule: 'Use only the supplied observations. Unverified values are unknown; ranges are estimates. Do not infer secret actions or research goals.',
   }, null, 2);
 };
 
-const formatCompactStateForPrompt = (state: GameState, factionId?: string): string => {
-  const factions = Object.values(state.factions)
-    .map((faction) => ({
-      id: faction.id,
-      name: faction.name,
-      type: faction.type,
-      capability: Math.round(faction.capabilityScore * 10) / 10,
-      safety: Math.round(faction.safetyScore * 10) / 10,
-      trust: Math.round(faction.resources.trust * 10) / 10,
-      compute: Math.round(faction.resources.compute * 10) / 10,
-      canDeployAgi: faction.canDeployAgi,
-    }))
-    .sort((a, b) => b.capability - a.capability);
-
-  const focus = factionId ? factions.find((item) => item.id === factionId) ?? null : null;
-
-  return JSON.stringify({
-    year: state.year,
-    quarter: state.quarter,
-    turn: state.turn,
-    globalSafety: Math.round(state.globalSafety * 10) / 10,
-    gameOver: state.gameOver,
-    winnerId: state.winnerId ?? null,
-    leadersByCapability: factions.slice(0, 3),
-    focusFaction: focus,
-  }, null, 2);
-};
+const formatCompactStateForPrompt = formatStateForPrompt;
 
 const normalizeForMatch = (text: string): string =>
   text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -971,7 +921,9 @@ Return JSON only with this exact shape:
 }
 
 Rules:
-- Choose exactly ${Math.max(1, maxActions)} orders when possible.
+- Choose between one and ${Math.max(1, maxActions)} orders that directly express the directive.
+- Do not add unrelated actions or duplicate an order just to fill unused slots.
+- Preserve the player's stated targets, priorities, and constraints.
 - Use only allowed action ids.
 - Use a targetFactionId only for actions that require a target.
 - If a target is required, it must be one of the valid targets.
@@ -1003,7 +955,7 @@ Rules:
         maxActions,
       );
 
-      if (orders.length < Math.max(1, maxActions)) {
+      if (!orders.length || orders.length !== Math.min(rawOrders.length, Math.max(1, maxActions))) {
         return { orders: [], source: 'error', note: DIRECTIVE_ACTION_ERROR_NOTE };
       }
 
@@ -1017,9 +969,9 @@ Rules:
     }
   };
 
-  const getGameSummary = async (state: GameState): Promise<string> => {
+  const getGameSummary = async (state: GameState, factionId?: string): Promise<string> => {
     const outputConfig: TextOutputConfig = { kind: 'summary', maxWords: 100, maxSentences: 5 };
-    const stateJson = formatCompactStateForPrompt(state);
+    const stateJson = formatCompactStateForPrompt(state, factionId);
     const recentHistory = history.slice(-10);
     const prompt = `Current game state:
 ${stateJson}
@@ -1033,9 +985,9 @@ ${buildJsonAnswerInstruction(outputConfig.maxWords)}`;
     return callForTextViaGm(gmSummary, prompt, outputConfig, TEMPLATE_RESPONSES.summary(state));
   };
 
-  const askQuestion = async (question: string, state: GameState): Promise<string> => {
+  const askQuestion = async (question: string, state: GameState, factionId?: string): Promise<string> => {
     const outputConfig: TextOutputConfig = { kind: 'question', maxWords: 80, maxSentences: 4 };
-    const stateJson = formatCompactStateForPrompt(state);
+    const stateJson = formatCompactStateForPrompt(state, factionId);
     const prompt = `Game state: ${stateJson}
 
 Player asks: "${question}"
@@ -1069,43 +1021,28 @@ ${buildJsonAnswerInstruction(outputConfig.maxWords)}`;
     factionId: string,
     turnLog: string[],
     playerActions?: string[],
-    diceRoll?: number,
+    _diceRoll?: number,
   ): Promise<string> => {
     const outputConfig: TextOutputConfig = { kind: 'turn', maxWords: 80, maxSentences: 4 };
     const resolvedPlayerActions = playerActions ?? [];
     const turnNarrativeLog = turnLog.slice(-8).map((entry) => sanitizeLogForNarrative(entry));
-    const resolvedDiceRoll = typeof diceRoll === 'number'
-      ? Math.max(1, Math.min(20, Math.floor(diceRoll)))
-      : undefined;
-    const diceOutcome = resolvedDiceRoll === undefined
-      ? 'No roll provided.'
-      : resolvedDiceRoll <= 5
-        ? 'Adverse variance (1-5)'
-        : resolvedDiceRoll <= 10
-          ? 'Mild setback (6-10)'
-          : resolvedDiceRoll <= 15
-            ? 'Expected progress (11-15)'
-            : resolvedDiceRoll <= 19
-              ? 'Strong progress (16-19)'
-              : 'Exceptional progress (20)';
 
     const prompt = `Turn ${state.turn} complete. Year ${state.year} Q${state.quarter}.
 Faction: ${state.factions[factionId]?.name ?? factionId}
 Events this turn: ${turnNarrativeLog.length > 0 ? turnNarrativeLog.join('; ') : 'None'}
 Player chosen actions: ${resolvedPlayerActions.length > 0 ? resolvedPlayerActions.join('; ') : 'None listed'}
-Uncertainty indicator (d20): ${resolvedDiceRoll ?? 'None'} -> ${diceOutcome}
 
 Write a brief end-of-turn narrative briefing with an analyst voice.
 Keep it vivid but concrete, and directly reference what the player tried this turn.
 Never use variable names, IDs, or code-like notation.
-Use this interpretation: 1-5 adverse variance, 6-10 mild setback, 11-15 expected progress, 16-19 strong progress, 20 exceptional progress.
+Base the briefing on the logged events, chosen actions, and resulting state. Do not invent an outcome disconnected from those facts.
 
 ${buildJsonAnswerInstruction(outputConfig.maxWords)}`;
     return callForTextViaGm(
       gmTurnSummary,
       prompt,
       outputConfig,
-      TEMPLATE_RESPONSES.turnSummary(state, resolvedPlayerActions, resolvedDiceRoll),
+      TEMPLATE_RESPONSES.turnSummary(state, resolvedPlayerActions),
     );
   };
 

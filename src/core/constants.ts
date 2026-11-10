@@ -2,8 +2,8 @@ export const MAX_STAT = 100;
 export const MIN_STAT = 0;
 
 export const SAFETY_THRESHOLDS = {
-  faction: 70,
-  global: 60,
+  faction: 85,
+  global: 75,
 };
 
 export const ACTION_POINTS_PER_TURN = 2;
@@ -14,7 +14,7 @@ export const OPENNESS_MULTIPLIERS = {
     research: 0.9,
     trustDelta: 2,
     globalSafetyDelta: 1,
-    safetyDelta: 1,
+    safetyDelta: 0,
     capabilityDelta: 0,
   },
   secret: {
@@ -53,6 +53,6 @@ export const VICTORY_SUSTAIN_TURNS = 2;    // Condition must hold this many cons
 
 // Government victory thresholds
 export const GOVERNMENT_VICTORY = {
-  allLabsSafeThreshold: 60, // All labs must have safetyScore >= this
-  globalSafetyThreshold: 55, // Global safety must be >= this
+  allLabsSafeThreshold: 70,
+  globalSafetyThreshold: 65,
 };

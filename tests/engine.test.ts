@@ -3,6 +3,7 @@ import { resolveTurn, checkGovernmentVictory } from '../src/core/engine.js';
 import { createInitialState } from '../src/core/state.js';
 import { SAFETY_THRESHOLDS, ACTION_POINTS_PER_TURN, GOVERNMENT_VICTORY, MAX_TURN } from '../src/core/constants.js';
 import { ActionChoice, GameState } from '../src/core/types.js';
+import { ensureCampaignState } from '../src/core/campaign.js';
 
 const seededRng = (seed: number) => {
   let s = seed;
@@ -47,7 +48,7 @@ describe('resolveTurn', () => {
   });
 
   describe('income application', () => {
-    it('applies income to all factions', () => {
+    it('keeps faction capital finite while income and operating costs resolve', () => {
       const state = createInitialState();
       const rng = seededRng(42);
 
@@ -59,23 +60,32 @@ describe('resolveTurn', () => {
       resolveTurn(state, {}, rng);
 
       for (const [id, faction] of Object.entries(state.factions)) {
-        expect(faction.resources.capital).toBeGreaterThanOrEqual(initialCapitals[id]);
+        expect(Number.isFinite(faction.resources.capital)).toBe(true);
+        expect(faction.resources.capital).toBeGreaterThanOrEqual(0);
       }
+      // Income is not guaranteed to exceed every opening commitment or upkeep,
+      // but the economy must still have resolved for at least one faction.
+      expect(Object.entries(state.factions).some(([id, faction]) => faction.resources.capital !== initialCapitals[id])).toBe(true);
     });
 
     it('income scales with trust and influence for labs', () => {
       const state = createInitialState();
+      const baseline = createInitialState();
       const rng = seededRng(42);
 
       const lab = Object.values(state.factions).find(f => f.type === 'lab')!;
       lab.resources.capital = 20;
       lab.resources.trust = 100;
       lab.resources.influence = 100;
+      const baselineLab = Object.values(baseline.factions).find(f => f.type === 'lab')!;
+      baselineLab.resources.capital = 20;
 
       const initialCapital = lab.resources.capital;
       resolveTurn(state, {}, rng);
+      resolveTurn(baseline, {}, seededRng(42));
 
-      expect(lab.resources.capital).toBeGreaterThan(initialCapital + 4);
+      expect(lab.resources.capital).toBeGreaterThan(initialCapital);
+      expect(lab.resources.capital).toBeGreaterThan(baselineLab.resources.capital);
     });
   });
 
@@ -130,7 +140,7 @@ describe('resolveTurn', () => {
 
       resolveTurn(state, choices, rng);
 
-      expect(state.log.some(l => l.includes('invalid action'))).toBe(true);
+      expect(state.log.some(l => l.includes('invalid action —'))).toBe(true);
     });
 
     it('applies resource deltas from actions', () => {
@@ -149,6 +159,22 @@ describe('resolveTurn', () => {
 
       // build_compute costs 10 capital, gives 8 compute
       expect(state.factions[factionId].resources.capital).toBeLessThan(50);
+    });
+
+    it('delivers owned compute only after the two-quarter build project completes', () => {
+      const state = createInitialState();
+      const factionId = 'us_lab_a';
+      const initialCompute = state.factions[factionId].resources.compute;
+      const build: Record<string, ActionChoice[]> = {
+        [factionId]: [{ actionId: 'build_compute', openness: 'open' }],
+      };
+
+      resolveTurn(state, build, seededRng(42));
+      expect(state.factions[factionId].resources.compute).toBe(initialCompute);
+      resolveTurn(state, {}, seededRng(42));
+      expect(state.factions[factionId].resources.compute).toBe(initialCompute);
+      resolveTurn(state, {}, seededRng(42));
+      expect(state.factions[factionId].resources.compute).toBeGreaterThan(initialCompute);
     });
   });
 
@@ -264,17 +290,19 @@ describe('resolveTurn', () => {
       const govId = 'us_gov';
       const labId = 'us_lab_a';
 
-      const initialCap = state.factions[labId].capabilityScore;
-
       const choices: Record<string, ActionChoice[]> = {
         [govId]: [
           { actionId: 'regulate', openness: 'open', targetFactionId: labId },
         ],
       };
 
-      resolveTurn(state, choices, rng);
+      const baseline = structuredClone(state);
+      resolveTurn(baseline, {}, seededRng(42));
+      resolveTurn(state, choices, seededRng(42));
 
-      expect(state.factions[labId].capabilityScore).toBeLessThan(initialCap);
+      // Automatic research/tech effects can raise capability during a turn;
+      // regulation must still lower it relative to the same no-action turn.
+      expect(state.factions[labId].capabilityScore).toBeLessThan(baseline.factions[labId].capabilityScore);
     });
 
     it('counterintel increases opsec', () => {
@@ -318,7 +346,7 @@ describe('resolveTurn', () => {
       resolveTurn(state, choices, rng);
 
       expect(state.gameOver).toBe(false);
-      expect(state.log.some(l => l.includes('without the breakthrough'))).toBe(true);
+      expect(state.log.some(l => l.includes('Unlock the AGI breakthrough first.'))).toBe(true);
     });
 
     it('safe AGI deployment wins the game', () => {
@@ -340,6 +368,13 @@ describe('resolveTurn', () => {
         ],
       };
 
+      // The first action announces a public deployment window. Launch only
+      // after two quarters have elapsed.
+      resolveTurn(state, choices, rng);
+      expect(state.gameOver).toBe(false);
+      expect(state.campaign?.factions[factionId].deployment?.launchTurn).toBe(state.turn + 2);
+      resolveTurn(state, {}, rng);
+      expect(state.gameOver).toBe(false);
       resolveTurn(state, choices, rng);
 
       expect(state.gameOver).toBe(true);
@@ -363,6 +398,9 @@ describe('resolveTurn', () => {
       };
 
       resolveTurn(state, choices, rng);
+      expect(state.gameOver).toBe(false);
+      resolveTurn(state, {}, rng);
+      resolveTurn(state, choices, rng);
 
       expect(state.gameOver).toBe(true);
       expect(state.winnerId).toBeUndefined();
@@ -376,9 +414,14 @@ describe('resolveTurn', () => {
     // because influence is clamped to 100, below the alliance/control thresholds.
     const rigDominantVictory = (state: GameState) => {
       state.factions['us_lab_a'].capabilityScore = 95; // >= dominant minCapability
+      state.factions['us_lab_a'].safetyScore = SAFETY_THRESHOLDS.faction;
+      state.factions['us_lab_a'].canDeployAgi = true;
+      ensureCampaignState(state).factions['us_lab_a'].deployment = { announcedTurn: 0, launchTurn: 0, status: 'launched' };
       for (const faction of Object.values(state.factions)) {
+        faction.safetyScore = SAFETY_THRESHOLDS.faction;
         if (faction.type === 'lab' && faction.id !== 'us_lab_a') faction.capabilityScore = 5;
       }
+      state.globalSafety = SAFETY_THRESHOLDS.global;
     };
 
     it('does not award a decisive victory before EARLIEST_DECISIVE_TURN', () => {
@@ -542,6 +585,7 @@ describe('resolveTurn', () => {
         }
       }
       state.globalSafety = GOVERNMENT_VICTORY.globalSafetyThreshold + 5;
+      state.turn = MAX_TURN;
 
       const result = checkGovernmentVictory(state);
 
@@ -592,6 +636,7 @@ describe('resolveTurn', () => {
       // Set US gov to have highest influence
       state.factions['us_gov'].resources.influence = 100;
       state.factions['cn_gov'].resources.influence = 50;
+      state.turn = MAX_TURN;
 
       const result = checkGovernmentVictory(state);
 

@@ -675,3 +675,32 @@ Original prompt: "Let's try to make a plan for building a kind of video game... 
   - `npm run build` → pass (vite build, 71 modules, 883ms)
   - `npm test -- --run` → 274 passed, 12 failed (same pre-existing heuristic.test.ts failures, no new failures)
   - `npx playwright install chromium` → FAILED (network download blocked in environment); E2E tests not runnable; noted in PR body
+
+## 2026-09-06 — Campaign design implementation
+
+Implemented the recommendations in `docs/GAME_DESIGN_REVIEW.md` with three Luna agents and a root integration pass. See `docs/GAME_DESIGN_IMPLEMENTATION.md` for the complete mapping.
+
+- Added campaign state for owned compute projects, expiring leases, products/market income, faction obligations, safety deficit/incidents, institutional crises, deployment windows, written agreements, bilateral trust, map assets, and dated intelligence.
+- Added explicit research goals and dependency funding, one unlock per quarter, mechanically distinct research perks, milestone progress, and remaining project cost/pacing estimates.
+- Integrated expanded events and a persisted whistleblower chain; pending events and exactly-once decisions survive saves. Global-safety event contributions now persist.
+- Directives prepare two editable action cards before commitment. Execution validates costs and targets and records actual deltas. Narration is prose-only and uses resolved-state snapshots. Plan, research, economy, and agreement controls are in the existing command rail; secondary sections collapse.
+- Unified launch and government thresholds, required actual safe launch for every lab ending, made government influence thresholds reachable, corrected espionage probability clamps and negative research gains, and added recoverable consequences for institutional failures.
+- Enforced intelligence boundaries in dossiers, AI/advisor prompts, journals, and action reviews. Contract expiry removes grants and lingering agreement benefits.
+- Replaced calendar-based initiative rotation with seeded shuffle after discovering fixed-quarter launch favoritism in simulation.
+- Validation so far: 374 unit tests pass, TypeScript clean, production build passes. Existing 34-browser-test suite and new 5-test campaign suite each passed; combined run found one stale directive-note assertion, now rewritten to verify the actual locked directive, pre-commit error, and unchanged turn. Eight-quarter smoke playtest: 6 scenarios pass, 3 events resolved.
+- Final validation: 374/374 unit tests, 39/39 browser tests (31 player/campaign + 8 endgame), TypeScript and build pass; smoke 6/6. Seed 101/24-quarter simulation ends in a DeepCent safe-AGI victory.
+- Final 100-seed batch with distributed late research costs: 99 safe-AGI + 1 control victory, mean 20.4 turns; 0/100 early capability saturation. Winners: DeepCent 67, Nexus 31, OpenBrain 1, US Executive 1. The remaining DeepCent policy advantage, high late cash reserves, and rare government victories are documented playtest targets. Planning rejects 215/19,732 candidate slots (1.1%) before replacing them legally.
+- Late technology costs: coder 180, swarms 180, researcher 280, recursive improvement 400, AGI 700. Faction AI doctrines now prioritize different prerequisite paths. Live LLM services have not been exercised; browser runs use `no_llm=1`.
+
+## 2026-09-07 — Open-ended actions, navigable map, mechanics guide
+
+User requested freeform-only action input, removal of the action dropdown, easier map navigation with China unobstructed, and a list of game mechanics. Two Luna agents handled the map and source-based mechanics documentation under root integration review.
+
+- Removed quarter action dropdowns, preset situation response buttons, and preset map orders. The pinned multiline composer prepares up to two supported actions in a read-only expected-effects preview. A focused single directive no longer gains filler actions.
+- Drafts survive rail rerenders; Enter inserts a newline, Ctrl/Meta+Enter prepares. Advancing with an unsent draft prepares it without spending a quarter. Editing invalidates the old plan, and interpretation failures expose retry without silently substituting actions.
+- Removed default player orders. A quarter without a directive continues research goals, projects, income, and other factions, with no new player action. Invalid plans ask for revised wording rather than a nonexistent manual selector.
+- Map geography uses the width beside the command rail, so China is visible. Added visible zoom/reset controls, keyboard navigation, pinch, and preserved camera state. Compact labels and displaced badges improve small-screen readability; corrected pinch-to-one-finger transitions.
+- Added `docs/GAME_MECHANICS.md`; updated intro instructions, implementation notes, and AGENTS handoff for the freeform workflow.
+- Validation: 375 unit tests, 34 existing game/endgame browser tests, 8 campaign tests, and 3 map tests passed across targeted runs. TypeScript and build pass (existing `child_process` browser warning only). Inspected full desktop/mobile screenshots and the bundled web-game client's deterministic quarter screenshot/state; no new browser error artifact was produced. Asset anchors stay geographic, with connectors to displaced labels; China dossier drafting creates no immediate orders.
+- Runtime: Vite on 127.0.0.1:5173 and local AI server on 127.0.0.1:8788 are running. A single live interpreter check was rejected before execution by automatic approval review because it would transmit test game state/directive to the configured AI provider. No bypass was attempted; mocked interpretation/retry/execution checks passed. Live inference needs explicit approval before verification.
+- Follow-up playtesting remains the prior faction-balance work; this pass changes input/navigation and does not retune campaign balance.

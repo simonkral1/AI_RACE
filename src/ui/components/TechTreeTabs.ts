@@ -1,5 +1,6 @@
 // Tech Tree Tabs - Tab navigation for branch selection
 import { el, div, BRANCH_COLORS } from './base.js';
+import { icon as svgIcon } from '../icons.js';
 import { BranchId } from '../../core/types.js';
 
 export interface TabInfo {
@@ -14,35 +15,35 @@ export const BRANCH_TABS: TabInfo[] = [
   {
     id: 'capabilities',
     name: 'Capabilities',
-    icon: '\u26A1', // Lightning bolt
+    icon: 'zap',
     color: '#b84c42',
     description: 'Core AI advancement technologies',
   },
   {
     id: 'safety',
     name: 'Safety',
-    icon: '\uD83D\uDEE1\uFE0F', // Shield
+    icon: 'shield',
     color: '#3d7a3a',
     description: 'Alignment and oversight systems',
   },
   {
     id: 'ops',
     name: 'Operations',
-    icon: '\u2699\uFE0F', // Gear
+    icon: 'gear',
     color: '#4a6eb8',
     description: 'Infrastructure and scaling',
   },
   {
     id: 'hardPower',
     name: 'Hard Power',
-    icon: '\u2694\uFE0F', // Crossed swords
+    icon: 'swords',
     color: '#b0642d',
     description: 'Deterrence and military capability',
   },
   {
     id: 'policy',
     name: 'Policy',
-    icon: '\uD83D\uDCDC', // Scroll
+    icon: 'scroll',
     color: '#8a5cb8',
     description: 'Governance and coordination',
   },
@@ -78,10 +79,8 @@ export function renderTechTreeTabs(options: TechTreeTabsOptions): HTMLElement {
     tabEl.style.setProperty('--tab-color', tab.color);
 
     // Tab icon
-    const iconEl = div({
-      className: 'tech-tabs__icon',
-      text: tab.icon,
-    });
+    const iconEl = div({ className: 'tech-tabs__icon' });
+    iconEl.innerHTML = svgIcon(tab.icon);
 
     // Tab content
     const contentEl = div({ className: 'tech-tabs__content' });

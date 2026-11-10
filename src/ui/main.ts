@@ -4,7 +4,11 @@ import './simple.css';
 
 import { createInitialState } from '../core/state.js';
 import { resolveTurn, getAction } from '../core/engine.js';
-import { applyTechEffects } from '../core/tech.js';
+import { purchaseTech, setResearchTarget } from '../core/tech.js';
+import { ensureCampaignState, proposeAgreement, respondToAgreement, shouldAcceptAgreement, withdrawDeployment, AGREEMENT_TERMS, type AgreementKind } from '../core/campaign.js';
+import { getObservedFaction, getVisibleLog } from '../core/intelligence.js';
+import { validateActionPlan } from '../core/actionRules.js';
+import { selectCampaignEvent, resolveCampaignEvent } from '../core/campaignEvents.js';
 import { ACTION_POINTS_PER_TURN, STARTING_RESEARCH_POINTS } from '../core/constants.js';
 import {
   addUnifiedResearch,
@@ -19,19 +23,15 @@ import { decideActions } from '../ai/decideActions.js';
 import { getFactionChatReply } from '../ai/factionComms.js';
 import { generateProactiveComms } from '../ai/proactiveComms.js';
 import {
-  applyNarrativeEffects,
-  generateDirective,
-  resolveNarrativeEffects,
   type NarrativeDirective,
 } from '../ai/narrativeAI.js';
 import { mulberry32, round1, clamp } from '../core/utils.js';
 import { ActionChoice, ActionDefinition, GameState, TechNode, BranchId } from '../core/types.js';
 import { TECH_TREE } from '../data/techTree.js';
 import { ACTIONS } from '../data/actions.js';
-import { EVENTS, selectEvent, type EventDefinition, type EventChoice, type EventEffect } from '../data/events.js';
+import { type EventDefinition, type EventChoice, type EventEffect } from '../data/events.js';
 import { applyEventEffects as applyEventEffectsCore } from '../core/eventEffects.js';
 import { formatEffectPreviewText } from '../core/effectFormatter.js';
-import { pickEventChoice } from '../ai/eventAI.js';
 import { generateDialogue, type DialogueLine } from '../ai/dialogueAI.js';
 import { saveToLocalStorage, loadFromLocalStorage } from '../core/persistence.js';
 import { startTutorial, hasTutorialCompleted } from './tutorial.js';
@@ -158,19 +158,8 @@ let commsFeed: DialogueLine[] = [];
 const autoStart = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('autostart') === '1';
 let campaignStarted = autoStart;
 
-const DEFAULT_PLAYER_ORDER: ActionChoice = {
-  actionId: 'research_capabilities',
-  openness: 'open',
-  targetFactionId: undefined,
-};
-
-const normalizeOrders = (orders: ActionChoice[]): ActionChoice[] => {
-  const normalized = orders.slice(0, ACTION_POINTS_PER_TURN).map((order) => ({ ...order }));
-  while (normalized.length < ACTION_POINTS_PER_TURN) {
-    normalized.push({ ...DEFAULT_PLAYER_ORDER });
-  }
-  return normalized;
-};
+const normalizeOrders = (orders: ActionChoice[]): ActionChoice[] =>
+  orders.slice(0, ACTION_POINTS_PER_TURN).map(order => ({ ...order }));
 
 const normalizeResearchForAllFactions = (): void => {
   for (const faction of Object.values(state.factions)) {
@@ -188,10 +177,7 @@ grantPlayerStartingResearch();
 normalizeResearchForAllFactions();
 
 // Store player orders as ActionChoice[] for the new component system
-let playerOrders: ActionChoice[] = normalizeOrders([
-  { actionId: 'research_capabilities', openness: 'open', targetFactionId: undefined },
-  { actionId: 'research_capabilities', openness: 'open', targetFactionId: undefined },
-]);
+let playerOrders: ActionChoice[] = [];
 
 // Store player's narrative directive (free-form action)
 let narrativeDirective = '';
@@ -201,6 +187,8 @@ let directiveInterpretationNote = 'Submit a directive to update your quarter pla
 let directiveInterpretationSource: 'llm' | 'fallback' | 'error' = 'fallback';
 let directiveInterpretationPending = false;
 let directiveInterpretationRequestKey = 0;
+let preparedDirective = '';
+let isAdvancing = false;
 
 // Gamemaster AI instance and state
 const gamemaster: Gamemaster = createGamemaster();
@@ -308,7 +296,7 @@ const getTension = (state: GameState): string => {
 
 const getAgiClock = (state: GameState): string => {
   const best = Math.max(...Object.values(state.factions).map((f) => f.capabilityScore));
-  if (state.gameOver) return state.winnerId ? 'Resolved' : 'Catastrophe';
+  if (state.gameOver) return state.winnerId ? 'Resolved' : state.lossType === 'catastrophe' ? 'Catastrophe' : 'Stalemate';
   if (best > 70) return 'Late phase';
   if (best > 45) return 'Mid phase';
   if (best > 25) return 'Early phase';
@@ -392,14 +380,6 @@ const summarizeOrdersForDirectiveNote = (
     .join(' | ');
 };
 
-const setDirectiveInterpretationFromOrders = (
-  source: 'llm' | 'fallback' | 'error',
-  prefix: string,
-): void => {
-  directiveInterpretationSource = source;
-  directiveInterpretationNote = `${prefix}: ${summarizeOrdersForDirectiveNote(playerOrders)}`;
-};
-
 const syncNarrativeDirective = (): void => {
   narrativeDirective = lockedDirectives.join(' | ').trim();
 };
@@ -407,7 +387,7 @@ const syncNarrativeDirective = (): void => {
 const updateLockedDirectiveNote = (): void => {
   directiveInterpretationSource = 'fallback';
   if (!lockedDirectives.length) {
-    directiveInterpretationNote = 'No directives locked. Confirm directives to queue next turn actions.';
+    directiveInterpretationNote = 'Write your directive above. Advancing without one continues ongoing projects and the economy only.';
     return;
   }
   const count = lockedDirectives.length;
@@ -415,17 +395,15 @@ const updateLockedDirectiveNote = (): void => {
 };
 
 const resetPlayerOrdersForFaction = (): void => {
-  const allowed = getPlayerAllowedActions();
-  const defaultActionId = allowed[0]?.id ?? 'research_capabilities';
-  playerOrders = normalizeOrders([
-    { actionId: defaultActionId, openness: 'open', targetFactionId: undefined },
-    { actionId: defaultActionId, openness: 'open', targetFactionId: undefined },
-  ]);
+  playerOrders = [];
   activeOrderIndex = 0;
-  setDirectiveInterpretationFromOrders('fallback', 'Current plan');
+  updateLockedDirectiveNote();
 };
 
 const clearDirectiveQueue = (): void => {
+  preparedDirective = '';
+  directiveInterpretationPending = false;
+  directiveInterpretationRequestKey += 1;
   lockedDirectives = [];
   directiveDraft = '';
   syncNarrativeDirective();
@@ -460,43 +438,34 @@ const applyEventEffects = (effects: EventEffect[], factionId: string): void => {
 };
 
 const handleTechResearch = (techId: string): void => {
+  if (isAdvancing || state.gameOver || pendingEvent) return;
   const faction = state.factions[playerFactionId];
   if (!faction) return;
-
-  const tech = TECH_TREE.find((entry) => entry.id === techId);
+  const tech = TECH_TREE.find(entry => entry.id === techId);
   if (!tech) return;
-  if (!isTechAvailableForFaction(tech, faction)) {
-    state.log.push(`${tech.name} is not available to ${faction.name}.`);
-    render(state);
-    return;
-  }
-
-  const researchPool = getUnifiedResearchPool(faction);
-
-  if (researchPool >= tech.cost) {
-    faction.unlockedTechs.add(techId);
-    applyTechEffects(faction, tech.effects);
-
-    spendUnifiedResearch(faction, tech.cost);
-
-    state.log.push(`${faction.name} unlocked ${tech.name}`);
-    render(state);
+  const campaign = ensureCampaignState(state).factions[playerFactionId];
+  if (campaign.lastResearchPurchaseTurn !== state.turn && purchaseTech(faction, techId)) {
+    campaign.lastResearchPurchaseTurn = state.turn;
+    state.log.push(`${faction.name} unlocked ${tech.name}.`);
+  } else if (setResearchTarget(faction, techId)) {
+    state.log.push(`${faction.name} committed research to ${tech.name}; prerequisites and cost will be funded across quarters.`);
   } else {
-    state.log.push(`Not enough research points (need ${tech.cost}, have ${Math.floor(researchPool)})`);
-    render(state);
+    state.log.push('This technology is already owned or unavailable to your faction.');
   }
+  state.globalSafety = computeGlobalSafety(state);
+  autosave(state, { playerFactionId, eventHistory });
+  render(state);
 };
 
 const renderLog = (state: GameState): void => {
   if (!recentActions) return;
   recentActions.innerHTML = '';
-  const entries = state.log.slice(-6).reverse();
+  const entries = getVisibleLog(state, playerFactionId).slice(-6).reverse();
   for (const entry of entries) {
     const li = document.createElement('li');
     li.textContent = entry;
     recentActions.appendChild(li);
   }
-  state.log.length = 0;
 };
 
 const formatEffectPreview = formatEffectPreviewText;
@@ -613,7 +582,7 @@ const handleGamemasterMessage = async (message: string): Promise<void> => {
 
   try {
     // Ask the gamemaster
-    const response = await withRequestTimeout(gamemaster.askQuestion(message, state));
+    const response = await withRequestTimeout(gamemaster.askQuestion(message, state, playerFactionId));
     gamemasterChatHistory = [
       ...gamemasterChatHistory,
       { role: 'assistant' as const, content: response, timestamp: Date.now() },
@@ -680,7 +649,7 @@ const handleGamemasterQuickAction = async (action: QuickActionType): Promise<voi
         break;
 
       case 'get-summary':
-        response = await withRequestTimeout(gamemaster.getGameSummary(state));
+        response = await withRequestTimeout(gamemaster.getGameSummary(state, playerFactionId));
         gamemasterChatHistory = [
           ...gamemasterChatHistory,
           { role: 'user' as const, content: 'Give me a game summary', timestamp: Date.now() },
@@ -753,7 +722,7 @@ const renderFocusCard = (state: GameState): void => {
   if (!faction) return;
   const reveal = canSeeExact(faction.id);
   const capital = reveal ? round1(faction.resources.capital) : bandFor(faction.resources.capital).label;
-  const safety = reveal ? round1(faction.safetyScore) : bandFor(faction.safetyScore).label;
+  const safety = getObservedFaction(state, playerFactionId, faction.id).safety;
   const compute = reveal ? round1(faction.resources.compute) : bandFor(faction.resources.compute).label;
   const cyber = reveal ? round1(faction.resources.cybersecurity) : bandFor(faction.resources.cybersecurity).label;
   const softPower = round1(faction.resources.trust);
@@ -793,19 +762,46 @@ const renderVictoryTrackerUI = (state: GameState): void => {
   victoryTrackerContainer.replaceChildren(trackerElement);
 };
 
+const prepareDirectivePlan = async (): Promise<void> => {
+  const text = lockedDirectives.join(' | ').trim();
+  const requestKey = ++directiveInterpretationRequestKey;
+  preparedDirective = '';
+  if (!text) { directiveInterpretationPending = false; updateLockedDirectiveNote(); render(state); return; }
+  directiveInterpretationPending = true;
+  directiveInterpretationNote = 'Interpreting your directive...';
+  render(state);
+  try {
+    const interpretation = await withRequestTimeout(gamemaster.interpretDirectiveActions(
+      text, state, playerFactionId, getPlayerAllowedActions(), getPlayerActionTargets(), ACTION_POINTS_PER_TURN,
+    ));
+    if (requestKey !== directiveInterpretationRequestKey) return;
+    if (!interpretation || !interpretation.orders.length || interpretation.source === 'error') {
+      directiveInterpretationSource = 'error';
+      directiveInterpretationNote = interpretation?.note || '[AI Error] Unable to interpret directive. Revise your directive or retry.';
+    } else {
+      playerOrders = normalizeOrders(interpretation.orders);
+      preparedDirective = text;
+      directiveInterpretationSource = interpretation.source;
+      directiveInterpretationNote = 'Your directive is prepared. Review the expected effects, or revise your wording before advancing.';
+    }
+  } catch {
+    if (requestKey !== directiveInterpretationRequestKey) return;
+    directiveInterpretationSource = 'error';
+    directiveInterpretationNote = '[AI Error] Directive interpretation failed. Revise your directive or retry.';
+  } finally {
+    if (requestKey === directiveInterpretationRequestKey) { directiveInterpretationPending = false; render(state); }
+  }
+};
+
 const submitDirective = (rawDirective: string): void => {
   const directive = rawDirective.trim();
-  if (!directive) return;
-
+  if (!directive || isAdvancing || state.gameOver) return;
   lockedDirectives = [...lockedDirectives, directive];
   syncNarrativeDirective();
   directiveDraft = '';
   gamemaster.recordDirective(state.turn, playerFactionId, directive);
-  directiveInterpretationRequestKey += 1;
-  directiveInterpretationPending = false;
-  updateLockedDirectiveNote();
-  state.log.push(`Directive locked in: "${directive.substring(0, 90)}${directive.length > 90 ? '...' : ''}"`);
-  render(state);
+  state.log.push(`Directive locked for planning: "${directive.substring(0, 90)}"`);
+  void prepareDirectivePlan();
 };
 
 const editLockedDirective = (index: number): void => {
@@ -815,7 +811,7 @@ const editLockedDirective = (index: number): void => {
   syncNarrativeDirective();
   updateLockedDirectiveNote();
   state.log.push('Directive unlocked for editing.');
-  render(state);
+  void prepareDirectivePlan();
 };
 
 const removeLockedDirective = (index: number): void => {
@@ -824,7 +820,7 @@ const removeLockedDirective = (index: number): void => {
   syncNarrativeDirective();
   updateLockedDirectiveNote();
   state.log.push('Locked directive removed.');
-  render(state);
+  void prepareDirectivePlan();
 };
 
 const renderOrdersSection = (): void => {
@@ -932,17 +928,13 @@ const formAlliance = (a: string, b: string): void => {
   if (!listB.includes(a)) listB.push(a);
 };
 
-const getMapTargetActions = (targetFactionId: string): MapTargetAction[] => {
-  const target = state.factions[targetFactionId];
-  if (!target) return [];
-  return getPlayerAllowedActions()
-    .filter((action) => TARGETED_ACTION_IDS.has(action.id))
-    .filter((action) => (TARGETED_LAB_ONLY.has(action.id) ? target.type === 'lab' : true))
-    .map((action) => ({
-      id: action.id,
-      // Alliances need the other side's consent, so the button is a proposal
-      name: action.id === 'form_alliance' ? 'Propose Alliance' : action.name,
-    }));
+const getMapTargetActions = (targetFactionId: string): MapTargetAction[] =>
+  state.factions[targetFactionId] ? [{ id: 'write_directive', name: 'Write directive' }] : [];
+
+const focusDirective = (): void => {
+  const input = commandCenterContainer?.querySelector<HTMLTextAreaElement>('.command-center__directive-input');
+  input?.focus({ preventScroll: true });
+  input?.setSelectionRange(input.value.length, input.value.length);
 };
 
 const renderWorldMapPanel = (): void => {
@@ -962,21 +954,15 @@ const renderWorldMapPanel = (): void => {
         selectedMapFactionId = factionId;
         renderWorldMapPanel();
       },
-      onTargetAction: (actionId, targetFactionId) => {
-        const orders = normalizeOrders(playerOrders);
-        orders[activeOrderIndex] = { actionId, openness: 'open', targetFactionId };
-        playerOrders = orders;
-        activeOrderIndex = (activeOrderIndex + 1) % ACTION_POINTS_PER_TURN;
-        const actionName = getAction(actionId).name;
+      onTargetAction: (_actionId, targetFactionId) => {
+        if (isAdvancing || state.gameOver) return;
         const targetName = state.factions[targetFactionId]?.name ?? targetFactionId;
-        turnNarrativeFeed = [
-          `Order set from map: ${actionName} targeting ${targetName}.`,
-          ...turnNarrativeFeed,
-        ].slice(0, 24);
-        selectedMapFactionId = null;
-        render(state);
+        directiveDraft = directiveDraft.trim() ? `${directiveDraft}\nRegarding ${targetName}: ` : `Regarding ${targetName}: `;
+        renderCommandCenter();
+        focusDirective();
       },
       onOpenChat: () => {
+        if (selectedMapFactionId) selectedChatFactionId = selectedMapFactionId;
         openFactionChatModal();
       },
     },
@@ -1049,10 +1035,11 @@ const render = (state: GameState): void => {
   }
 };
 
-// Read player orders from the state (maintained by the OrdersPanel component)
+// Only a successfully prepared, current directive may produce player actions.
 const readPlayerOrders = (): ActionChoice[] => {
   playerOrders = normalizeOrders(playerOrders);
-  return [...playerOrders];
+  const queued = lockedDirectives.join(' | ').trim();
+  return queued && preparedDirective === queued ? [...playerOrders] : [];
 };
 
 type TurnSnapshot = {
@@ -1325,7 +1312,10 @@ const buildTurnActionReviewDrafts = (
     const faction = current.factions[factionId];
     if (!faction) continue;
     const orders = allChoices[factionId] ?? [];
+    const resolved = current.actionResults?.filter(r => r.factionId === factionId) ?? [];
     for (const order of orders.slice(0, ACTION_POINTS_PER_TURN)) {
+      const result = resolved.shift();
+      if (factionId !== playerFactionId && order.openness === 'secret') continue;
       const action = getAction(order.actionId);
       const targetName = order.targetFactionId ? current.factions[order.targetFactionId]?.name ?? order.targetFactionId : undefined;
       const visibility = order.openness === 'open' ? 'public' : 'private';
@@ -1338,7 +1328,7 @@ const buildTurnActionReviewDrafts = (
         targetName,
         actorId: factionId,
         isPlayer: factionId === playerFactionId,
-        effects: buildActionEffectTokens(order),
+        effects: factionId !== playerFactionId ? ['Publicly reported action; consult current intelligence for verified outcomes.'] : result ? result.executed ? Object.entries(result.deltas).map(([key, value]) => `${signed(value)} ${key}`) : [`Not executed: ${result.reason}`] : buildActionEffectTokens(order),
         intel: describeActionIntel(order, factionId, targetName ?? null),
       });
       seq += 1;
@@ -1456,7 +1446,7 @@ const narrateActionReviewItems = async (
     let evaluation = ACTION_REVIEW_AI_ERROR;
     const afterSnapshot = captureTurnSnapshot(current, draft.actorId);
     const beforeSnapshot = beforeSnapshotsByFaction.get(draft.actorId) ?? null;
-    const attributeChecks = afterSnapshot
+    const attributeChecks = draft.isPlayer && afterSnapshot
       ? buildActionAttributeChecks(beforeSnapshot, afterSnapshot)
       : undefined;
 
@@ -1548,7 +1538,7 @@ const buildTurnNarrativeEntries = (
   turnLog: string[],
 ): string[] => {
   const entries: string[] = [];
-  const actionSummary = orders.length ? orders.map((order) => summarizeActionEffectiveness(order, before, after)).join(' ') : 'No explicit orders were set, so default strategy was executed.';
+  const actionSummary = orders.length ? orders.map((order) => summarizeActionEffectiveness(order, before, after)).join(' ') : 'No new directive was issued; ongoing commitments continued.';
   const playerOutcome = describePlayerOutcome(before, after);
   const directiveOutcome = summarizeDirectiveOutcome(playerDirective, before, after);
   const publicIntel = summarizePublicActionIntel(afterState, allChoices, factionId);
@@ -1577,7 +1567,7 @@ const buildTurnMechanicsExplanation = (
     ? orders.map((order) => summarizeActionEffectiveness(order, before, after)).join(' ')
     : orders.length
       ? orders.map((order) => summarizeActionMechanics(order)).join(' ')
-      : 'No explicit orders were set, so default strategy was executed.';
+      : 'No new directive was issued; ongoing commitments continued.';
 
   if (!before || !after) {
     return `Turn ${afterState.turn}: ${actionSummary}`;
@@ -1604,29 +1594,6 @@ const buildTurnMechanicsExplanation = (
   return `Turn ${afterState.turn} results: ${actionSummary}${directiveSection} ${playerOutcome} ${publicIntel} Net effects: ${net}.${notableOutcomes}`;
 };
 
-const collectNarrativeDirectives = async (): Promise<NarrativeDirective[]> => {
-  const directives: NarrativeDirective[] = [];
-  const trimmed = narrativeDirective.trim();
-  if (trimmed) {
-    directives.push({ factionId: playerFactionId, text: trimmed, source: 'player' });
-  }
-
-  const aiFactions = Object.keys(state.factions).filter((id) => id !== playerFactionId);
-  const aiDirectives = await Promise.all(
-    aiFactions.map(async (id) => ({
-      factionId: id,
-      text: await generateDirective(state, id, rng),
-      source: 'ai' as const,
-    }))
-  );
-
-  for (const directive of aiDirectives) {
-    if (directive.text) directives.push(directive);
-  }
-
-  return directives;
-};
-
 const resolveEventChoice = (choiceId: string): void => {
   if (!pendingEvent) return;
   const choice = pendingEvent.choices.find((item) => item.id === choiceId);
@@ -1641,14 +1608,9 @@ const resolveEventChoice = (choiceId: string): void => {
     factionId: playerFactionId,
   });
 
-  applyEventEffects(choice.effects, playerFactionId);
+  resolveCampaignEvent(state, pendingEvent, choice, playerFactionId);
   state.log.push(`${state.factions[playerFactionId]?.name ?? 'Player'} chose: ${choice.label}`);
 
-  for (const [factionId, aiChoiceId] of pendingEventChoices.entries()) {
-    const aiChoice = pendingEvent.choices.find((item) => item.id === aiChoiceId) ?? pendingEvent.choices[0];
-    applyEventEffects(aiChoice.effects, factionId);
-    state.log.push(`${state.factions[factionId]?.name ?? factionId} chose: ${aiChoice.label}`);
-  }
 
   // Update gamemaster narrative with the event outcome
   const resolvedEvent = pendingEvent;
@@ -1670,7 +1632,7 @@ const resolveEventChoice = (choiceId: string): void => {
 
 const triggerEvent = async (): Promise<void> => {
   if (pendingEvent) return;
-  const event = selectEvent(state, rng, eventHistory);
+  const event = selectCampaignEvent(state, playerFactionId, rng);
   if (!event) return;
   pendingEvent = event;
   eventHistory.push(event.id);
@@ -1697,20 +1659,8 @@ const triggerEvent = async (): Promise<void> => {
     updateGamemasterModalState();
   });
 
-  const aiFactions = Object.keys(state.factions).filter((id) => id !== playerFactionId);
-  const choices = await Promise.all(
-    aiFactions.map(async (id) => ({
-      factionId: id,
-      choiceId: await pickEventChoice(state, id, event),
-    })),
-  );
-  for (const choice of choices) {
-    pendingEventChoices.set(choice.factionId, choice.choiceId);
-  }
   renderEventPanel();
 };
-
-let isAdvancing = false;
 
 const advance = async (): Promise<void> => {
   if (state.gameOver) return;
@@ -1718,8 +1668,12 @@ const advance = async (): Promise<void> => {
     renderEventPanel();
     return;
   }
-  if (isAdvancing) return;
+  if (isAdvancing || directiveInterpretationPending) return;
+  if (directiveDraft.trim()) { submitDirective(directiveDraft); return; }
+  const queued = lockedDirectives.join(' | ').trim();
+  if (queued && preparedDirective !== queued) { await prepareDirectivePlan(); return; }
   isAdvancing = true;
+  render(state);
   playAdvance();
   setTurnAdvanceLoading(true, 'Collecting faction decisions...');
   try {
@@ -1737,65 +1691,23 @@ const advance = async (): Promise<void> => {
     const choices: Record<string, ActionChoice[]> = {};
     let playerOrdersThisTurn = readPlayerOrders();
 
-    if (playerDirectiveThisTurn) {
-      setTurnAdvanceLoading(true, 'Interpreting your directive...');
-      const allowedActions = getPlayerAllowedActions();
-      const targets = getPlayerActionTargets();
-      const requestKey = ++directiveInterpretationRequestKey;
-      directiveInterpretationPending = true;
-      directiveInterpretationSource = 'fallback';
-      directiveInterpretationNote = 'Interpreting directive for this turn...';
-      render(state);
-
-      let interpretation: Awaited<ReturnType<Gamemaster['interpretDirectiveActions']>> | null = null;
-      try {
-        interpretation = await withRequestTimeout(
-          gamemaster.interpretDirectiveActions(
-            playerDirectiveThisTurn,
-            state,
-            playerFactionId,
-            allowedActions,
-            targets,
-            ACTION_POINTS_PER_TURN,
-          ),
-        );
-      } catch {
-        interpretation = null;
-      }
-
-      if (requestKey !== directiveInterpretationRequestKey) return;
-      directiveInterpretationPending = false;
-
-      if (!interpretation || !interpretation.orders.length || interpretation.source === 'error') {
-        directiveInterpretationSource = 'error';
-        const errorMessage = interpretation?.note?.trim() || '[AI Error] Unable to interpret directive. Check LLM and retry.';
-        directiveInterpretationNote = errorMessage;
-        state.log.push(errorMessage);
-        render(state);
-        return;
-      }
-
-      playerOrders = normalizeOrders(interpretation.orders);
-      playerOrdersThisTurn = [...playerOrders];
-      activeOrderIndex = 0;
-      directiveInterpretationSource = interpretation.source;
-      directiveInterpretationNote = interpretation.note;
-      state.log.push(`Action plan interpreted: ${summarizeOrdersForDirectiveNote(playerOrders, targets)}`);
-    }
-
     const invalidTargetOrder = findInvalidTargetedOrder(playerOrdersThisTurn);
     if (invalidTargetOrder) {
       const actionName = getAction(invalidTargetOrder.actionId).name;
-      const warning = `Select a target for "${actionName}" before advancing.`;
+      const warning = `Needs revision: name a target for "${actionName}" in your directive before advancing.`;
+      directiveInterpretationNote = warning;
       state.log.push(warning);
       turnNarrativeFeed = [warning, ...turnNarrativeFeed].slice(0, 24);
       render(state);
       return;
     }
+    const planIssue = validateActionPlan(state, playerFactionId, playerOrdersThisTurn);
+    if (planIssue) { directiveInterpretationNote = `Needs revision: ${planIssue} Revise your directive before advancing.`; render(state); return; }
     choices[playerFactionId] = playerOrdersThisTurn;
-    const directivePlanSummary = `Plan: ${summarizeOrdersForDirectiveNote(playerOrdersThisTurn)}`;
+    const directivePlanSummary = playerOrdersThisTurn.length ? `Plan: ${summarizeOrdersForDirectiveNote(playerOrdersThisTurn)}` : 'No new directive: ongoing research, projects, and the economy continue.';
 
-    const directivesPromise = collectNarrativeDirectives();
+    // Prepared actions are the sole mechanical plan. Prose cannot add a second turn.
+    const directives: NarrativeDirective[] = playerDirectiveThisTurn ? [{ factionId: playerFactionId, text: playerDirectiveThisTurn, source: 'player' }] : [];
 
     // Diplomatic phase: AI factions exchange messages before deciding actions.
     setTurnAdvanceLoading(true, 'Factions negotiating...');
@@ -1841,8 +1753,8 @@ const advance = async (): Promise<void> => {
       const targetName = state.factions[targetId]?.name ?? targetId;
       if (consent.accept) {
         formAlliance(proposerId, targetId);
-        state.log.push(`[Diplomacy] 🤝 Alliance formed: ${proposerName} + ${targetName}.`);
-        turnNarrativeFeed = [`🤝 Alliance formed: ${proposerName} + ${targetName}.`, ...turnNarrativeFeed].slice(0, 24);
+        state.log.push(`[Diplomacy] Alliance formed: ${proposerName} + ${targetName}.`);
+        turnNarrativeFeed = [`Alliance formed: ${proposerName} + ${targetName}.`, ...turnNarrativeFeed].slice(0, 24);
       } else {
         state.log.push(`[Diplomacy] ${targetName} declined an alliance with ${proposerName}.`);
         turnNarrativeFeed = [`Alliance declined: ${targetName} turned down ${proposerName}.`, ...turnNarrativeFeed].slice(0, 24);
@@ -1896,7 +1808,7 @@ const advance = async (): Promise<void> => {
       recordConsentOutcome(playerFactionId, order.targetFactionId, consent);
       // The alliance (when accepted) is formed by the consent flow; either way
       // the action slot is repurposed so the engine doesn't form it unilaterally.
-      playerOrdersThisTurn[index] = { actionId: 'research_capabilities', openness: 'open' };
+      playerOrdersThisTurn[index] = { actionId: state.factions[playerFactionId].type === 'government' ? 'policy' : 'research_safety', openness: 'open' };
     }
     choices[playerFactionId] = playerOrdersThisTurn;
 
@@ -1922,7 +1834,7 @@ const advance = async (): Promise<void> => {
     setWorldMapStatus('Resolving quarter');
     resolveTurn(state, choices, rng, playerFactionId);
     setWorldMapStatus(null);
-    const turnLog = state.log.slice(turnLogStart);
+    const turnLog = getVisibleLog(state, playerFactionId, state.log.slice(turnLogStart));
 
     // Record turn advance to gamemaster history
     gamemaster.recordEvent({
@@ -1977,10 +1889,12 @@ const advance = async (): Promise<void> => {
       render(state);
     }
     const reviewGenerationKey = ++actionReviewGenerationKey;
+    const resolvedState = structuredClone(state);
+    const resolvedFactionId = playerFactionId;
     void (async () => {
       const actionReviewItems = await narrateActionReviewItems(
         actionReviewDrafts,
-        state,
+        resolvedState,
         beforeSnapshotsByFaction,
         turnLog,
         playerDirectiveThisTurn,
@@ -2015,15 +1929,15 @@ const advance = async (): Promise<void> => {
     if (playerDirectiveThisTurn) {
       playerActions.push(`Directive: ${playerDirectiveThisTurn}`);
     }
-    const diceRoll = Math.floor(rng() * 20) + 1;
     gamemasterLoading = true;
     renderGamemasterPanelUI();
     updateGamemasterModalState();
     void (async () => {
       try {
         const summary = await withRequestTimeout(
-          gamemaster.narrateTurnSummary(state, playerFactionId, turnLog, playerActions, diceRoll),
+          gamemaster.narrateTurnSummary(resolvedState, resolvedFactionId, turnLog, playerActions),
         );
+        if (reviewGenerationKey !== actionReviewGenerationKey) return;
         const analystText = summary?.trim()
           ? summary
           : '[AI Error] Analyst turn summary unavailable for this turn.';
@@ -2034,6 +1948,7 @@ const advance = async (): Promise<void> => {
           { role: 'assistant' as const, content: analystText, timestamp: Date.now() },
         ];
       } catch {
+        if (reviewGenerationKey !== actionReviewGenerationKey) return;
         gamemasterNarrative = '[AI Error] Analyst turn summary request failed. Check proxy/model and retry.';
         turnNarrativeFeed = [`Analyst: ${gamemasterNarrative}`, ...turnNarrativeFeed].slice(0, 24);
         gamemasterChatHistory = [
@@ -2041,6 +1956,7 @@ const advance = async (): Promise<void> => {
           { role: 'assistant' as const, content: gamemasterNarrative, timestamp: Date.now() },
         ];
       } finally {
+        if (reviewGenerationKey !== actionReviewGenerationKey) return;
         gamemasterLoading = false;
         renderGamemasterPanelUI();
         updateGamemasterModalState();
@@ -2050,8 +1966,8 @@ const advance = async (): Promise<void> => {
     // Play victory/defeat sounds and record statistics
     if (state.gameOver) {
       const turnsPlayed = (state.year - 2026) * 4 + state.quarter;
-      const safeDeployment = !!state.winnerId;
-      recordGameEnd(safeDeployment, turnsPlayed, safeDeployment);
+      const safeDeployment = state.victoryType === 'safe_agi';
+      recordGameEnd(state.winnerId === playerFactionId, turnsPlayed, safeDeployment);
 
       // Record game end in gamemaster history
       gamemaster.recordEvent({
@@ -2060,14 +1976,13 @@ const advance = async (): Promise<void> => {
         factionId: state.winnerId,
       });
 
-      if (state.winnerId) {
+      if (state.winnerId === playerFactionId) {
         playVictory();
       } else {
         playDefeat();
       }
     }
 
-    const directives = await directivesPromise;
 
     if (directives.length) {
       for (const directive of directives) {
@@ -2077,21 +1992,17 @@ const advance = async (): Promise<void> => {
       }
     }
 
-    if (!state.gameOver && directives.length) {
-      const gmResult = await resolveNarrativeEffects(state, directives);
-      if (gmResult) {
-        const gmLogs = applyNarrativeEffects(state, gmResult);
-        state.log.push(...gmLogs);
-      }
-    }
-
     if (!state.gameOver) {
       await triggerEvent();
     }
 
     if (directives.length) {
-      const lines = await generateDialogue(state, directives);
-      commsFeed = [...commsFeed, ...lines].slice(-40);
+      const resolvedTurn = state.turn;
+      void generateDialogue(resolvedState, directives, resolvedFactionId).then(lines => {
+        if (state.turn !== resolvedTurn) return;
+        commsFeed = [...commsFeed, ...lines].slice(-40);
+        renderCommsPanel();
+      }).catch(() => {});
     }
 
     if (!state.gameOver) {
@@ -2128,6 +2039,7 @@ const advance = async (): Promise<void> => {
     setTurnAdvanceLoading(false);
     setWorldMapStatus(null);
     isAdvancing = false;
+    render(state);
   }
 };
 
@@ -2220,7 +2132,7 @@ const openGamemasterModal = (): void => {
 
       try {
         // Get response from gamemaster using askQuestion
-        const response = await withRequestTimeout(gamemaster.askQuestion(message, state));
+        const response = await withRequestTimeout(gamemaster.askQuestion(message, state, playerFactionId));
         gamemasterChatHistory.push({ role: 'assistant', content: response, timestamp: Date.now() });
       } catch (error) {
         gamemasterChatHistory.push({
@@ -2254,7 +2166,7 @@ const openGamemasterModal = (): void => {
             break;
           case 'get-summary':
             gamemasterChatHistory.push({ role: 'user', content: 'Give me a summary of the current game state.', timestamp: Date.now() });
-            response = await withRequestTimeout(gamemaster.getGameSummary(state));
+            response = await withRequestTimeout(gamemaster.getGameSummary(state, playerFactionId));
             break;
           default:
             response = 'I do not understand that request.';
@@ -2343,9 +2255,25 @@ const openFactionChatModal = (): void => {
       updateFactionChatModalState();
     },
     onSendMessage: async (message: string) => {
-      if (!selectedChatFactionId) return;
+      if (!selectedChatFactionId || isAdvancing || state.gameOver) return;
+      const chatTargetId = selectedChatFactionId;
+      const requestingTerms = /propos|offer|agreement|deal|treaty|can we|could we|let.s|request/i.test(message);
+      const agreementKind: AgreementKind | null = /compute.*access|supply.*compute|share.*compute|compute.*deal/i.test(message) ? 'compute_access' : /joint.*eval|shared.*eval|audit.*agreement/i.test(message) ? 'joint_evaluation' : /deployment.*pause|pause.*deploy|moratorium/i.test(message) ? 'deployment_pause' : null;
+      if (requestingTerms && agreementKind) {
+        const player = state.factions[playerFactionId];
+        const proposerId = agreementKind === 'compute_access' && player.type === 'lab' ? chatTargetId : playerFactionId;
+        const targetId = proposerId === playerFactionId ? chatTargetId : playerFactionId;
+        const offer = proposeAgreement(state, proposerId, targetId, agreementKind);
+        appendFactionChatMessage(chatTargetId, { role: 'user', content: message, timestamp: Date.now() });
+        appendFactionChatMessage(chatTargetId, { role: 'assistant', content: offer ? `Written terms are ready in Agreements for review. ${AGREEMENT_TERMS[agreementKind]}` : 'An agreement with those terms is already pending, active, or unavailable. Review the Agreements panel.', timestamp: Date.now() });
+        if (offer && targetId !== playerFactionId) respondToAgreement(state, offer.id, targetId, shouldAcceptAgreement(state, offer));
+        autosave(state, { playerFactionId, eventHistory });
+        updateFactionChatModalState();
+        render(state);
+        return;
+      }
 
-      appendFactionChatMessage(selectedChatFactionId, {
+      appendFactionChatMessage(chatTargetId, {
         role: 'user',
         content: message,
         timestamp: Date.now(),
@@ -2357,26 +2285,26 @@ const openFactionChatModal = (): void => {
         const reply = await getFactionChatReply(
           state,
           playerFactionId,
-          selectedChatFactionId,
+          chatTargetId,
           message,
-          getChatHistoryForFaction(selectedChatFactionId),
+          getChatHistoryForFaction(chatTargetId),
         );
-        appendFactionChatMessage(selectedChatFactionId, {
+        appendFactionChatMessage(chatTargetId, {
           role: 'assistant',
           content: reply,
           timestamp: Date.now(),
         });
-        const targetName = state.factions[selectedChatFactionId]?.name ?? selectedChatFactionId;
+        const targetName = state.factions[chatTargetId]?.name ?? chatTargetId;
         commsFeed = [
           ...commsFeed,
           {
-            factionId: selectedChatFactionId,
+            factionId: chatTargetId,
             speaker: targetName,
             text: reply,
           },
         ].slice(-40);
       } catch {
-        appendFactionChatMessage(selectedChatFactionId, {
+        appendFactionChatMessage(chatTargetId, {
           role: 'assistant',
           content: 'Comms link dropped. Repeat your request next quarter.',
           timestamp: Date.now(),
@@ -2434,6 +2362,9 @@ const renderCommandCenter = (): void => {
   playerOrders = normalizedOrders;
   const allowedActions = getPlayerAllowedActions();
 
+  const focused = document.activeElement as HTMLTextAreaElement | null;
+  const editingDirective = focused?.classList.contains('command-center__directive-input');
+  const selection = editingDirective ? [focused!.selectionStart, focused!.selectionEnd] : null;
   const commandCenter = renderExpandedCommandCenter(
     {
       gameState: state,
@@ -2442,13 +2373,17 @@ const renderCommandCenter = (): void => {
       hasPendingEvent: !!pendingEvent,
       pendingEventCount: pendingEvent ? 1 : 0,
       directiveText: directiveDraft,
-      fullLogEntries: state.log,
+      fullLogEntries: getVisibleLog(state, playerFactionId),
       narrativeFeed: turnNarrativeFeed.slice(0, 10),
       actionDossier: toActionDossier(latestActionReviewItems),
       pendingActionReviewCount: pendingActionReviewItems.length,
       lockedDirectives: [...lockedDirectives],
       allowedActions,
       commsUnreadCount: factionCommsUnreadCount,
+      playerOrders: readPlayerOrders(),
+      planPending: directiveInterpretationPending,
+      planNote: directiveInterpretationNote,
+      busy: isAdvancing,
     },
     {
       onAdvanceTurn: () => {
@@ -2457,6 +2392,38 @@ const renderCommandCenter = (): void => {
         }
       },
       onDirectiveSubmit: submitDirective,
+      onDirectiveChange: (text) => { directiveDraft = text; },
+      onRetryDirective: () => { void prepareDirectivePlan(); },
+      onResearchGoal: (techId) => {
+        if (isAdvancing || state.gameOver) return;
+        const faction = state.factions[playerFactionId];
+        if (!techId) faction.researchTarget = undefined;
+        else setResearchTarget(faction, techId);
+        autosave(state, { playerFactionId, eventHistory });
+        render(state);
+      },
+      onAgreementOffer: (targetId, kind) => {
+        if (isAdvancing || state.gameOver) return;
+        const offer = proposeAgreement(state, playerFactionId, targetId, kind);
+        if (offer) {
+          const accepted = shouldAcceptAgreement(state, offer);
+          respondToAgreement(state, offer.id, targetId, accepted);
+          appendFactionChatMessage(targetId, { role: 'assistant', content: `${accepted ? 'We accept' : 'We decline'} your proposed agreement. ${AGREEMENT_TERMS[kind]}`, timestamp: Date.now() });
+        }
+        autosave(state, { playerFactionId, eventHistory });
+        render(state);
+      },
+      onAgreementRespond: (id, accept) => {
+        if (isAdvancing || state.gameOver) return;
+        respondToAgreement(state, id, playerFactionId, accept);
+        autosave(state, { playerFactionId, eventHistory });
+        render(state);
+      },
+      onWithdrawDeployment: () => {
+        if (isAdvancing || state.gameOver) return;
+        withdrawDeployment(state, playerFactionId);
+        render(state);
+      },
       onEditLockedDirective: (index) => {
         editLockedDirective(index);
       },
@@ -2486,6 +2453,11 @@ const renderCommandCenter = (): void => {
   );
 
   commandCenterContainer.replaceChildren(commandCenter);
+  if (editingDirective) {
+    const input = commandCenter.querySelector<HTMLTextAreaElement>('.command-center__directive-input');
+    input?.focus({ preventScroll: true });
+    if (selection) input?.setSelectionRange(selection[0], selection[1]);
+  }
 };
 
 // Event delegation for advance button (primary click handler - survives replaceChildren re-renders)
@@ -2579,6 +2551,7 @@ const resumeCampaign = async (): Promise<void> => {
 
   // Restore session variables
   state = restoredState;
+  ensureCampaignState(state);
   if (probe.playerFactionId && state.factions[probe.playerFactionId]) {
     playerFactionId = probe.playerFactionId;
     focusFactionId = playerFactionId;
@@ -2588,6 +2561,7 @@ const resumeCampaign = async (): Promise<void> => {
   }
 
   normalizeResearchForAllFactions();
+  pendingEvent = state.eventState?.pending?.[playerFactionId] ?? null;
 
   // Enter campaign mode directly
   campaignStarted = true;
@@ -2832,6 +2806,8 @@ const handleKeyboardShortcuts = (event: KeyboardEvent): void => {
       if (loadedState) {
         playLoad();
         state = loadedState;
+        ensureCampaignState(state);
+        pendingEvent = state.eventState?.pending?.[playerFactionId] ?? null;
         normalizeResearchForAllFactions();
         state.log.push('Game loaded from quicksave slot.');
         render(state);
@@ -2887,6 +2863,8 @@ const handleKeyboardShortcuts = (event: KeyboardEvent): void => {
     showSaveManager(state, {
       onLoad: (loadedState) => {
         state = loadedState;
+        ensureCampaignState(state);
+        pendingEvent = state.eventState?.pending?.[playerFactionId] ?? null;
         normalizeResearchForAllFactions();
         render(state);
       },
@@ -2999,19 +2977,27 @@ render(state);
 
 const renderGameToText = (): string => {
   const outcome = state.gameOver
-    ? (state.winnerId ? `winner:${state.winnerId}` : 'catastrophe')
+    ? (state.winnerId ? `winner:${state.winnerId}` : state.lossType === 'catastrophe' ? 'catastrophe' : 'stalemate')
     : 'in_progress';
   const playerFaction = state.factions[playerFactionId];
   const payload = {
     mode: campaignStarted ? (state.gameOver ? 'ended' : 'running') : 'setup',
     year: state.year,
     quarter: state.quarter,
+    turn: state.turn,
     gameOver: state.gameOver,
     winnerId: state.winnerId ?? null,
     outcome,
     playerFactionId,
     playerCanDeployAgi: playerFaction?.canDeployAgi ?? false,
     focusFactionId,
+    campaign: {
+      player: ensureCampaignState(state).factions[playerFactionId],
+      agreements: ensureCampaignState(state).agreements.filter(a => a.proposerId === playerFactionId || a.targetId === playerFactionId),
+      assets: ensureCampaignState(state).assets,
+      researchTarget: playerFaction?.researchTarget ?? null,
+      researchPool: playerFaction ? getUnifiedResearchPool(playerFaction) : 0,
+    },
     activeBranch,
     selectedTechId,
     globalSafety: round1(state.globalSafety),
@@ -3023,7 +3009,8 @@ const renderGameToText = (): string => {
       source: directiveInterpretationSource,
       pending: directiveInterpretationPending,
     },
-    playerOrders: normalizeOrders(playerOrders).map((order) => ({
+    playerActionResults: state.actionResults?.filter(r => r.factionId === playerFactionId) ?? [],
+    playerOrders: readPlayerOrders().map((order) => ({
       actionId: order.actionId,
       openness: order.openness,
       targetFactionId: order.targetFactionId ?? null,
@@ -3045,10 +3032,10 @@ const renderGameToText = (): string => {
       id: faction.id,
       name: faction.name,
       type: faction.type,
-      capability: canSeeExact(faction.id) ? round1(faction.capabilityScore) : bandFor(faction.capabilityScore).label,
-      safety: canSeeExact(faction.id) ? round1(faction.safetyScore) : bandFor(faction.safetyScore).label,
+      capability: getObservedFaction(state, playerFactionId, faction.id).capability,
+      safety: getObservedFaction(state, playerFactionId, faction.id).safety,
       trust: round1(faction.resources.trust),
-      compute: canSeeExact(faction.id) ? round1(faction.resources.compute) : bandFor(faction.resources.compute).label,
+      compute: getObservedFaction(state, playerFactionId, faction.id).compute,
     })),
   };
   return JSON.stringify(payload);

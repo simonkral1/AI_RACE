@@ -1,4 +1,5 @@
 import { el, div, span, button } from './base.js';
+import { renderMarkdownLite } from '../utils/markdownLite.js';
 import { GameState } from '../../core/types.js';
 
 /**
@@ -56,10 +57,12 @@ const createMessageElement = (message: ChatMessage): HTMLElement => {
     className: `gm-modal-message gm-modal-message--${message.role}`,
   });
 
-  const bubble = div({
-    className: 'gm-modal-message__bubble',
-    text: message.content,
-  });
+  const bubble = div({ className: 'gm-modal-message__bubble' });
+  if (isUser) {
+    bubble.textContent = message.content;
+  } else {
+    bubble.innerHTML = renderMarkdownLite(message.content);
+  }
 
   messageDiv.appendChild(bubble);
 
@@ -403,7 +406,7 @@ export const injectGamemasterModalStyles = (): void => {
     .gm-modal-card {
       background: var(--panel, #ffffff);
       border: 1px solid var(--line, rgba(0, 0, 0, 0.08));
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       width: min(600px, 90vw);
       max-height: 85vh;
       overflow: hidden;
@@ -444,7 +447,7 @@ export const injectGamemasterModalStyles = (): void => {
       height: 32px;
       border: 1px solid var(--line, rgba(0, 0, 0, 0.08));
       background: transparent;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       font-size: 24px;
       color: var(--text-3, #7a7a7a);
       cursor: pointer;
@@ -473,7 +476,7 @@ export const injectGamemasterModalStyles = (): void => {
       padding: 7px 14px;
       font-size: 12px;
       font-weight: 500;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       background: var(--panel, #ffffff);
       color: var(--text-2, #4a4a4a);
       border: 1px solid var(--line, rgba(0, 0, 0, 0.08));
@@ -530,7 +533,7 @@ export const injectGamemasterModalStyles = (): void => {
 
     .gm-modal-message__bubble {
       padding: 12px 16px;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       font-size: 14px;
       line-height: 1.6;
       max-width: 85%;
@@ -546,6 +549,39 @@ export const injectGamemasterModalStyles = (): void => {
       color: var(--ink, #1a1a1a);
     }
 
+    .gm-modal-message__bubble p {
+      margin: 0 0 8px;
+    }
+
+    .gm-modal-message__bubble p:last-child {
+      margin-bottom: 0;
+    }
+
+    .gm-modal-message__bubble .md-heading {
+      margin-top: 12px;
+    }
+
+    .gm-modal-message__bubble .md-heading:first-child {
+      margin-top: 0;
+    }
+
+    .gm-modal-message__bubble ul {
+      margin: 0 0 8px;
+      padding-left: 18px;
+    }
+
+    .gm-modal-message__bubble li {
+      margin-bottom: 4px;
+    }
+
+    .gm-modal-message__bubble code {
+      font-family: var(--mono, 'IBM Plex Mono', monospace);
+      font-size: 12px;
+      background: var(--surface-hover);
+      padding: 1px 4px;
+      border-radius: var(--radius-sm);
+    }
+
     /* Loading Indicator */
     .gm-modal-loading {
       display: flex;
@@ -553,7 +589,7 @@ export const injectGamemasterModalStyles = (): void => {
       gap: 6px;
       padding: 12px 16px;
       background: var(--bg, #f4f1ec);
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
     }
 
     .gm-modal-loading__dot {
@@ -592,7 +628,7 @@ export const injectGamemasterModalStyles = (): void => {
       flex: 1;
       padding: 10px 14px;
       font-size: 13px;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       background: var(--panel, #ffffff);
       color: var(--ink, #1a1a1a);
       border: 1px solid var(--line, rgba(0, 0, 0, 0.08));
@@ -620,7 +656,7 @@ export const injectGamemasterModalStyles = (): void => {
       font-family: var(--mono, 'IBM Plex Mono', monospace);
       text-transform: uppercase;
       letter-spacing: 0.06em;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       background: var(--accent, #1a3a2a);
       color: white;
       border: none;
