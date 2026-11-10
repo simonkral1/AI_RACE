@@ -25,7 +25,9 @@ export const TIER_DEFAULTS: Record<TierName, { model: string; effort: Effort }> 
 
 /** Per-tier timeouts. Operational differs by family: GM calls are short, faction agents think longer. */
 export const TIER_TIMEOUT_MS: Record<TierName, { agents: number; gm: number }> = {
-  reflex: { agents: 15_000, gm: 15_000 },
+  // Reflex calls are short, but each one spawns an agent process; under machine load that alone can take
+  // 15s or more, so the limit leaves room for it instead of failing the player's only input.
+  reflex: { agents: 45_000, gm: 45_000 },
   operational: { agents: 90_000, gm: 45_000 },
   strategic: { agents: 120_000, gm: 120_000 },
 };

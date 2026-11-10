@@ -17,7 +17,7 @@ import { recordGameEnd } from '../statistics.js';
 import { resolveCampaignEvent, selectCampaignEvent } from '../../core/campaignEvents.js';
 import { setWorldMapStatus } from '../components/WorldMapCanvas.js';
 import { validateActionPlan } from '../../core/actionRules.js';
-import { app, gamemaster, hooks, lastInboundTurnByFaction } from './appState.js';
+import { ACTION_REVIEW_AI_ERROR, app, gamemaster, hooks, lastInboundTurnByFaction } from './appState.js';
 import { renderGamemasterPanelUI, updateGamemasterNarrative } from './gamemasterPanel.js';
 import { areAllied, formAlliance, renderEventPanel, renderWorldMapPanel } from './panels.js';
 import { updateGamemasterModalState } from './modals.js';
@@ -330,8 +330,14 @@ export const advance = async (): Promise<void> => {
     const resolvedState = structuredClone(app.state);
     const resolvedFactionId = app.playerFactionId;
     void (async () => {
-      const actionReviewItems = await narrateActionReviewItems(
-        actionReviewDrafts,
+      // Only the player's own actions are narrated by an agent. Rival actions keep their factual
+      // review text: narrating every action meant a dozen agent calls per quarter, each spawning a
+      // process, which slowed the whole turn and timed out under load.
+      const playerDraftIndexes = actionReviewDrafts
+        .map((draft, index) => (draft.isPlayer ? index : -1))
+        .filter((index) => index >= 0);
+      const narrated = await narrateActionReviewItems(
+        playerDraftIndexes.map((index) => actionReviewDrafts[index]),
         resolvedState,
         beforeSnapshotsByFaction,
         turnLog,
@@ -339,18 +345,13 @@ export const advance = async (): Promise<void> => {
         playerNetDeltas,
       );
       if (reviewGenerationKey !== app.actionReviewGenerationKey) return;
-      const merged = actionReviewItems.map((item, index) => {
-        if (item.source === 'error') {
-          const deterministic = deterministicReviewItems[index];
-          if (deterministic) {
-            return {
-              ...deterministic,
-              source: 'error' as const,
-              evaluation: item.evaluation,
-            };
-          }
-        }
-        return item;
+      const narratedByIndex = new Map(playerDraftIndexes.map((index, position) => [index, narrated[position]]));
+      const merged = actionReviewDrafts.map((draft, index) => {
+        const item = narratedByIndex.get(index);
+        const deterministic = deterministicReviewItems[index];
+        if (item && item.source !== 'error') return item;
+        if (deterministic) return deterministic;
+        return item ?? { ...draft, source: 'error' as const, evaluation: ACTION_REVIEW_AI_ERROR };
       });
       app.latestActionReviewItems = merged;
       const keepPendingQueue = app.pendingActionReviewItems.length > 0;

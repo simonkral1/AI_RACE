@@ -5,7 +5,7 @@ import { CLIENT_TIMEOUT_MS, ENDPOINT_TIER } from '../../src/ai/agentStatus.js';
 
 describe('tier router', () => {
   it('uses the spec defaults and per-family timeouts', () => {
-    expect(resolveTier('reflex', 'gm', {})).toMatchObject({ model: 'claude-haiku-5-5', effort: 'low', timeoutMs: 15_000 });
+    expect(resolveTier('reflex', 'gm', {})).toMatchObject({ model: 'claude-haiku-5-5', effort: 'low', timeoutMs: 45_000 });
     expect(resolveTier('operational', 'gm', {})).toMatchObject({ model: 'claude-sonnet-5-5', effort: 'low', timeoutMs: 45_000 });
     expect(resolveTier('operational', 'agents', {})).toMatchObject({ timeoutMs: 90_000 });
     expect(resolveTier('strategic', 'agents', {})).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium', timeoutMs: 120_000 });

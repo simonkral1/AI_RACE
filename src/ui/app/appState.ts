@@ -36,8 +36,8 @@ export const autoStart = typeof window !== 'undefined' && new URLSearchParams(wi
 export const gamemaster: Gamemaster = createGamemaster();
 export const factionChatHistory = new Map<string, FactionChatMessage[]>();
 export const lastInboundTurnByFaction = new Map<string, number>();
-export const ANALYST_TIMEOUT_MS = 25_000;
-export const ACTION_REVIEW_TIMEOUT_MS = 20_000;
+export const ANALYST_TIMEOUT_MS = 60_000;
+export const ACTION_REVIEW_TIMEOUT_MS = 50_000;
 export const ACTION_REVIEW_AI_ERROR = '[AI Error] Analyst action review unavailable for this action.';
 
 export interface AppState {

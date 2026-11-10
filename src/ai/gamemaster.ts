@@ -25,7 +25,7 @@ import { validateActionPlan } from '../core/actionRules.js';
 import { getObservedFaction } from '../core/intelligence.js';
 
 const GENERIC_TEXT_FALLBACK = 'The AGI race continues. Choose your path wisely.';
-const DEFAULT_GAMEMASTER_TIMEOUT_MS = 20_000;
+const DEFAULT_GAMEMASTER_TIMEOUT_MS = 60_000;
 
 /**
  * Gamemaster AI - Interactive narrator and advisor for AGI Race

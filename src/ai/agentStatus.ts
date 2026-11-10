@@ -73,7 +73,7 @@ export const ENDPOINT_TIER: Record<string, AgentTier> = {
 
 /** Client timeouts sit just above the server's per-tier timeouts (server/tiers.ts). */
 export const CLIENT_TIMEOUT_MS: Record<AgentTier, { agents: number; gm: number }> = {
-  reflex: { agents: 17_000, gm: 17_000 },
+  reflex: { agents: 48_000, gm: 48_000 },
   operational: { agents: 95_000, gm: 47_000 },
   strategic: { agents: 125_000, gm: 125_000 },
 };
