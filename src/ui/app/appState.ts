@@ -33,7 +33,7 @@ export const gamemasterContainer = document.getElementById('gamemasterPanel');
 export const victoryTrackerContainer = document.getElementById('victoryTracker');
 export const autoStart = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('autostart') === '1';
 // Gamemaster AI instance and state
-export const gamemaster: Gamemaster = createGamemaster();
+export const gamemaster: Gamemaster = createGamemaster({ agentsOnly: true });
 export const factionChatHistory = new Map<string, FactionChatMessage[]>();
 export const lastInboundTurnByFaction = new Map<string, number>();
 export const ANALYST_TIMEOUT_MS = 60_000;
@@ -72,6 +72,13 @@ export interface AppState {
   gamemasterChatHistory: ChatMessage[];
   gamemasterNarrative: string;
   gamemasterLoading: boolean;
+  /**
+   * The analyst's summary for the last thing that needed one (opening briefing, quarter summary, event
+   * introduction) did not arrive. The Brief says so and offers Retry, which runs `analystRetries`.
+   */
+  analystFailed: boolean;
+  /** One retry per kind of analyst text that failed (`opening`, `summary`, `intro`); the Brief's Retry runs them all. */
+  analystRetries: Map<string, () => void>;
   gamemasterPanelElement: HTMLElement | null;
   eventModalInstance: EventModal | null;
   /** Retained for the turn flow; Talk lives in the command rail now, so this is always null. */
@@ -126,6 +133,8 @@ export const app: AppState = {
   gamemasterChatHistory: [],
   gamemasterNarrative: '',
   gamemasterLoading: false,
+  analystFailed: false,
+  analystRetries: new Map<string, () => void>(),
   gamemasterPanelElement: null,
   eventModalInstance: null,
   factionChatModalOverlay: null,

@@ -5,6 +5,7 @@ import { type ActionReviewRequest } from '../../ai/gamemaster.js';
 import { getAction } from '../../core/engine.js';
 import { round1 } from '../../core/utils.js';
 import { ACTION_REVIEW_AI_ERROR, ACTION_REVIEW_TIMEOUT_MS, app, gamemaster } from './appState.js';
+import { isGmUnavailableText } from '../../ai/gamemaster.js';
 import { withRequestTimeout } from './asyncUi.js';
 
 export type TurnSnapshot = {
@@ -437,7 +438,7 @@ export const narrateActionReviewItems = async (
           ACTION_REVIEW_TIMEOUT_MS,
         );
         const normalized = response?.trim() ?? '';
-        if (normalized && !normalized.startsWith('[AI Error]')) {
+        if (normalized && !isGmUnavailableText(normalized)) {
           evaluation = normalized;
           break;
         }

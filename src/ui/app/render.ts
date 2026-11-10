@@ -251,7 +251,7 @@ export const renderCommandCenter = (): void => {
         model: brief,
         narrative,
         narrativeLoading: app.gamemasterLoading,
-        narrativeFailed: !app.gamemasterLoading && !narrative && /^\[AI Error\]/i.test(rawNarrative.trim()),
+        narrativeFailed: !app.gamemasterLoading && !narrative && app.analystFailed,
         log: getVisibleLog(state, playerId),
         reviewCount: app.latestActionReviewItems.length,
       },
@@ -282,7 +282,7 @@ export const renderCommandCenter = (): void => {
         onRetry: retryTalk,
         onRespond: respondToOffer,
       },
-      brief: { onGo: goFromBrief, onOpenReview: openActionReview },
+      brief: { onGo: goFromBrief, onOpenReview: openActionReview, onRetryNarrative: () => { for (const retry of [...app.analystRetries.values()]) retry(); } },
       standing: standingCallbacks(),
     },
   );

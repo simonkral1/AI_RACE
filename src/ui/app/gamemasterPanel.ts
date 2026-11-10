@@ -5,6 +5,7 @@ import { app, gamemaster, gamemasterContainer, hooks } from './appState.js';
 import { updateGamemasterModalState } from './modals.js';
 import { ADVISOR_ID, rail } from '../rail/railState.js';
 import type { ThreadMessage } from '../rail/types.js';
+import { isGmUnavailableText } from '../../ai/gamemaster.js';
 
 const ADVISOR_UNAVAILABLE = 'Your analyst did not answer. Check that the agent server is running, then retry.';
 const QUICK_ACTION_FAILED = 'The analyst did not answer. Retry in a moment.';
@@ -15,7 +16,7 @@ const advisorTurns = new WeakMap<object, number>();
 /** The analyst's side of Talk. Failed calls are not messages, so error entries are left out. */
 export const getAdvisorThread = (): ThreadMessage[] =>
   app.gamemasterChatHistory
-    .filter((message) => !message.content.startsWith('[AI Error]'))
+    .filter((message) => !isGmUnavailableText(message.content))
     .map((message) => {
       if (!advisorTurns.has(message)) advisorTurns.set(message, app.state.turn);
       return { role: message.role, content: message.content, timestamp: message.timestamp, turn: advisorTurns.get(message) };
@@ -34,7 +35,7 @@ export const askAdvisor = async (question: string, isRetry = false): Promise<voi
   hooks.renderCommandCenter?.();
   try {
     const response = await withRequestTimeout(gamemaster.askQuestion(question, app.state, app.playerFactionId));
-    if (!response?.trim() || response.startsWith('[AI Error]')) throw new Error('analyst unavailable');
+    if (isGmUnavailableText(response?.trim())) throw new Error('analyst unavailable');
     app.gamemasterChatHistory = [
       ...app.gamemasterChatHistory,
       { role: 'assistant' as const, content: response, timestamp: Date.now() },
@@ -45,6 +46,46 @@ export const askAdvisor = async (question: string, isRetry = false): Promise<voi
     rail.typing.delete(ADVISOR_ID);
     hooks.renderCommandCenter?.();
   }
+};
+
+/**
+ * Ask the analyst for text the Brief shows (opening briefing, quarter summary, event introduction). Never blocks
+ * play: one automatic retry, then the Brief says the summary did not arrive and offers Retry (`app.analystRetries`).
+ * No scripted text stands in for the analyst. `isStale` drops a result that belongs to an earlier quarter.
+ */
+export const requestAnalystText = async (
+  kind: 'opening' | 'summary' | 'intro',
+  call: () => Promise<string>,
+  apply: (text: string) => void,
+  options: { isStale?: () => boolean; keepTextOnFailure?: boolean } = {},
+): Promise<void> => {
+  app.analystRetries.delete(kind);
+  app.analystFailed = app.analystRetries.size > 0;
+  app.gamemasterLoading = true;
+  renderGamemasterPanelUI();
+  updateGamemasterModalState();
+  hooks.renderCommandCenter?.();
+  let text = '';
+  for (let attempt = 0; attempt < 2 && !text; attempt += 1) {
+    try {
+      const reply = (await withRequestTimeout(call())).trim();
+      text = isGmUnavailableText(reply) ? '' : reply;
+    } catch {
+      text = '';
+    }
+  }
+  if (options.isStale?.()) return;
+  if (text) {
+    apply(text);
+  } else {
+    app.analystFailed = true;
+    if (!options.keepTextOnFailure) app.gamemasterNarrative = '';
+    app.analystRetries.set(kind, () => { void requestAnalystText(kind, call, apply, options); });
+  }
+  app.gamemasterLoading = false;
+  renderGamemasterPanelUI();
+  updateGamemasterModalState();
+  hooks.render(app.state);
 };
 
 // Gamemaster message handler (kept for the legacy freeform panel)

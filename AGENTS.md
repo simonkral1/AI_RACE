@@ -134,12 +134,38 @@ The browser reaches it through the Vite proxy (`/api/agents`, `/api/gm`).
 - Prompts follow the rules in `BALANCE`: `server/gameRules.ts` builds the rules text in every faction persona;
   `src/ai/agentContext.ts` builds the state sections (posture, research, own launch band, rivals, window moves,
   governments); `src/ai/launchPrompt.ts` builds the strategic launch question. Agents see only the launch-risk
-  band, never the true value. The decide reply is `{ actions, posture? }` (posture: three integers summing to
-  100, validated, applied with `setPosture` in `turnFlow.advance()`; without it the scripted
-  `posturePolicy` applies). A lab that can announce or launch is asked `agentLaunchDecision` first
-  (`askLaunchDecision` in `llmDecision.ts`; one retry, then it holds this quarter and the failure is recorded
-  in `getAgentStatus().strategic`); `deploy_agi` is never part of the decide reply. The directive interpreter
+  band, never the true value. The decide reply is `{ actions, posture?, research? }` (posture: three integers summing to
+  100, validated, applied with `setPosture` in `turnFlow.advance()`; without it the scripted default shown to the
+  agent as `defaultThisQuarter` stands; research: see "Agents decide everything the player sees" below). A lab that
+  can announce or launch is asked `agentLaunchDecision` first (`askLaunchDecision` in `llmDecision.ts`; one retry,
+  then the quarter pauses on that faction in the player build, see below; the failure is recorded in
+  `getAgentStatus().strategic`); `deploy_agi` is never part of the decide reply. The directive interpreter
   may also return `posture` ("move 20 points to safety"); `orders` can then be empty.
+- **Agents decide everything the player sees (G1b).** In the player build (everything except `?no_llm=1`) the agent
+  is the only source; nothing is substituted by a script.
+  - Offers: an agreement offered in Talk, or from the map inspector (`onOfferAgreement` -> `offerAgreementFromMap`), is a
+    pending card. `src/ai/offerConsent.ts` sends the written terms, the faction's situation and the conversation to
+    `agents/respond`; the reply `{accept, reply}` lands in the thread and the agreement forms only on accept. A failed
+    call shows Retry in the thread; advancing withdraws an unanswered offer (`withdrawUnansweredOffers`) so the engine's
+    scripted diplomacy never decides it. `shouldAcceptAgreement` remains for `?no_llm=1` and for AI-to-AI offers inside
+    `runCampaignDiplomacy`.
+  - Research: the decide prompt carries `researchChoices` (`src/ai/researchChoices.ts`): for each idle track the startable
+    bets with `summary`, `tradeoff`, cost and ETA, the rule that a fork closes its siblings and is public, and rivals'
+    public commitments. The reply may carry `research: { capability?: betId; safety?: betId }`, validated with
+    `whyCannotStart` (one repair round-trip) and applied with `chooseResearch` by `applyDecisionOutcome`. A track the
+    agent leaves out stays idle. `researchPolicy` serves the simulator, the CLI and `?no_llm=1` only.
+  - Failures pause, they do not substitute: `src/ai/agentRetry.ts` (`runAgentStep`) retries once, then `AgentWait`
+    shows "Waiting for <faction>'s reply" with Retry / "Continue without them this quarter" until the player chooses.
+    "Without them" means no actions, no posture change, no research started, no diplomatic message, and the log says so.
+    Covered: decide (including the strategic launch question), negotiation, alliance consent.
+    `decideActions(..., {strict: true})`, `negotiateForFaction(..., true)` and `requestAllianceConsent(..., true)` throw
+    `AgentStepFailure` instead of using the scripted planner or exchange. The analyst never blocks:
+    `createGamemaster({ agentsOnly: true })` throws instead of returning template text, `requestAnalystText` retries once,
+    then the Brief shows "The analyst summary did not arrive" with Retry (`app.analystRetries`). No `[AI Error]` text is
+    stored or shown (`GM_UNAVAILABLE_TEXT` is only returned by an analyst that is not agents-only). Scripted inbound
+    messages (`proactiveComms`) and decorative dialogue fallbacks are off in the player build.
+  - Connection check: `boot.ensureAgentsReachable` calls `/api/agents/health` before a new or resumed campaign; if it
+    fails the start screen says so and offers Retry. `warmAgents(gameId, factionIds)` starts only the AI factions.
 - `?no_llm=1` makes every agent client return `null` without touching the network. Use it in browser tests
   unless you are explicitly validating live agent behaviour. Mocked `/api/**` routes in `tests/e2e` work as before.
 

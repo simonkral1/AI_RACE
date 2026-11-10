@@ -26,7 +26,7 @@ import { buildGameRules } from './gameRules.js';
  *
  * Faction endpoints (browser reaches them through the Vite proxy) answer { output, error? }:
  *   POST /api/agents/negotiate       { gameId, factionId, prompt } -> {to, intent, message}
- *   POST /api/agents/decide          { gameId, factionId, prompt } -> {actions: [...]}
+ *   POST /api/agents/decide          { gameId, factionId, prompt } -> {actions: [...], posture?, research?: {capability?: betId, safety?: betId}}
  *   POST /api/agents/respond         { gameId, factionId, prompt } -> {accept, reply}
  *   POST /api/agents/comms           { gameId, factionId, prompt } -> {reply}
  *   POST /api/agents/launch-decision { gameId, factionId, prompt } -> {launch, reasoning}      (strategic)
@@ -248,6 +248,15 @@ const DECIDE_SCHEMA = {
       required: ['capability', 'safety', 'products'],
       additionalProperties: false,
     },
+    research: {
+      type: 'object',
+      description: 'Optional research choices: the id of the bet to start on an idle track, taken from researchChoices.choices. Omit a track to leave it idle this quarter. A fork choice closes its sibling options for the campaign and is public.',
+      properties: {
+        capability: { type: 'string' },
+        safety: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
   },
   required: ['actions'],
   additionalProperties: false,
@@ -333,7 +342,7 @@ const FACTION_KINDS: Record<FactionAgentKind, { schema: Record<string, unknown>;
   },
   decide: {
     schema: DECIDE_SCHEMA as unknown as Record<string, unknown>,
-    taskLine: 'ACTION PHASE — choose your actions for this quarter (respect maxActions and target requirements) and, optionally, your compute posture. Launching is decided separately, never here.',
+    taskLine: 'ACTION PHASE — choose your actions for this quarter (respect maxActions and target requirements) and, optionally, your compute posture and the research you start on each idle track (the bets listed under researchChoices.choices). Launching is decided separately, never here.',
   },
   comms: {
     schema: COMMS_SCHEMA as unknown as Record<string, unknown>,

@@ -24,6 +24,8 @@ export interface RailBriefOptions {
 export interface RailBriefCallbacks {
   onGo: (go: BriefDecision['go']) => void;
   onOpenReview: () => void;
+  /** Ask the analyst for the summary again after it did not arrive. */
+  onRetryNarrative?: () => void;
 }
 
 let streamTimer: ReturnType<typeof setInterval> | null = null;
@@ -60,7 +62,7 @@ const syncStream = (full: string, node: HTMLElement): void => {
   }, 24);
 };
 
-const renderNarrative = (options: RailBriefOptions): HTMLElement => {
+const renderNarrative = (options: RailBriefOptions, callbacks: RailBriefCallbacks): HTMLElement => {
   const card = div({ className: 'rail-brief__narrative', attrs: { 'aria-live': 'polite' } });
   if (options.narrativeLoading && !options.narrative) {
     card.classList.add('is-loading');
@@ -74,7 +76,12 @@ const renderNarrative = (options: RailBriefOptions): HTMLElement => {
   if (!options.narrative) {
     if (!options.narrativeFailed) return card;
     card.classList.add('is-failed');
-    card.appendChild(span({ className: 'rail-note', text: 'The analyst summary did not arrive this quarter. The facts below are still accurate; ask in Talk if you want it again.' }));
+    card.appendChild(span({ className: 'rail-note rail-brief__narrative-failed', text: 'The analyst summary did not arrive. The facts below are still accurate.' }));
+    if (callbacks.onRetryNarrative) {
+      const retry = button({ className: 'rail-btn rail-btn--primary rail-brief__narrative-retry', text: 'Retry', attrs: { type: 'button' } }) as HTMLButtonElement;
+      retry.addEventListener('click', callbacks.onRetryNarrative);
+      card.appendChild(retry);
+    }
     return card;
   }
   const text = span({ className: 'rail-brief__narrative-text' });
@@ -178,7 +185,7 @@ export const renderBriefTab = (options: RailBriefOptions, callbacks: RailBriefCa
   }
   scroll.append(
     head,
-    renderNarrative(options),
+    renderNarrative(options, callbacks),
     renderMoves(options),
     renderRivals(options),
     renderDecisions(options, callbacks),

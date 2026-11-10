@@ -25,7 +25,14 @@ national program, safety = oversight, products = diplomacy (yields influence). Y
 ${BALANCE.posture.inertia} points per quarter (sum of increases) against the posture you ran last quarter; a larger
 change is cut back. Research output each quarter is split by posture, so what you do not fund does not advance.
 
-RESEARCH. Two tracks: capability and safety. Each track's output buys steps toward its research goal. The actions
+RESEARCH. Two tracks: capability and safety. You choose what each track works on: one project per track at a time,
+bought with that track's accumulated output. When a track is idle your prompt lists the bets you could start
+(researchChoices.choices), each with what you get, what it costs you, its price and a time estimate. Reply with the bet id
+under "research" to start it; leave a track out and it stays idle that quarter (its output keeps accumulating). A fork
+is a group of options between milestones: choosing one closes its siblings for the whole campaign, and fork choices
+(and irreversible bets) are public, so rivals see how you build. Bets come in levels bought in order. Milestones
+(foundation model, reliable agent, AI researcher, AGI breakthrough) gate your generations. Each track's output buys
+steps toward its project. The actions
 research_capabilities and research_safety are sprints: they cost ${S.capitalCost} capital and add ${Math.round(S.share * 100)}% of that
 track's quarterly output once. Assurance (how well your current frontier system is validated) comes mainly from
 validation, which is driven by your safety share of compute, with diminishing returns as assurance rises. Every

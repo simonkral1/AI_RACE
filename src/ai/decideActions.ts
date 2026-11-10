@@ -11,7 +11,8 @@ import { chooseAiResearch } from './researchPolicy.js';
 import { ActionChoice, ActionDefinition, FactionState, GameState, Openness } from '../core/types.js';
 import { BALANCE } from '../core/constants.js';
 import { getNextRunPlan } from '../core/trainingRuns.js';
-import { decideActionsWithLlm, type DecisionContext } from './llmDecision.js';
+import { applyDecisionOutcome, decideActionsWithLlm, type DecisionContext } from './llmDecision.js';
+import { AgentStepFailure } from './agentRetry.js';
 
 const ACTION_MAP = new Map(ACTIONS.map((action) => [action.id, action]));
 
@@ -307,7 +308,16 @@ export const decideActionsHeuristic = (state: GameState, factionId: string, rng:
   return normalizeChoices(state, faction, raw);
 };
 
-/** Preserve the async LLM path while applying the same legality filter. */
+/**
+ * Plan a faction's quarter through its agent.
+ *
+ * Strict (the player build): the agent is the only source. Nothing falls back to scripted behaviour: a failed
+ * call throws `AgentStepFailure` (see llmDecision) for the turn flow to pause on, and research is whatever the
+ * agent chose (the caller applies `outcome.research`); an idle track the agent leaves out stays idle this quarter.
+ *
+ * Not strict (`?no_llm=1`, the CLI, tests): the scripted planner covers a missing agent, and the persona
+ * research policy fills every idle track the agent did not choose.
+ */
 export const decideActions = async (
   state: GameState,
   factionId: string,
@@ -316,13 +326,20 @@ export const decideActions = async (
 ): Promise<ActionChoice[]> => {
   const faction = state.factions[factionId];
   if (!faction) return [];
-  // Agents plan moves; research bets are chosen by the persona policy so every non-player faction always has a project.
-  chooseAiResearch(state, factionId, rng);
-  const llmChoices = await decideActionsWithLlm(state, factionId, context);
+  const strict = Boolean(context?.strict);
+  const outcome = context?.outcome ?? {};
+  const llmChoices = await decideActionsWithLlm(state, factionId, { ...context, outcome });
+  if (!strict) {
+    // The agent's own picks start first; the persona policy fills whatever is still idle.
+    applyDecisionOutcome(state, factionId, { research: outcome.research });
+    delete outcome.research;
+    chooseAiResearch(state, factionId, rng);
+  }
   if (llmChoices && llmChoices.length > 0) return normalizeChoices(state, faction, llmChoices);
+  if (strict) throw new AgentStepFailure(`${faction.name} did not deliver a decision.`);
   const fallback = decideActionsHeuristic(state, factionId, rng);
   // The lab's own launch question was answered "hold" (or failed): the scripted planner must not launch for it.
-  if (context?.outcome?.launch && !context.outcome.launch.launch) {
+  if (outcome.launch && !outcome.launch.launch) {
     return normalizeChoices(state, faction, fallback.map((choice) => (choice.actionId === 'deploy_agi' ? action('research_safety') : choice)));
   }
   return fallback;

@@ -26,7 +26,10 @@ import { clearDirectiveQueue, findInvalidTargetedOrder, prepareDirectivePlan, re
 import { setTurnAdvanceLoading, withRequestTimeout } from './asyncUi.js';
 import { TurnSnapshot, buildDeterministicActionReviewItems, buildTurnActionReviewDrafts, buildTurnMechanicsExplanation, buildTurnNarrativeEntries, buildTurnNetDeltas, captureTurnSnapshot, narrateActionReviewItems } from './actionReview.js';
 import { confirmResearchBeforeAdvance } from '../research/advancePrompt.js';
-import { appendFactionChatMessage, buildFactionDecisionContext, renderCommsPanel, updateFactionChatModalState } from './factionComms.js';
+import { appendFactionChatMessage, awaitPendingOfferReplies, buildFactionDecisionContext, renderCommsPanel, updateFactionChatModalState, withdrawUnansweredOffers } from './factionComms.js';
+import { agentsEnabled, runAgentStep, type StepResult } from '../../ai/agentRetry.js';
+import { askAgentWait } from '../components/AgentWait.js';
+import { requestAnalystText } from './gamemasterPanel.js';
 
 export const applyEventEffects = (effects: EventEffect[], factionId: string): void => {
   applyEventEffectsCore(effects, factionId, app.state);
@@ -81,21 +84,20 @@ export const triggerEvent = async (): Promise<void> => {
     ...app.turnNarrativeFeed,
   ].slice(0, 24);
 
-  // Analyst introduces the event
-  gamemaster.introduceEvent(event, app.state, app.playerFactionId).then((intro) => {
-    app.gamemasterNarrative = intro;
-    app.gamemasterChatHistory = [
-      ...app.gamemasterChatHistory,
-      { role: 'assistant' as const, content: intro, timestamp: Date.now() },
-    ];
-    renderGamemasterPanelUI();
-    updateGamemasterModalState();
-  }).catch(() => {
-    // Fallback: use event description directly
-    app.gamemasterNarrative = `${event.title} — ${event.description}`;
-    renderGamemasterPanelUI();
-    updateGamemasterModalState();
-  });
+  // The analyst introduces the event. Never blocks the choice: if it does not arrive, the Brief says so and offers Retry.
+  const turnOfEvent = app.state.turn;
+  void requestAnalystText(
+    'intro',
+    () => gamemaster.introduceEvent(event, app.state, app.playerFactionId),
+    (intro) => {
+      app.gamemasterNarrative = intro;
+      app.gamemasterChatHistory = [
+        ...app.gamemasterChatHistory,
+        { role: 'assistant' as const, content: intro, timestamp: Date.now() },
+      ];
+    },
+    { isStale: () => app.state.turn !== turnOfEvent, keepTextOnFailure: true },
+  );
 
   renderEventPanel();
 };
@@ -115,7 +117,24 @@ export const advance = async (): Promise<void> => {
   hooks.render(app.state);
   playAdvance();
   setTurnAdvanceLoading(true, 'Collecting faction decisions...');
+  // Player build: agents are the only source of every faction's behaviour. A failed call is retried once, then the
+  // quarter pauses ("Waiting for X's reply") until the player retries or continues without that faction.
+  const strict = agentsEnabled();
+  const nameOf = (factionId: string): string => app.state.factions[factionId]?.name ?? factionId;
+  const guarded = <T>(factionId: string, attempt: () => Promise<T>): Promise<StepResult<T>> =>
+    runAgentStep({
+      attempt,
+      onWait: ({ reason }) => {
+        setWorldMapStatus(`Waiting for ${nameOf(factionId)}`);
+        return askAgentWait(nameOf(factionId), reason);
+      },
+    });
   try {
+    if (strict) {
+      // Replies to the player's offers still in flight come first; an offer no agent answered is withdrawn.
+      await awaitPendingOfferReplies();
+      withdrawUnansweredOffers();
+    }
     const beforeSnapshot = captureTurnSnapshot(app.state, app.playerFactionId);
     const beforeSnapshotsByFaction = new Map<string, TurnSnapshot>();
     for (const factionId of Object.keys(app.state.factions)) {
@@ -153,14 +172,27 @@ export const advance = async (): Promise<void> => {
     setWorldMapStatus('Diplomatic phase — agents negotiating');
     let negotiationRound: NegotiationExchange[] = [];
     app.latestNegotiations = [];
-    try {
+    const onExchange = (exchange: NegotiationExchange): void => {
       // Stream each agent's message onto the map as it arrives
-      negotiationRound = await runNegotiationPhase(app.state, app.playerFactionId, (exchange) => {
-        app.latestNegotiations = [...app.latestNegotiations, exchange];
-        renderWorldMapPanel();
+      app.latestNegotiations = [...app.latestNegotiations, exchange];
+      renderWorldMapPanel();
+    };
+    if (strict) {
+      negotiationRound = await runNegotiationPhase(app.state, app.playerFactionId, onExchange, {
+        strict: true,
+        runFaction: async (factionId, attempt) => {
+          const result = await guarded(factionId, attempt);
+          if (result.status === 'ok') return result.value;
+          app.state.log.push(`${nameOf(factionId)} sent no diplomatic message this quarter: its agent did not reply and you chose to continue without them.`);
+          return null;
+        },
       });
-    } catch {
-      negotiationRound = [];
+    } else {
+      try {
+        negotiationRound = await runNegotiationPhase(app.state, app.playerFactionId, onExchange);
+      } catch {
+        negotiationRound = [];
+      }
     }
     app.latestNegotiations = negotiationRound;
     for (const exchange of negotiationRound) {
@@ -211,6 +243,15 @@ export const advance = async (): Promise<void> => {
       renderWorldMapPanel();
     };
 
+    // The target's agent answers each proposal. Strict: a failed answer pauses; "continue without them" means no alliance forms.
+    const consentFor = async (proposerId: string, targetId: string, message: string): Promise<{ accept: boolean; reply: string } | null> => {
+      if (!strict) return requestAllianceConsent(app.state, proposerId, targetId, message);
+      const result = await guarded(targetId, () => requestAllianceConsent(app.state, proposerId, targetId, message, true));
+      if (result.status === 'ok') return result.value;
+      app.state.log.push(`[Diplomacy] ${nameOf(targetId)} gave no answer to ${nameOf(proposerId)}'s alliance proposal: its agent did not reply and you chose to continue without them. No alliance formed.`);
+      return null;
+    };
+
     // AI -> AI proposals from the diplomatic phase
     const aiProposals = negotiationRound.filter(
       (exchange) =>
@@ -219,13 +260,8 @@ export const advance = async (): Promise<void> => {
         && !areAllied(exchange.fromFactionId, exchange.toFactionId),
     );
     for (const proposal of aiProposals) {
-      const consent = await requestAllianceConsent(
-        app.state,
-        proposal.fromFactionId,
-        proposal.toFactionId,
-        proposal.message,
-      );
-      recordConsentOutcome(proposal.fromFactionId, proposal.toFactionId, consent);
+      const consent = await consentFor(proposal.fromFactionId, proposal.toFactionId, proposal.message);
+      if (consent) recordConsentOutcome(proposal.fromFactionId, proposal.toFactionId, consent);
     }
 
     // Player form_alliance orders need the target's consent before they resolve
@@ -233,18 +269,19 @@ export const advance = async (): Promise<void> => {
       const order = playerOrdersThisTurn[index];
       if (order.actionId !== 'form_alliance' || !order.targetFactionId) continue;
       if (areAllied(app.playerFactionId, order.targetFactionId)) continue;
-      const consent = await requestAllianceConsent(
-        app.state,
+      const consent = await consentFor(
         app.playerFactionId,
         order.targetFactionId,
         playerDirectiveThisTurn || 'We propose a formal alliance between our organizations.',
       );
-      appendFactionChatMessage(order.targetFactionId, {
-        role: 'assistant',
-        content: consent.reply,
-        timestamp: Date.now(),
-      });
-      recordConsentOutcome(app.playerFactionId, order.targetFactionId, consent);
+      if (consent) {
+        appendFactionChatMessage(order.targetFactionId, {
+          role: 'assistant',
+          content: consent.reply,
+          timestamp: Date.now(),
+        });
+        recordConsentOutcome(app.playerFactionId, order.targetFactionId, consent);
+      }
       // The alliance (when accepted) is formed by the consent flow; either way
       // the action slot is repurposed so the engine doesn't form it unilaterally.
       playerOrdersThisTurn[index] = { actionId: app.state.factions[app.playerFactionId].type === 'government' ? 'policy' : 'research_safety', openness: 'open' };
@@ -254,21 +291,36 @@ export const advance = async (): Promise<void> => {
     setTurnAdvanceLoading(true, 'Collecting faction decisions...');
     setWorldMapStatus('Action phase — agents deciding');
     const aiFactionIds = Object.keys(app.state.factions).filter((factionId) => factionId !== app.playerFactionId);
-    // Scripted posture for every non-player faction; the player's own posture was set with the sliders.
+    // Posture: the scripted default is what a faction's agent sees as `defaultThisQuarter` and keeps when it
+    // replies without a posture. A faction that is skipped keeps last quarter's posture unchanged.
+    const postureBefore = new Map(aiFactionIds.map((factionId) => [factionId, { ...app.state.factions[factionId].posture }]));
     applyAiPostures(app.state, app.playerFactionId);
     const aiChoices = await Promise.all(
       aiFactionIds.map(async (factionId) => {
-        // The agent may also choose its compute posture (replacing the scripted one) and decides launches itself.
-        const outcome: DecisionOutcome = {};
-        const actions = await decideActions(app.state, factionId, app.rng, {
-          playerCommsContext: [
-            buildFactionDecisionContext(factionId),
-            buildNegotiationContext(negotiationRound, app.state, factionId),
-          ].filter(Boolean).join('\n') || undefined,
-          outcome,
-        });
-        applyDecisionOutcome(app.state, factionId, outcome);
-        return { factionId, actions };
+        const playerCommsContext = [
+          buildFactionDecisionContext(factionId),
+          buildNegotiationContext(negotiationRound, app.state, factionId),
+        ].filter(Boolean).join('\n') || undefined;
+        const decide = async (): Promise<{ actions: ActionChoice[]; outcome: DecisionOutcome }> => {
+          // The agent may also choose its compute posture and its research, and decides launches itself.
+          const outcome: DecisionOutcome = {};
+          const actions = await decideActions(app.state, factionId, app.rng, { playerCommsContext, outcome, strict });
+          return { actions, outcome };
+        };
+        if (!strict) {
+          const { actions, outcome } = await decide();
+          applyDecisionOutcome(app.state, factionId, outcome);
+          return { factionId, actions };
+        }
+        const result = await guarded(factionId, decide);
+        if (result.status === 'ok') {
+          applyDecisionOutcome(app.state, factionId, result.value.outcome);
+          return { factionId, actions: result.value.actions };
+        }
+        // Continue without them: no action, no posture change, no research started this quarter.
+        app.state.factions[factionId].posture = postureBefore.get(factionId)!;
+        app.state.log.push(`${nameOf(factionId)} took no action this quarter: its agent did not reply and you chose to continue without them.`);
+        return { factionId, actions: [] as ActionChoice[] };
       }),
     );
     for (const aiChoice of aiChoices) {
@@ -375,39 +427,19 @@ export const advance = async (): Promise<void> => {
     if (playerDirectiveThisTurn) {
       playerActions.push(`Directive: ${playerDirectiveThisTurn}`);
     }
-    app.gamemasterLoading = true;
-    renderGamemasterPanelUI();
-    updateGamemasterModalState();
-    void (async () => {
-      try {
-        const summary = await withRequestTimeout(
-          gamemaster.narrateTurnSummary(resolvedState, resolvedFactionId, turnLog, playerActions),
-        );
-        if (reviewGenerationKey !== app.actionReviewGenerationKey) return;
-        const analystText = summary?.trim()
-          ? summary
-          : '[AI Error] Analyst turn summary unavailable for this turn.';
+    void requestAnalystText(
+      'summary',
+      () => gamemaster.narrateTurnSummary(resolvedState, resolvedFactionId, turnLog, playerActions),
+      (analystText) => {
         app.gamemasterNarrative = analystText;
         app.turnNarrativeFeed = [`Analyst: ${analystText}`, ...app.turnNarrativeFeed].slice(0, 24);
         app.gamemasterChatHistory = [
           ...app.gamemasterChatHistory,
           { role: 'assistant' as const, content: analystText, timestamp: Date.now() },
         ];
-      } catch {
-        if (reviewGenerationKey !== app.actionReviewGenerationKey) return;
-        app.gamemasterNarrative = '[AI Error] Analyst turn summary request failed. Check proxy/model and retry.';
-        app.turnNarrativeFeed = [`Analyst: ${app.gamemasterNarrative}`, ...app.turnNarrativeFeed].slice(0, 24);
-        app.gamemasterChatHistory = [
-          ...app.gamemasterChatHistory,
-          { role: 'assistant' as const, content: app.gamemasterNarrative, timestamp: Date.now() },
-        ];
-      } finally {
-        if (reviewGenerationKey !== app.actionReviewGenerationKey) return;
-        app.gamemasterLoading = false;
-        renderGamemasterPanelUI();
-        updateGamemasterModalState();
-      }
-    })();
+      },
+      { isStale: () => reviewGenerationKey !== app.actionReviewGenerationKey },
+    );
 
     // Play victory/defeat sounds and record statistics
     if (app.state.gameOver) {
@@ -451,7 +483,8 @@ export const advance = async (): Promise<void> => {
       }).catch(() => {});
     }
 
-    if (!app.state.gameOver) {
+    if (!app.state.gameOver && !strict) {
+      // Scripted inbound messages are test tooling: in the player build factions only write through their agents.
       const inbound = generateProactiveComms(app.state, app.playerFactionId, app.rng, lastInboundTurnByFaction);
       for (const message of inbound) {
         const targetName = app.state.factions[message.fromFactionId]?.name ?? message.fromFactionId;
