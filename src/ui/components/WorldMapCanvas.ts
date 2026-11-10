@@ -1,8 +1,8 @@
 import type { GameState, FactionState } from '../../core/types.js';
 import { icon as svgIcon } from '../icons.js';
 import type { NegotiationExchange } from '../../ai/negotiation.js';
-import { ensureCampaignState } from '../../core/campaign.js';
-import { getObservedFaction } from '../../core/intelligence.js';
+import { type AgreementKind, ensureCampaignState } from '../../core/campaign.js';
+import { FACTION_ORDER } from '../factionIdentity.js';
 import {
   CONTESTED_REGIONS,
   WORLD_H,
@@ -16,6 +16,25 @@ import {
   type WorldGeometry,
 } from '../map/geography.js';
 import { ASSET_GLYPHS, ASSET_KINDS, assetGlyphSvg, drawAssetGlyph, glyphSpec } from '../map/glyphs.js';
+import {
+  arcTooltip,
+  buildCard,
+  buildInspector,
+  cardTooltip,
+  factionTooltip,
+  fillTooltip,
+  type TooltipContent,
+} from '../map/cards.js';
+import {
+  agreementDirective,
+  agreementFacts,
+  assetCard,
+  factionFacts,
+  liveFacts,
+  pairTension,
+  regionCard,
+  type MapCard,
+} from '../map/intel.js';
 import { layoutLabels, type LabelItem, type PlacedLabel, type Rect, type Side } from '../map/labels.js';
 import { DEFAULT_THEME, readMapTheme, renderStaticLayer, type Glow, type MapTheme } from '../map/staticLayer.js';
 
@@ -48,7 +67,12 @@ export type WorldMapProps = {
 export type WorldMapCallbacks = {
   onSelectFaction: (factionId: string | null) => void;
   onTargetAction: (actionId: string, targetFactionId: string) => void;
+  /** "Message": open a channel to this faction. */
   onOpenChat?: (factionId: string) => void;
+  /** "Offer agreement": the player picked an agreement kind legal for this pair. */
+  onOfferAgreement?: (kind: AgreementKind, targetFactionId: string) => void;
+  /** Suggested orders on asset and region cards: seed the directive composer with plain language. */
+  onSeedDirective?: (text: string) => void;
 };
 
 // ---------------------------------------------------------------------------
@@ -87,6 +111,7 @@ const escapeHtmlWM = (t: string): string =>
   t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 const tensionKeyFor = (a: string, b: string): string => [a, b].sort().join(':');
+const LEGEND_STORAGE_KEY = 'agi-race:map-legend';
 
 const hexToRgb = (hex: string): string => {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex);
@@ -118,7 +143,27 @@ const assetsOf = (state: GameState): AssetView[] =>
 type View = { cx: number; cy: number; zoom: number };
 type ConsoleTab = 'traffic' | 'relations' | 'events';
 
-type Dock = { x: number; y: number; w: number; h: number; wide: boolean; outside?: boolean };
+type Dock = { x: number; y: number; w: number; h: number; wide: boolean; natural: number; outside?: boolean };
+
+type Pt = { x: number; y: number };
+type ArcKind = 'tension' | 'alliance' | 'comms';
+type ArcDef = {
+  kind: ArcKind;
+  a: string;
+  b: string;
+  bow: number;
+  pa: Pt;
+  pb: Pt;
+  tension?: number;
+  exchange?: NegotiationExchange;
+};
+type HoverTarget =
+  | { kind: 'faction'; id: string }
+  | { kind: 'asset'; id: string }
+  | { kind: 'region'; id: ContestedRegionId }
+  | { kind: 'arc'; id: string };
+type CardSel = { kind: 'asset'; id: string } | { kind: 'region'; id: ContestedRegionId };
+type PairFocus = { a: string; b: string };
 
 type Instance = {
   root: HTMLElement;
@@ -130,6 +175,16 @@ type Instance = {
   hitLayer: HTMLElement;
   hudLayer: HTMLElement;
   legendEl: HTMLElement;
+  tooltipEl: HTMLElement;
+  hover: HoverTarget | null;
+  /** Asset or region card currently open (faction selection lives in props). */
+  card: CardSel | null;
+  pair: PairFocus | null;
+  arcs: ArcDef[];
+  regionAnchors: Map<ContestedRegionId, Pt>;
+  assetPos: Map<string, Pt>;
+  hitCtx: CanvasRenderingContext2D | null;
+  lastFrame: { w: number; h: number; ox: number; oy: number; s: number } | null;
   dossierEl: HTMLElement | null;
   dossierSizes: { normal: { w: number; h: number }; wide: { w: number; h: number } } | null;
   dossierDock: Dock | null;
@@ -155,7 +210,6 @@ type Instance = {
 
 let instance: Instance | null = null;
 let activeTab: ConsoleTab = 'traffic';
-let legendOpenPref: boolean | null = null;
 
 export const resetWorldMapView = (): void => {
   if (!instance) return;
@@ -275,6 +329,15 @@ export const mountWorldMap = (
     hitLayer,
     hudLayer,
     legendEl: buildLegend(),
+    tooltipEl: document.createElement('div'),
+    hover: null,
+    card: null,
+    pair: null,
+    arcs: [],
+    regionAnchors: new Map(),
+    assetPos: new Map(),
+    hitCtx: document.createElement('canvas').getContext('2d'),
+    lastFrame: null,
     dossierEl: null,
     dossierSizes: null,
     dossierDock: null,
@@ -307,7 +370,11 @@ export const mountWorldMap = (
     inst.geometry = null;
   }
 
-  hudLayer.appendChild(inst.legendEl);
+  inst.tooltipEl.className = 'world-map__tooltip';
+  inst.tooltipEl.setAttribute('role', 'tooltip');
+  inst.tooltipEl.id = 'worldMapTooltip';
+  inst.tooltipEl.hidden = true;
+  hudLayer.append(inst.legendEl, inst.tooltipEl);
   attachInteractions(inst);
   createCameraControls(inst);
   inst.resizeObserver.observe(band);
@@ -344,6 +411,8 @@ const resizeCanvas = (inst: Instance): void => {
   inst.canvas.style.height = `${rect.height}px`;
   inst.staticKey = '';
   inst.dossierDock = null;
+  inst.dossierSizes = null;
+  inst.band.style.setProperty('--map-usable', `${viewWidth(rect.width)}px`);
   if (inst.homed) {
     const home = homeView(rect.width, rect.height);
     inst.view = { ...home };
@@ -416,6 +485,219 @@ const zoomAt = (inst: Instance, factor: number, sx: number, sy: number, rect: DO
 };
 
 // ---------------------------------------------------------------------------
+// Selection
+// ---------------------------------------------------------------------------
+
+const factionOrder = (inst: Instance): string[] => {
+  const ids = Object.keys(inst.props.state.factions);
+  return [...FACTION_ORDER.filter((id) => ids.includes(id)), ...ids.filter((id) => !FACTION_ORDER.includes(id))];
+};
+
+const selectFaction = (inst: Instance, factionId: string | null): void => {
+  inst.card = null;
+  inst.pair = null;
+  hideTooltip(inst);
+  inst.callbacks.onSelectFaction(factionId);
+  syncOverlays(inst);
+};
+
+const selectCard = (inst: Instance, card: CardSel): void => {
+  const hadFaction = inst.props.selectedFactionId !== null;
+  inst.card = card;
+  inst.pair = null;
+  hideTooltip(inst);
+  if (hadFaction) inst.callbacks.onSelectFaction(null);
+  syncOverlays(inst);
+};
+
+/** Clicking an arc selects the pair: the inspector shows the side that is not you. */
+const selectPair = (inst: Instance, a: string, b: string): void => {
+  const player = inst.props.playerFactionId;
+  const focus = a === player ? b : b === player ? a : a;
+  inst.card = null;
+  inst.pair = { a, b };
+  hideTooltip(inst);
+  inst.callbacks.onSelectFaction(focus);
+  syncOverlays(inst);
+};
+
+const clearSelection = (inst: Instance): void => {
+  const had = inst.props.selectedFactionId !== null || inst.card !== null || inst.pair !== null;
+  inst.card = null;
+  inst.pair = null;
+  hideTooltip(inst);
+  if (inst.props.selectedFactionId !== null) inst.callbacks.onSelectFaction(null);
+  if (had) syncOverlays(inst);
+};
+
+// ---------------------------------------------------------------------------
+// Hit testing and tooltips
+// ---------------------------------------------------------------------------
+
+const distanceToSegment = (p: Pt, a: Pt, b: Pt): number => {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+};
+
+const arcPoint = (arc: ArcDef, t: number): Pt => {
+  const cp = arcControlPoint(arc.pa, arc.pb, arc.bow);
+  const u = 1 - t;
+  return {
+    x: u * u * arc.pa.x + 2 * u * t * cp.x + t * t * arc.pb.x,
+    y: u * u * arc.pa.y + 2 * u * t * cp.y + t * t * arc.pb.y,
+  };
+};
+
+const ARC_PRIORITY: Record<ArcKind, number> = { comms: 0, alliance: 0.5, tension: 1 };
+const arcId = (arc: ArcDef): string => `${arc.kind}:${arc.a}:${arc.b}`;
+
+const hitArc = (inst: Instance, x: number, y: number): ArcDef | null => {
+  let best: ArcDef | null = null;
+  let bestScore = Infinity;
+  const p = { x, y };
+  for (const arc of inst.arcs) {
+    let d = Infinity;
+    let prev = arc.pa;
+    for (let i = 1; i <= 24; i++) {
+      const next = arcPoint(arc, i / 24);
+      d = Math.min(d, distanceToSegment(p, prev, next));
+      prev = next;
+    }
+    const score = d + ARC_PRIORITY[arc.kind];
+    if (d <= 7 && score < bestScore) {
+      best = arc;
+      bestScore = score;
+    }
+  }
+  return best;
+};
+
+const hitRegion = (inst: Instance, x: number, y: number): ContestedRegionId | null => {
+  const frame = inst.lastFrame;
+  const geometry = inst.geometry;
+  const ctx = inst.hitCtx;
+  if (!frame || !geometry || !ctx) return null;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  ctx.setTransform(dpr * frame.s, 0, 0, dpr * frame.s, dpr * frame.ox, dpr * frame.oy);
+  let found: ContestedRegionId | null = null;
+  for (const region of CONTESTED_REGIONS) {
+    if (ctx.isPointInPath(geometry.regions[region.id], x * dpr, y * dpr)) {
+      found = region.id;
+      break;
+    }
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  return found;
+};
+
+const factionColor = (id: string): string => FACTION_MAP_COLORS[id] ?? '#d8e6ff';
+
+const tooltipFor = (inst: Instance, target: HoverTarget): TooltipContent | null => {
+  const { state, playerFactionId } = inst.props;
+  const name = (id: string): string => state.factions[id]?.name ?? id;
+  if (target.kind === 'faction') {
+    if (inst.props.selectedFactionId === target.id) return null;
+    const facts = factionFacts(state, playerFactionId, target.id);
+    return facts ? factionTooltip(facts, factionColor(target.id)) : null;
+  }
+  if (target.kind === 'asset') {
+    if (inst.card?.kind === 'asset' && inst.card.id === target.id) return null;
+    const asset = assetsOf(state).find((a) => a.id === target.id);
+    return asset ? cardTooltip(assetCard(state, playerFactionId, asset), factionColor(asset.ownerId)) : null;
+  }
+  if (target.kind === 'region') {
+    if (inst.card?.kind === 'region' && inst.card.id === target.id) return null;
+    const card = regionCard(state, playerFactionId, target.id);
+    return card ? cardTooltip(card, `rgb(${alignmentRgb(card.alignment ?? undefined).join(', ')})`) : null;
+  }
+  const arc = inst.arcs.find((a) => arcId(a) === target.id);
+  if (!arc) return null;
+  if (inst.pair && inst.pair.a === arc.a && inst.pair.b === arc.b) return null;
+  const names: [string, string] = [name(arc.a), name(arc.b)];
+  if (arc.kind === 'comms') {
+    return arcTooltip('comms', names, {
+      message: arc.exchange?.message,
+      intent: arc.exchange ? INTENT_LABELS[arc.exchange.intent] ?? arc.exchange.intent : undefined,
+    });
+  }
+  if (arc.kind === 'alliance') {
+    const involvesPlayer = arc.a === playerFactionId || arc.b === playerFactionId;
+    const labels = involvesPlayer ? agreementFacts(state, arc.a, arc.b).map((a) => a.label) : [];
+    return arcTooltip('alliance', names, { agreement: labels.length ? labels.join(', ') : undefined });
+  }
+  return arcTooltip('tension', names, { tension: arc.tension ?? pairTension(state, arc.a, arc.b) });
+};
+
+const hoverKey = (t: HoverTarget | null): string => (t ? `${t.kind}:${t.id}` : '');
+
+const hideTooltip = (inst: Instance): void => {
+  inst.hover = null;
+  inst.tooltipEl.hidden = true;
+};
+
+/** Place the tooltip beside the anchor rect (band coordinates), never over it. */
+const positionTooltip = (inst: Instance, anchor: Rect): void => {
+  const el = inst.tooltipEl;
+  const bw = inst.band.clientWidth;
+  const bh = inst.band.clientHeight;
+  const tw = el.offsetWidth;
+  const th = el.offsetHeight;
+  const gap = 10;
+  const cx = anchor.x + anchor.w / 2 - tw / 2;
+  const cy = anchor.y + anchor.h / 2 - th / 2;
+  const candidates: Pt[] = [
+    { x: anchor.x + anchor.w + gap, y: cy },
+    { x: anchor.x - tw - gap, y: cy },
+    { x: cx, y: anchor.y + anchor.h + gap },
+    { x: cx, y: anchor.y - th - gap },
+  ];
+  const fits = (c: Pt): boolean => c.x >= 4 && c.y >= 4 && c.x + tw <= bw - 4 && c.y + th <= bh - 4;
+  const clampPt = (c: Pt): Pt => ({
+    x: Math.max(4, Math.min(bw - tw - 4, c.x)),
+    y: Math.max(4, Math.min(bh - th - 4, c.y)),
+  });
+  const chosen = clampPt(candidates.find(fits) ?? candidates[0]);
+  el.style.transform = `translate(${Math.round(chosen.x)}px, ${Math.round(chosen.y)}px)`;
+};
+
+const showHover = (inst: Instance, target: HoverTarget, anchor: Rect): void => {
+  if (hoverKey(inst.hover) !== hoverKey(target)) {
+    const content = tooltipFor(inst, target);
+    if (!content) {
+      hideTooltip(inst);
+      return;
+    }
+    inst.hover = target;
+    fillTooltip(inst.tooltipEl, content);
+    inst.tooltipEl.hidden = false;
+  }
+  positionTooltip(inst, anchor);
+};
+
+const rectInBand = (inst: Instance, el: HTMLElement): Rect => {
+  const b = inst.band.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  return { x: r.left - b.left, y: r.top - b.top, w: r.width, h: r.height };
+};
+
+/** Hover and focus wiring shared by every DOM hit target. */
+const wireHover = (inst: Instance, el: HTMLElement, target: HoverTarget): void => {
+  const show = (): void => showHover(inst, target, rectInBand(inst, el));
+  const hide = (): void => {
+    if (hoverKey(inst.hover) === hoverKey(target)) hideTooltip(inst);
+  };
+  el.addEventListener('mouseenter', show);
+  // Keyboard focus shows the tooltip; a click that merely focuses the button does not
+  el.addEventListener('focus', () => { if (el.matches(':focus-visible')) show(); });
+  el.addEventListener('mouseleave', hide);
+  el.addEventListener('blur', hide);
+  el.setAttribute('aria-describedby', 'worldMapTooltip');
+};
+
+// ---------------------------------------------------------------------------
 // Interactions
 // ---------------------------------------------------------------------------
 
@@ -429,10 +711,35 @@ const attachInteractions = (inst: Instance): void => {
   let pinchDistance = 0;
   let pinchCenter = { x: 0, y: 0 };
 
+  const localPoint = (event: MouseEvent): Pt => {
+    const rect = el.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  };
+
+  const hoverAt = (event: PointerEvent): void => {
+    if (event.pointerType === 'touch') return;
+    const p = localPoint(event);
+    const arc = hitArc(inst, p.x, p.y);
+    const region = arc ? null : hitRegion(inst, p.x, p.y);
+    const target: HoverTarget | null = arc
+      ? { kind: 'arc', id: arcId(arc) }
+      : region
+        ? { kind: 'region', id: region }
+        : null;
+    if (!target) {
+      if (inst.hover) hideTooltip(inst);
+      el.style.cursor = '';
+      return;
+    }
+    el.style.cursor = 'pointer';
+    showHover(inst, target, { x: p.x - 6, y: p.y - 6, w: 12, h: 12 });
+  };
+
   el.addEventListener('pointerdown', (event) => {
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     dragging = true;
     moved = false;
+    hideTooltip(inst);
     lastX = event.clientX;
     lastY = event.clientY;
     if (pointers.size === 2) {
@@ -444,7 +751,10 @@ const attachInteractions = (inst: Instance): void => {
   });
 
   el.addEventListener('pointermove', (event) => {
-    if (!dragging) return;
+    if (!dragging) {
+      hoverAt(event);
+      return;
+    }
     const rect = el.getBoundingClientRect();
     if (pointers.has(event.pointerId)) pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointers.size >= 2) {
@@ -478,14 +788,31 @@ const attachInteractions = (inst: Instance): void => {
   };
   el.addEventListener('pointerup', endDrag);
   el.addEventListener('pointercancel', endDrag);
+  el.addEventListener('pointerleave', (event) => {
+    if (dragging || event.pointerType === 'touch') return;
+    // Moving onto a marker or arc button keeps that button's own tooltip
+    const to = event.relatedTarget;
+    if (!(to instanceof HTMLElement && inst.hitLayer.contains(to))) hideTooltip(inst);
+  });
 
-  el.addEventListener('click', () => {
+  el.addEventListener('click', (event) => {
     if (moved) { moved = false; return; }
-    inst.callbacks.onSelectFaction(null);
+    const p = localPoint(event);
+    const arc = hitArc(inst, p.x, p.y);
+    if (arc) { selectPair(inst, arc.a, arc.b); return; }
+    const region = hitRegion(inst, p.x, p.y);
+    if (region) { selectCard(inst, { kind: 'region', id: region }); return; }
+    clearSelection(inst);
+  });
+
+  el.addEventListener('dblclick', (event) => {
+    const rect = el.getBoundingClientRect();
+    zoomAt(inst, 2, event.clientX - rect.left, event.clientY - rect.top, rect);
   });
 
   el.addEventListener('wheel', (event) => {
     event.preventDefault();
+    hideTooltip(inst);
     const rect = el.getBoundingClientRect();
     const mx = event.clientX - rect.left;
     const my = event.clientY - rect.top;
@@ -495,7 +822,10 @@ const attachInteractions = (inst: Instance): void => {
 
   el.tabIndex = 0;
   el.setAttribute('role', 'application');
-  el.setAttribute('aria-label', 'Strategic world map. Drag to pan, scroll to zoom, or use the map controls.');
+  el.setAttribute(
+    'aria-label',
+    'Strategic world map. Drag to pan, scroll or double-click to zoom. Tab cycles factions, Escape clears the selection.',
+  );
   el.addEventListener('keydown', (event) => {
     const rect = el.getBoundingClientRect();
     if (event.key === '+' || event.key === '=') {
@@ -515,13 +845,74 @@ const attachInteractions = (inst: Instance): void => {
       panByPixels(inst, dx, dy, rect);
     }
   });
+
+  // Escape clears any selection; Tab and Shift+Tab walk the factions while the
+  // map (canvas or a faction marker) has focus. Past either end Tab leaves the map.
+  inst.band.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      if (inst.props.selectedFactionId !== null || inst.card || inst.pair || inst.hover) {
+        event.preventDefault();
+        event.stopPropagation();
+        clearSelection(inst);
+      }
+      return;
+    }
+    if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
+    const target = event.target as HTMLElement;
+    const onMarker = target.classList.contains('world-map__marker');
+    if (target !== inst.canvas && !onMarker) return;
+    const order = factionOrder(inst);
+    const current = inst.props.selectedFactionId ?? (onMarker ? target.dataset.factionId ?? null : null);
+    const index = current ? order.indexOf(current) : -1;
+    if (current === null && event.shiftKey) return;
+    const next = index + (event.shiftKey ? -1 : 1);
+    if (next < 0 || next >= order.length) {
+      if (inst.props.selectedFactionId !== null) selectFaction(inst, null);
+      return;
+    }
+    event.preventDefault();
+    selectFaction(inst, order[next]);
+    inst.hitLayer.querySelector<HTMLElement>(`.world-map__marker[data-faction-id="${order[next]}"]`)?.focus({ preventScroll: true });
+  });
+};
+
+type Bounds = { lonMin: number; lonMax: number; latMin: number; latMax: number };
+
+const CAMERA_JUMPS: Array<{ id: string; label: string; short: string; aria: string; bounds: Bounds }> = [
+  { id: 'world', label: 'World', short: 'World', aria: 'Show the whole world', bounds: { lonMin: -180, lonMax: 180, latMin: -58, latMax: 84 } },
+  { id: 'us', label: 'United States', short: 'US', aria: 'Jump to the United States', bounds: { lonMin: -128, lonMax: -64, latMin: 24, latMax: 50 } },
+  { id: 'china', label: 'China', short: 'China', aria: 'Jump to China', bounds: { lonMin: 94, lonMax: 130, latMin: 20, latMax: 46 } },
+];
+
+/** View that fits `bounds` into the usable map area with a little air around it. */
+const fitBounds = (b: Bounds, w: number, h: number): View => {
+  const usableW = mapViewportWidth(w);
+  const spanX = (b.lonMax - b.lonMin) / 360;
+  const top = projectWorld(0, b.latMax).y;
+  const bottom = projectWorld(0, b.latMin).y;
+  const spanY = Math.max(0.01, bottom - top);
+  const fill = 0.86;
+  const zoom = Math.min(fill / spanX, (h * fill) / (spanY * usableW));
+  return {
+    cx: ((b.lonMin + b.lonMax) / 2 + 180) / 360,
+    cy: (top + bottom) / 2,
+    zoom: Math.max(1, Math.min(14, zoom)),
+  };
+};
+
+const jumpCamera = (inst: Instance, bounds: Bounds): void => {
+  const rect = inst.canvas.getBoundingClientRect();
+  const view = fitBounds(bounds, rect.width || 1000, rect.height || 600);
+  clampView(view, rect.width || 1000, rect.height || 600);
+  inst.targetView = view;
+  inst.homed = false;
 };
 
 const createCameraControls = (inst: Instance): void => {
-  const makeButton = (label: string, visibleLabel: string, action: () => void): HTMLButtonElement => {
+  const makeButton = (label: string, visibleLabel: string, action: () => void, className = ''): HTMLButtonElement => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'world-map__camera-btn';
+    button.className = `world-map__camera-btn ${className}`.trim();
     button.textContent = visibleLabel;
     button.setAttribute('aria-label', label);
     button.title = label;
@@ -536,11 +927,31 @@ const createCameraControls = (inst: Instance): void => {
     const bounds = inst.canvas.getBoundingClientRect();
     zoomAt(inst, factor, viewWidth(bounds.width) / 2, bounds.height / 2, bounds);
   };
-  inst.cameraControls.append(
+  const zoomGroup = document.createElement('div');
+  zoomGroup.className = 'world-map__camera-group';
+  zoomGroup.append(
     makeButton('Zoom in', '+', () => zoomCentre(1.18)),
     makeButton('Zoom out', '−', () => zoomCentre(1 / 1.18)),
     makeButton('Reset map view', 'Reset', () => resetWorldMapView()),
   );
+  const jumpGroup = document.createElement('div');
+  jumpGroup.className = 'world-map__camera-group world-map__camera-group--jumps';
+  for (const jump of CAMERA_JUMPS) {
+    const button = makeButton(jump.aria, jump.label, () => jumpCamera(inst, jump.bounds), 'world-map__camera-btn--jump');
+    button.dataset.jump = jump.id;
+    if (jump.short !== jump.label) {
+      button.textContent = '';
+      const long = document.createElement('span');
+      long.className = 'world-map__camera-long';
+      long.textContent = jump.label;
+      const short = document.createElement('span');
+      short.className = 'world-map__camera-short';
+      short.textContent = jump.short;
+      button.append(long, short);
+    }
+    jumpGroup.appendChild(button);
+  }
+  inst.cameraControls.append(zoomGroup, jumpGroup);
   const hint = document.createElement('span');
   hint.className = 'world-map__camera-hint';
   hint.textContent = 'Drag · scroll · arrows';
@@ -601,8 +1012,6 @@ const drawArc = (
   ctx.stroke();
   ctx.restore();
 };
-
-type Pt = { x: number; y: number };
 
 const MARKER_MIN_GAP = 28;
 
@@ -762,23 +1171,25 @@ const drawFrame = (inst: Instance): void => {
   ctx.clearRect(0, 0, w, h);
   ctx.drawImage(inst.staticCanvas, 0, 0, w, h);
 
-  // Tension arcs
+  inst.lastFrame = { w, h, ox: origin.x, oy: origin.y, s };
+  inst.assetPos = new Map(assetPlacements.map((p) => [p.asset.id, p.pos]));
+  const regionAnchors = new Map<ContestedRegionId, Pt>();
+  for (const region of CONTESTED_REGIONS) {
+    const wp = projectWorld(region.anchor.lon, region.anchor.lat);
+    regionAnchors.set(region.id, worldToScreen(inst, wp.x, wp.y, w, h));
+  }
+  inst.regionAnchors = regionAnchors;
+
+  // Relationship arcs, collected first so selection can dim everything unrelated
+  const arcs: ArcDef[] = [];
   for (const [k, tension] of state.tensions.entries()) {
     if (tension < 12) continue;
     const [a, b] = k.split(':');
     const pa = screenPos.get(a);
     const pb = screenPos.get(b);
     if (!pa || !pb) continue;
-    drawArc(ctx, pa, pb, {
-      color: '#ff4545',
-      width: 1 + tension / 30,
-      alpha: Math.min(0.8, 0.25 + tension / 110),
-      glow: 8,
-      bow: 0.16,
-    });
+    arcs.push({ kind: 'tension', a, b, bow: 0.16, pa, pb, tension });
   }
-
-  // Alliance arcs
   const allianceDrawn = new Set<string>();
   for (const [factionId, allies] of state.alliances.entries()) {
     for (const allyId of allies) {
@@ -788,24 +1199,61 @@ const drawFrame = (inst: Instance): void => {
       const pa = screenPos.get(factionId);
       const pb = screenPos.get(allyId);
       if (!pa || !pb) continue;
-      drawArc(ctx, pa, pb, { color: '#39e69a', width: 1.6, alpha: 0.7, glow: 6, bow: 0.1 });
+      arcs.push({ kind: 'alliance', a: factionId, b: allyId, bow: 0.1, pa, pb });
     }
   }
-
-  // Diplomatic comms arcs: animated dashes
   for (const exchange of negotiations) {
     const pa = screenPos.get(exchange.fromFactionId);
     const pb = screenPos.get(exchange.toFactionId);
     if (!pa || !pb) continue;
-    drawArc(ctx, pa, pb, {
-      color: '#5fd4ff',
-      width: 1.4,
-      alpha: 0.85,
-      dash: [7, 9],
-      dashOffset: -(now / 40) % 16,
-      glow: 9,
-      bow: 0.3,
-    });
+    arcs.push({ kind: 'comms', a: exchange.fromFactionId, b: exchange.toFactionId, bow: 0.3, pa, pb, exchange });
+  }
+  inst.arcs = arcs;
+
+  // Selection focus: the chosen faction (or pair) and whoever it is connected to stay bright
+  const pair = inst.pair && selectedFactionId && (inst.pair.a === selectedFactionId || inst.pair.b === selectedFactionId) ? inst.pair : null;
+  const focusIds = new Set<string>();
+  if (selectedFactionId) {
+    focusIds.add(selectedFactionId);
+    if (pair) { focusIds.add(pair.a); focusIds.add(pair.b); }
+    else for (const arc of arcs) {
+      if (arc.a === selectedFactionId) focusIds.add(arc.b);
+      else if (arc.b === selectedFactionId) focusIds.add(arc.a);
+    }
+  }
+  const dimmed = (id: string): boolean => focusIds.size > 0 && !focusIds.has(id);
+  const arcAlpha = (arc: ArcDef): number => {
+    if (!selectedFactionId) return 1;
+    if (pair) return (arc.a === pair.a && arc.b === pair.b) || (arc.a === pair.b && arc.b === pair.a) ? 1 : 0.1;
+    return arc.a === selectedFactionId || arc.b === selectedFactionId ? 1 : 0.1;
+  };
+  const hoveredArc = inst.hover?.kind === 'arc' ? inst.hover.id : null;
+
+  for (const arc of arcs) {
+    const focus = arcAlpha(arc);
+    const lift = hoveredArc === arcId(arc) ? 1 : 0;
+    if (arc.kind === 'tension') {
+      const tension = arc.tension ?? 0;
+      drawArc(ctx, arc.pa, arc.pb, {
+        color: '#ff4545',
+        width: 1 + tension / 30 + lift,
+        alpha: Math.min(0.8, 0.25 + tension / 110) * focus + lift * 0.15,
+        glow: 8,
+        bow: arc.bow,
+      });
+    } else if (arc.kind === 'alliance') {
+      drawArc(ctx, arc.pa, arc.pb, { color: '#39e69a', width: 1.6 + lift, alpha: 0.7 * focus + lift * 0.2, glow: 6, bow: arc.bow });
+    } else {
+      drawArc(ctx, arc.pa, arc.pb, {
+        color: '#5fd4ff',
+        width: 1.4 + lift,
+        alpha: 0.85 * focus,
+        dash: [7, 9],
+        dashOffset: -(now / 40) % 16,
+        glow: 9,
+        bow: arc.bow,
+      });
+    }
   }
 
   // Asset icons
@@ -813,6 +1261,9 @@ const drawFrame = (inst: Instance): void => {
     if (!placement.visible) continue;
     const { asset, anchor, pos } = placement;
     const color = FACTION_MAP_COLORS[asset.ownerId] ?? '#d8e6ff';
+    const faded = dimmed(asset.ownerId);
+    ctx.save();
+    if (faded) ctx.globalAlpha = 0.35;
     if (Math.hypot(pos.x - anchor.x, pos.y - anchor.y) > 2) {
       ctx.save();
       ctx.strokeStyle = `rgba(${hexToRgb(color)}, 0.6)`;
@@ -830,23 +1281,60 @@ const drawFrame = (inst: Instance): void => {
     }
     const aligned = typeof asset.alignment === 'number' ? alignmentRgb(asset.alignment) : null;
     drawAssetGlyph(ctx, asset.kind, pos.x, pos.y, 7, color, { alignmentRgb: aligned });
+    const chosen = inst.card?.kind === 'asset' && inst.card.id === asset.id;
+    const hovered = inst.hover?.kind === 'asset' && inst.hover.id === asset.id;
+    if (chosen || hovered) {
+      ctx.strokeStyle = chosen ? '#ffffff' : color;
+      ctx.lineWidth = chosen ? 1.8 : 1.2;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, 12.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
-  // Faction markers
+  // Contested region highlight (hover or open card): a soft ring at the label anchor
+  for (const region of CONTESTED_REGIONS) {
+    const chosen = inst.card?.kind === 'region' && inst.card.id === region.id;
+    const hovered = inst.hover?.kind === 'region' && inst.hover.id === region.id;
+    const pos = regionAnchors.get(region.id);
+    if (!pos || (!chosen && !hovered)) continue;
+    ctx.save();
+    ctx.strokeStyle = chosen ? 'rgba(255, 255, 255, 0.85)' : 'rgba(200, 182, 128, 0.85)';
+    ctx.lineWidth = chosen ? 1.6 : 1.2;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, 15, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Faction markers and the living layer (training pulse, launch countdown)
+  const flags: Array<{ id: string; pos: Pt; n: number }> = [];
   for (const faction of Object.values(state.factions)) {
     const pos = screenPos.get(faction.id);
     if (!pos) continue;
+    const color = FACTION_MAP_COLORS[faction.id] ?? '#ffffff';
+    const live = liveFacts(state, playerFactionId, faction.id);
+    if (live.trainingRun) drawTrainingPulse(ctx, pos, color, now, dimmed(faction.id));
+    ctx.save();
+    if (dimmed(faction.id)) ctx.globalAlpha = 0.38;
     drawMarker(ctx, faction, pos, {
-      color: FACTION_MAP_COLORS[faction.id] ?? '#ffffff',
+      color,
       isPlayer: faction.id === playerFactionId,
       isSelected: faction.id === selectedFactionId,
+      isHovered: inst.hover?.kind === 'faction' && inst.hover.id === faction.id,
       time: now,
     });
+    ctx.restore();
+    if (live.deploymentIn !== null) flags.push({ id: faction.id, pos, n: live.deploymentIn });
   }
+  const flagRects: Rect[] = [];
+  for (const flag of flags) flagRects.push(drawDeploymentFlag(ctx, flag.pos, flag.n, FACTION_MAP_COLORS[flag.id] ?? '#ffffff', dimmed(flag.id), now));
 
   // Labels with collision avoidance
   const items: LabelItem[] = [];
-  const obstacles: Rect[] = [];
+  const obstacles: Rect[] = [...flagRects];
   for (const pos of screenPos.values()) obstacles.push({ x: pos.x - 15, y: pos.y - 15, w: 30, h: 30 });
   for (const p of assetPlacements) if (p.visible) obstacles.push({ x: p.pos.x - 11, y: p.pos.y - 11, w: 22, h: 22 });
 
@@ -882,9 +1370,8 @@ const drawFrame = (inst: Instance): void => {
     });
   }
   for (const region of CONTESTED_REGIONS) {
-    const wp = projectWorld(region.anchor.lon, region.anchor.lat);
-    const pos = worldToScreen(inst, wp.x, wp.y, w, h);
-    if (pos.x < 0 || pos.x > usableW || pos.y < 0 || pos.y > h) continue;
+    const pos = regionAnchors.get(region.id);
+    if (!pos || pos.x < 0 || pos.x > usableW || pos.y < 0 || pos.y > h) continue;
     const text = region.label.toUpperCase();
     const tw = measure(ctx, REGION_FONT, text) + 2;
     items.push({
@@ -899,10 +1386,76 @@ const drawFrame = (inst: Instance): void => {
     });
   }
   const placed = layoutLabels(items, obstacles, { x: 6, y: 6, w: usableW - 12, h: h - 12 });
-  drawLabels(ctx, placed, factionLabels, assets, selectedFactionId, playerFactionId, alignments);
+  drawLabels(ctx, placed, factionLabels, assets, selectedFactionId, playerFactionId, alignments, dimmed, inst.card);
 
-  syncHitAreas(inst, screenPos, assetPlacements, w, h);
-  dockDossier(inst, screenPos, placed, w, h);
+  syncHitAreas(inst, screenPos, assetPlacements, placed, w, h);
+  const focusPoint: Pt | null = inst.card
+    ? inst.card.kind === 'asset' ? inst.assetPos.get(inst.card.id) ?? null : regionAnchors.get(inst.card.id) ?? null
+    : null;
+  dockDossier(inst, screenPos, placed, focusPoint, w, h);
+};
+
+/** Slow expanding rings around a lab that is running a training run. */
+const drawTrainingPulse = (ctx: CanvasRenderingContext2D, pos: Pt, color: string, time: number, faded: boolean): void => {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  for (const offset of [0, 0.5]) {
+    const phase = ((time / 2400) + offset) % 1;
+    ctx.globalAlpha = (faded ? 0.12 : 0.55) * (1 - phase);
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, 15 + phase * 22, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+};
+
+/** Countdown flag above a lab with an announced launch window: "2Q" until it opens. Returns its rect. */
+const drawDeploymentFlag = (
+  ctx: CanvasRenderingContext2D,
+  pos: Pt,
+  quarters: number,
+  color: string,
+  faded: boolean,
+  time: number,
+): Rect => {
+  const text = quarters === 0 ? 'NOW' : `${quarters}Q`;
+  ctx.save();
+  ctx.font = '700 10px "IBM Plex Mono", monospace';
+  const tw = ctx.measureText(text).width;
+  const w = tw + 24;
+  const h = 17;
+  const x = Math.round(pos.x - w / 2);
+  const y = Math.round(pos.y - 24 - h);
+  ctx.globalAlpha = faded ? 0.4 : 1;
+  const blink = quarters <= 1 ? 0.6 + 0.4 * Math.sin(time / 260) : 1;
+  ctx.fillStyle = 'rgba(8, 15, 26, 0.92)';
+  ctx.strokeStyle = `rgba(255, 184, 77, ${blink})`;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 4);
+  ctx.fill();
+  ctx.stroke();
+  // Pole and pennant
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(x + 7, y + 4);
+  ctx.lineTo(x + 7, y + h - 4);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x + 7, y + 4);
+  ctx.lineTo(x + 13, y + 6.5);
+  ctx.lineTo(x + 7, y + 9);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#ffd89a';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillText(text, x + 18, y + h / 2 + 0.5);
+  ctx.restore();
+  return { x, y, w, h };
 };
 
 const drawLabels = (
@@ -913,6 +1466,8 @@ const drawLabels = (
   selectedFactionId: string | null,
   playerFactionId: string,
   alignments: Map<ContestedRegionId, number>,
+  dimmed: (id: string) => boolean,
+  card: CardSel | null,
 ): void => {
   ctx.save();
   ctx.textBaseline = 'middle';
@@ -930,14 +1485,21 @@ const drawLabels = (
     if (kind === 'f') {
       ctx.font = FACTION_FONT;
       const strong = ref === selectedFactionId || ref === playerFactionId;
+      ctx.globalAlpha = dimmed(ref) ? 0.4 : 1;
       halo(factionLabels.get(ref) ?? ref, label.x, label.y, strong ? '#ffffff' : '#e3eefc', 3.5);
+      ctx.globalAlpha = 1;
     } else if (kind === 'a') {
       ctx.font = ASSET_FONT;
-      halo(assets.find((a) => a.id === ref)?.name ?? ref, label.x, label.y, 'rgba(206, 224, 246, 0.82)', 3);
+      const asset = assets.find((a) => a.id === ref);
+      ctx.globalAlpha = asset && dimmed(asset.ownerId) ? 0.4 : 1;
+      const chosen = card?.kind === 'asset' && card.id === ref;
+      halo(asset?.name ?? ref, label.x, label.y, chosen ? '#ffffff' : 'rgba(206, 224, 246, 0.82)', 3);
+      ctx.globalAlpha = 1;
     } else {
       ctx.font = REGION_FONT;
       const alignment = alignments.get(ref as ContestedRegionId);
       const [r, g, b] = alignmentRgb(alignment);
+      if (card?.kind === 'region' && card.id === ref) ctx.font = '700 9px "IBM Plex Mono", monospace';
       halo(CONTESTED_REGIONS.find((c) => c.id === ref)?.label.toUpperCase() ?? ref, label.x, label.y, `rgba(${r}, ${g}, ${b}, 0.9)`, 3);
     }
   }
@@ -948,7 +1510,7 @@ const drawMarker = (
   ctx: CanvasRenderingContext2D,
   faction: FactionState,
   pos: Pt,
-  opts: { color: string; isPlayer: boolean; isSelected: boolean; time: number },
+  opts: { color: string; isPlayer: boolean; isSelected: boolean; isHovered?: boolean; time: number },
 ): void => {
   const { color, isPlayer, isSelected, time } = opts;
   const pulse = 1 + 0.12 * Math.sin(time / 320);
@@ -999,6 +1561,16 @@ const drawMarker = (
   }
   ctx.restore();
 
+  if (opts.isHovered && !isSelected) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, 17, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Selection pulse ring
   if (isSelected) {
     const phase = (time % 1600) / 1600;
@@ -1017,10 +1589,24 @@ const drawMarker = (
 // DOM overlays: hit areas, dossier docking, legend
 // ---------------------------------------------------------------------------
 
+const placeButton = (btn: HTMLElement, x: number, y: number): void => {
+  const transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  if (btn.dataset.t !== transform) {
+    btn.dataset.t = transform;
+    btn.style.transform = transform;
+  }
+};
+
+const setDisplay = (el: HTMLElement, visible: boolean): void => {
+  const display = visible ? 'block' : 'none';
+  if (el.style.display !== display) el.style.display = display;
+};
+
 const syncHitAreas = (
   inst: Instance,
   screenPos: Map<string, Pt>,
   assetPlacements: AssetPlacement[],
+  placed: Map<string, PlacedLabel>,
   w: number,
   h: number,
 ): void => {
@@ -1039,20 +1625,18 @@ const syncHitAreas = (
       btn.addEventListener('click', (event) => {
         event.stopPropagation();
         const current = inst.props.selectedFactionId;
-        inst.callbacks.onSelectFaction(current === factionId ? null : factionId);
+        selectFaction(inst, current === factionId && !inst.pair ? null : factionId);
       });
+      wireHover(inst, btn, { kind: 'faction', id: factionId });
       inst.hitLayer.appendChild(btn);
     }
     const visible = pos.x > -30 && pos.x < w + 30 && pos.y > -30 && pos.y < h + 30;
-    const display = visible ? 'block' : 'none';
-    if (btn.style.display !== display) btn.style.display = display;
-    const transform = `translate(${Math.round(pos.x - 16)}px, ${Math.round(pos.y - 16)}px)`;
-    if (btn.dataset.t !== transform) {
-      btn.dataset.t = transform;
-      btn.style.transform = transform;
-    }
+    setDisplay(btn, visible);
+    placeButton(btn, pos.x - 16, pos.y - 16);
     const label = inst.props.state.factions[factionId]?.name ?? factionId;
     if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
+    const pressed = String(inst.props.selectedFactionId === factionId);
+    if (btn.getAttribute('aria-pressed') !== pressed) btn.setAttribute('aria-pressed', pressed);
   }
 
   for (const placement of assetPlacements) {
@@ -1065,28 +1649,91 @@ const syncHitAreas = (
       marker.type = 'button';
       marker.className = 'world-map__asset-marker';
       marker.dataset.assetId = asset.id;
-      marker.addEventListener('click', (event) => event.stopPropagation());
+      marker.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const open = inst.card?.kind === 'asset' && inst.card.id === asset.id;
+        if (open) clearSelection(inst);
+        else selectCard(inst, { kind: 'asset', id: asset.id });
+      });
+      wireHover(inst, marker, { kind: 'asset', id: asset.id });
       inst.hitLayer.appendChild(marker);
     }
     marker.dataset.kind = asset.kind;
     const alignmentNote = typeof asset.alignment === 'number'
       ? ` Alignment: ${alignmentLabel(asset.alignment)} (${Math.round(asset.alignment)}).`
       : '';
-    const region = regionForAsset(asset);
-    const regionNote = region ? ` Contested region: ${CONTESTED_REGIONS.find((r) => r.id === region)?.label}.` : '';
-    const text = `${asset.name} (${glyphSpec(asset.kind).label}). ${asset.description}${regionNote}${alignmentNote}`;
-    if (marker.title !== text) {
-      marker.title = text;
-      marker.setAttribute('aria-label', text);
-    }
-    const transform = `translate(${Math.round(pos.x - 13)}px, ${Math.round(pos.y - 13)}px)`;
-    if (marker.dataset.t !== transform) {
-      marker.dataset.t = transform;
-      marker.style.transform = transform;
-    }
-    const display = visible ? 'block' : 'none';
-    if (marker.style.display !== display) marker.style.display = display;
+    const text = `${asset.name}, ${glyphSpec(asset.kind).label.toLowerCase()} asset of ${inst.props.state.factions[asset.ownerId]?.name ?? asset.ownerId}.${alignmentNote}`;
+    if (marker.getAttribute('aria-label') !== text) marker.setAttribute('aria-label', text);
+    placeButton(marker, pos.x - 13, pos.y - 13);
+    setDisplay(marker, visible);
   }
+
+  for (const region of CONTESTED_REGIONS) {
+    const anchor = inst.regionAnchors.get(region.id);
+    if (!anchor) continue;
+    let btn = inst.hitLayer.querySelector<HTMLButtonElement>(`.world-map__region-marker[data-region-id="${region.id}"]`);
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'world-map__region-marker';
+      btn.dataset.regionId = region.id;
+      btn.setAttribute('aria-label', `${region.label}, contested region`);
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const open = inst.card?.kind === 'region' && inst.card.id === region.id;
+        if (open) clearSelection(inst);
+        else selectCard(inst, { kind: 'region', id: region.id });
+      });
+      wireHover(inst, btn, { kind: 'region', id: region.id });
+      inst.hitLayer.appendChild(btn);
+    }
+    // The label's rect when one was placed, otherwise a small target on the anchor
+    const rect = placed.get(`r:${region.id}`)?.rect;
+    const cx = rect ? rect.x + rect.w / 2 : anchor.x;
+    const cy = rect ? rect.y + rect.h / 2 : anchor.y;
+    const bw = rect ? Math.max(28, rect.w + 6) : 28;
+    const bh = rect ? Math.max(16, rect.h + 6) : 16;
+    if (btn.dataset.size !== `${Math.round(bw)}x${Math.round(bh)}`) {
+      btn.dataset.size = `${Math.round(bw)}x${Math.round(bh)}`;
+      btn.style.width = `${Math.round(bw)}px`;
+      btn.style.height = `${Math.round(bh)}px`;
+    }
+    placeButton(btn, cx - bw / 2, cy - bh / 2);
+    setDisplay(btn, !!rect || (anchor.x > 0 && anchor.x < viewWidth(w) && anchor.y > 0 && anchor.y < h));
+  }
+
+  // Arc buttons: keyboard and touch access to relationship lines (midpoint of each arc)
+  const liveArcs = new Set<string>();
+  for (const arc of inst.arcs) {
+    const id = arcId(arc);
+    liveArcs.add(id);
+    let btn = inst.hitLayer.querySelector<HTMLButtonElement>(`.world-map__arc-marker[data-arc-id="${id}"]`);
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `world-map__arc-marker world-map__arc-marker--${arc.kind}`;
+      btn.dataset.arcId = id;
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        selectPair(inst, arc.a, arc.b);
+      });
+      wireHover(inst, btn, { kind: 'arc', id });
+      inst.hitLayer.appendChild(btn);
+    }
+    const names = `${inst.props.state.factions[arc.a]?.name ?? arc.a} and ${inst.props.state.factions[arc.b]?.name ?? arc.b}`;
+    const kindLabel = arc.kind === 'comms' ? 'diplomatic message' : arc.kind === 'alliance' ? 'alliance' : 'tension';
+    const label = `${names}: ${kindLabel}`;
+    if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
+    const mid = arcPoint(arc, 0.5);
+    placeButton(btn, mid.x - 9, mid.y - 9);
+    setDisplay(btn, mid.x > 0 && mid.x < viewWidth(w) && mid.y > 0 && mid.y < h);
+  }
+  inst.hitLayer.querySelectorAll<HTMLElement>('.world-map__arc-marker').forEach((btn) => {
+    if (!liveArcs.has(btn.dataset.arcId ?? '')) {
+      if (inst.hover?.kind === 'arc' && inst.hover.id === btn.dataset.arcId) hideTooltip(inst);
+      btn.remove();
+    }
+  });
 };
 
 const rectOverlap = (a: Rect, b: Rect): number => {
@@ -1096,25 +1743,30 @@ const rectOverlap = (a: Rect, b: Rect): number => {
 };
 
 /**
- * Dock the dossier in the free corner that covers the fewest markers, never
- * the selected one. Re-evaluated only when the current dock starts to collide
- * (camera moved) so it does not wander.
+ * Dock the inspector or card in the free corner that covers the fewest
+ * markers, never the selected one. Re-evaluated only when the current dock
+ * starts to collide (camera moved) so it does not wander.
  */
 const dockDossier = (
   inst: Instance,
   screenPos: Map<string, Pt>,
   placed: Map<string, PlacedLabel>,
+  focusPoint: Pt | null,
   w: number,
   h: number,
 ): void => {
   const el = inst.dossierEl;
   if (!el) return;
   if (!inst.dossierSizes) {
+    // Natural sizes: the max-height that makes a tall panel scroll must not hide how tall it wants to be
+    const previousMax = el.style.maxHeight;
+    el.style.maxHeight = 'none';
     el.classList.remove('world-map__dossier--wide');
     const normal = { w: el.offsetWidth, h: el.offsetHeight };
     el.classList.add('world-map__dossier--wide');
     const wide = { w: el.offsetWidth, h: el.offsetHeight };
     el.classList.remove('world-map__dossier--wide');
+    el.style.maxHeight = previousMax;
     inst.dossierSizes = { normal, wide };
   }
   const usableW = viewWidth(w);
@@ -1129,39 +1781,51 @@ const dockDossier = (
     const label = placed.get(`f:${id}`);
     if (label) obstacles.push({ rect: label.rect, weight: id === selected ? 1e4 : 20 });
   }
+  for (const [id, pos] of inst.assetPos) {
+    const isFocus = !!focusPoint && Math.hypot(pos.x - focusPoint.x, pos.y - focusPoint.y) < 1;
+    obstacles.push({ rect: { x: pos.x - 14, y: pos.y - 14, w: 28, h: 28 }, weight: isFocus ? 1e5 : 12 });
+    void id;
+  }
+  if (focusPoint) obstacles.push({ rect: { x: focusPoint.x - 20, y: focusPoint.y - 20, w: 40, h: 40 }, weight: 1e5 });
   // Camera controls (top-left) and legend (bottom-left)
-  const legendH = inst.legendEl.offsetHeight || 36;
-  const legendW = inst.legendEl.offsetWidth || 120;
-  obstacles.push({ rect: { x: 0, y: 0, w: 260, h: 60 }, weight: 1e3 });
+  const legendH = inst.legendEl.offsetHeight || 30;
+  const legendW = inst.legendEl.offsetWidth || 90;
+  const controlsW = inst.cameraControls.offsetWidth || 260;
+  const controlsH = inst.cameraControls.offsetHeight || 44;
+  obstacles.push({ rect: { x: 0, y: 0, w: controlsW + margin, h: controlsH + margin }, weight: 1e3 });
   obstacles.push({ rect: { x: 0, y: h - legendH - margin, w: legendW + margin, h: legendH + margin }, weight: 5 });
 
-  const dock = (x: number, y: number, size: { w: number; h: number }, isWide: boolean): Dock => ({
-    x: Math.round(x), y: Math.round(y), w: size.w, h: size.h, wide: isWide,
-  });
+  const roomBelow = inst.root.clientHeight - h - 8;
+  const top = controlsH + margin * 2;
+  // A candidate is a column position plus a vertical alignment. Its height is clamped to the
+  // room it has (the panel then scrolls its body); the camera strip is only cleared where it reaches.
+  const dock = (x: number, align: 'top' | 'bottom', size: { w: number; h: number }, isWide: boolean): Dock => {
+    const yTop = x >= controlsW + margin ? margin : top;
+    const he = Math.max(120, Math.min(size.h, h - yTop - margin));
+    const y = align === 'top' ? yTop : h - he - margin;
+    return { x: Math.round(x), y: Math.round(y), w: size.w, h: he, wide: isWide, natural: size.h };
+  };
   const right = usableW - normal.w - margin;
-  const bottom = h - normal.h - margin;
   const wideX = (usableW - wide.w) / 2;
   const candidates: Dock[] = [
-    dock(right, margin, normal, false),
-    dock(right, bottom, normal, false),
-    dock(margin, bottom, normal, false),
-    dock(margin, 64, normal, false),
-    dock((usableW - normal.w) / 2, bottom, normal, false),
-    dock((usableW - normal.w) / 2, margin, normal, false),
+    dock(right, 'top', normal, false),
+    dock(right, 'bottom', normal, false),
+    dock(margin, 'bottom', normal, false),
+    dock(margin, 'top', normal, false),
+    dock((usableW - normal.w) / 2, 'bottom', normal, false),
+    dock((usableW - normal.w) / 2, 'top', normal, false),
     // Short and wide when no tall column is free (narrow or low panels)
-    dock(wideX, h - wide.h - margin, wide, true),
-    dock(wideX, 64, wide, true),
+    dock(wideX, 'bottom', wide, true),
+    dock(wideX, 'top', wide, true),
   ];
   // Stacked layout (map above the rail): last resort is to slide over the
   // console just below the band, which never hides a marker.
-  const roomBelow = inst.root.clientHeight - h - 8;
   if (w <= 980 && roomBelow > 120) {
-    const d = dock(wideX, h + 6, { w: wide.w, h: Math.min(wide.h, roomBelow) }, true);
-    d.outside = true;
+    const d: Dock = { x: Math.round(wideX), y: h + 6, w: wide.w, h: Math.min(wide.h, roomBelow), wide: true, natural: wide.h, outside: true };
     candidates.push(d);
   }
   const cost = (d: Dock): number => {
-    let total = 0;
+    let total = d.h < d.natural ? 40 : 0;
     for (const o of obstacles) total += rectOverlap(d, o.rect) > 0 ? o.weight : 0;
     if (!d.outside && (d.x < 0 || d.y < 0 || d.x + d.w > usableW + 1 || d.y + d.h > h + 1)) total += 5e3;
     return total;
@@ -1179,118 +1843,100 @@ const dockDossier = (
     el.classList.toggle('world-map__dossier--wide', keep.wide);
     el.style.left = `${keep.x}px`;
     el.style.top = `${keep.y}px`;
-    el.style.maxHeight = keep.outside ? `${keep.h}px` : '';
+    el.style.maxHeight = keep.outside || keep.h < keep.natural ? `${keep.h}px` : '';
     el.style.visibility = 'visible';
   }
 };
 
-const bandFor = (value: number): string => {
-  if (value >= 80) return 'Very High';
-  if (value >= 60) return 'High';
-  if (value >= 40) return 'Moderate';
-  if (value >= 20) return 'Low';
-  return 'Very Low';
-};
-
-const statRow = (label: string, value: string): HTMLElement => {
-  const row = document.createElement('div');
-  row.className = 'world-map__dossier-stat';
-  const labelEl = document.createElement('span');
-  labelEl.className = 'world-map__dossier-stat-label';
-  labelEl.textContent = label;
-  const valueEl = document.createElement('span');
-  valueEl.className = 'world-map__dossier-stat-value';
-  valueEl.textContent = value;
-  row.append(labelEl, valueEl);
-  return row;
-};
-
-const buildDossier = (inst: Instance): HTMLElement | null => {
+/** Inspector for the selected faction, or the card for the selected asset or region. */
+const buildOverlay = (inst: Instance): HTMLElement | null => {
   const { props, callbacks } = inst;
-  const factionId = props.selectedFactionId;
-  if (!factionId) return null;
-  const faction = props.state.factions[factionId];
-  if (!faction) return null;
+  const { state, playerFactionId } = props;
+  const selected = props.selectedFactionId;
 
-  const isPlayer = factionId === props.playerFactionId;
-  const observed = isPlayer ? null : getObservedFaction(props.state, props.playerFactionId, factionId);
-  const dossier = document.createElement('aside');
-  dossier.className = 'world-map__dossier world-map__dossier--hud';
-  dossier.dataset.factionId = factionId;
-  // Hidden until docked so it never flashes over its own marker
-  dossier.style.visibility = 'hidden';
-
-  const header = document.createElement('div');
-  header.className = 'world-map__dossier-header';
-  const swatch = document.createElement('span');
-  swatch.className = 'world-map__dossier-swatch';
-  swatch.style.background = FACTION_MAP_COLORS[factionId] ?? '#fff';
-  const titleWrap = document.createElement('div');
-  const title = document.createElement('div');
-  title.className = 'world-map__dossier-title';
-  title.textContent = faction.name;
-  const subtitle = document.createElement('div');
-  subtitle.className = 'world-map__dossier-subtitle';
-  subtitle.textContent = faction.type === 'lab' ? 'AI Laboratory' : 'Government';
-  titleWrap.append(title, subtitle);
-  const closeBtn = document.createElement('button');
-  closeBtn.className = 'world-map__dossier-close';
-  closeBtn.type = 'button';
-  closeBtn.setAttribute('aria-label', 'Close dossier');
-  closeBtn.innerHTML = svgIcon('x');
-  closeBtn.addEventListener('click', () => callbacks.onSelectFaction(null));
-  header.append(swatch, titleWrap, closeBtn);
-  dossier.appendChild(header);
-
-  const stats = document.createElement('div');
-  stats.className = 'world-map__dossier-stats';
-  const fmt = (value: number): string => (isPlayer ? String(Math.round(value)) : bandFor(value));
-  stats.append(
-    statRow('Capability', observed?.capability ?? fmt(faction.capabilityScore)),
-    statRow('Safety', observed?.safety ?? fmt(faction.safetyScore)),
-    statRow('Trust', fmt(faction.resources.trust)),
-    statRow('Compute', observed?.compute ?? fmt(faction.resources.compute)),
-    statRow('Influence', fmt(faction.resources.influence)),
-  );
-  if (!isPlayer) {
-    const tension = props.state.tensions.get(tensionKeyFor(factionId, props.playerFactionId)) ?? 0;
-    stats.append(statRow('Tension with you', String(Math.round(tension))));
-    stats.append(
-      statRow('Intelligence', `${observed?.confidence ?? 'Public estimate'} · turn ${observed?.observedTurn ?? props.state.turn}`),
-      statRow('Research goal', observed?.researchTarget ?? 'Unknown'),
-      statRow('Deployment', observed?.deployment ?? 'No public announcement'),
-    );
-  }
-  dossier.appendChild(stats);
-
-  if (!isPlayer && props.campaignStarted) {
-    const actions = document.createElement('div');
-    actions.className = 'world-map__dossier-actions';
-    const actionsTitle = document.createElement('div');
-    actionsTitle.className = 'world-map__dossier-actions-title';
-    actionsTitle.textContent = 'Target with action';
-    actions.appendChild(actionsTitle);
-    for (const action of props.targetActions) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'world-map__dossier-action-btn';
-      btn.dataset.actionId = action.id;
-      btn.textContent = action.name;
-      btn.addEventListener('click', () => callbacks.onTargetAction(action.id, factionId));
-      actions.appendChild(btn);
+  if (selected) {
+    const facts = factionFacts(state, playerFactionId, selected);
+    if (!facts) return null;
+    const pair = inst.pair && (inst.pair.a === selected || inst.pair.b === selected) ? inst.pair : null;
+    let pairView: Parameters<typeof buildInspector>[0]['pair'] = null;
+    if (pair) {
+      const name = (id: string): string => state.factions[id]?.name ?? id;
+      const latest = [...props.negotiations].reverse().find(
+        (n) => (n.fromFactionId === pair.a && n.toFactionId === pair.b) || (n.fromFactionId === pair.b && n.toFactionId === pair.a),
+      );
+      const involvesPlayer = pair.a === playerFactionId || pair.b === playerFactionId;
+      const other = pair.a === selected ? pair.b : pair.a;
+      pairView = {
+        aName: name(pair.a),
+        bName: name(pair.b),
+        tension: pairTension(state, pair.a, pair.b),
+        latest: latest ? `${name(latest.fromFactionId)}: ${latest.message}` : null,
+        extraMessage: involvesPlayer ? null : { id: other, name: name(other) },
+      };
     }
-    if (callbacks.onOpenChat) {
-      const chatBtn = document.createElement('button');
-      chatBtn.type = 'button';
-      chatBtn.className = 'world-map__dossier-action-btn world-map__dossier-action-btn--chat';
-      chatBtn.textContent = 'Open channel';
-      chatBtn.addEventListener('click', () => callbacks.onOpenChat?.(factionId));
-      actions.appendChild(chatBtn);
-    }
-    dossier.appendChild(actions);
+    return buildInspector({
+      facts,
+      color: factionColor(selected),
+      actionsEnabled: props.campaignStarted && !facts.isPlayer,
+      targetActions: props.targetActions,
+      ownAgreements: facts.isPlayer ? agreementFacts(state, playerFactionId) : [],
+      pair: pairView,
+      onClose: () => selectFaction(inst, null),
+      onMessage: callbacks.onOpenChat ? (id) => callbacks.onOpenChat?.(id) : undefined,
+      onTarget: (actionId, id) => callbacks.onTargetAction(actionId, id),
+      onOffer: callbacks.onOfferAgreement || callbacks.onSeedDirective
+        ? (kind, id) => {
+          if (callbacks.onOfferAgreement) callbacks.onOfferAgreement(kind, id);
+          else callbacks.onSeedDirective?.(agreementDirective(state, kind, id));
+        }
+        : undefined,
+    });
   }
 
-  return dossier;
+  if (inst.card) {
+    let card: MapCard | null = null;
+    let color = '#d8e6ff';
+    if (inst.card.kind === 'asset') {
+      const id = inst.card.id;
+      const asset = assetsOf(state).find((a) => a.id === id);
+      if (asset) {
+        card = assetCard(state, playerFactionId, asset);
+        color = factionColor(asset.ownerId);
+      }
+    } else {
+      card = regionCard(state, playerFactionId, inst.card.id);
+      if (card) color = `rgb(${alignmentRgb(card.alignment ?? undefined).join(', ')})`;
+    }
+    if (!card) return null;
+    return buildCard({
+      card,
+      color,
+      actionsEnabled: props.campaignStarted && !!callbacks.onSeedDirective,
+      onClose: () => clearSelection(inst),
+      onOrder: (text) => callbacks.onSeedDirective?.(text),
+    });
+  }
+  return null;
+};
+
+// ---------------------------------------------------------------------------
+// Legend (collapsed by default; the player's choice is remembered)
+// ---------------------------------------------------------------------------
+
+const readLegendPref = (): boolean => {
+  try {
+    return window.localStorage.getItem(LEGEND_STORAGE_KEY) === 'open';
+  } catch {
+    return false;
+  }
+};
+
+const writeLegendPref = (open: boolean): void => {
+  try {
+    window.localStorage.setItem(LEGEND_STORAGE_KEY, open ? 'open' : 'closed');
+  } catch {
+    // Storage can be blocked; the legend then simply starts collapsed each time.
+  }
 };
 
 const LEGEND_LINES: Array<[string, string]> = [
@@ -1302,10 +1948,14 @@ const LEGEND_LINES: Array<[string, string]> = [
 const buildLegend = (): HTMLElement => {
   const legend = document.createElement('details');
   legend.className = 'world-map__legend world-map__legend--hud';
-  legend.open = legendOpenPref ?? (typeof window !== 'undefined' && window.innerWidth > 1100);
-  legend.addEventListener('toggle', () => { legendOpenPref = legend.open; });
+  legend.open = readLegendPref();
+  legend.addEventListener('toggle', () => writeLegendPref(legend.open));
   const summary = document.createElement('summary');
-  summary.textContent = 'Legend';
+  summary.className = 'world-map__legend-toggle';
+  summary.setAttribute('aria-label', 'Map legend');
+  // Written on the click itself (the toggle event is asynchronous), so a quick reload keeps the choice
+  summary.addEventListener('click', () => writeLegendPref(!legend.open));
+  summary.innerHTML = `${svgIcon('compass')}<span>Legend</span>`;
   legend.appendChild(summary);
 
   const body = document.createElement('div');
@@ -1325,7 +1975,13 @@ const buildLegend = (): HTMLElement => {
     '<span class="world-map__legend-item"><span class="world-map__legend-swatch world-map__legend-swatch--cn"></span>PRC bloc</span>',
     '<span class="world-map__legend-item"><span class="world-map__legend-swatch world-map__legend-swatch--glow"></span>Lab glow = compute</span>',
   ];
-  body.innerHTML = group('Relations', lines) + group('Assets', kinds) + group('Regions', regions);
+  const live = [
+    '<span class="world-map__legend-item"><span class="world-map__legend-swatch world-map__legend-swatch--pulse"></span>Training run</span>',
+    '<span class="world-map__legend-item"><span class="world-map__legend-swatch world-map__legend-swatch--flag"></span>Launch window</span>',
+  ];
+  body.innerHTML =
+    group('Relations', lines.concat(live)) + group('Assets', kinds) + group('Regions', regions) +
+    '<div class="world-map__legend-tip">Hover for facts. Click a marker, asset, region or line to inspect it. Esc clears.</div>';
   legend.appendChild(body);
   return legend;
 };
@@ -1519,6 +2175,10 @@ export const setWorldMapStatus = (text: string | null): void => {
 
 const syncOverlays = (inst: Instance): void => {
   const state = inst.props.state;
+  const selected = inst.props.selectedFactionId;
+  // A pair focus only lives while one of its sides is selected; a faction selected from outside closes a card
+  if (inst.pair && selected !== inst.pair.a && selected !== inst.pair.b) inst.pair = null;
+  if (inst.card && selected) inst.card = null;
   const propsKey = JSON.stringify({
     sel: inst.props.selectedFactionId,
     neg: inst.props.negotiations.map((n) => `${n.fromFactionId}>${n.toFactionId}:${n.intent}:${n.message}`),
@@ -1528,21 +2188,29 @@ const syncOverlays = (inst: Instance): void => {
     tensions: [...state.tensions.entries()].map(([k, v]) => `${k}:${Math.round(v)}`),
     assets: assetsOf(state).map((a) => `${a.id}:${a.ownerId}:${a.longitude}:${a.latitude}:${a.alignment ?? ''}`),
     log: [state.log?.length ?? 0, state.log?.[state.log.length - 1] ?? ''],
-    stats: inst.props.selectedFactionId
-      ? (() => {
-        const f = state.factions[inst.props.selectedFactionId!];
-        const observed = f && f.id !== inst.props.playerFactionId
-          ? getObservedFaction(state, inst.props.playerFactionId, f.id)
-          : null;
-        return f ? [f.capabilityScore, f.safetyScore, f.resources.trust, observed] : [];
-      })()
-      : [],
+    turn: state.turn,
+    facts: inst.props.selectedFactionId
+      ? [
+        factionFacts(state, inst.props.playerFactionId, inst.props.selectedFactionId),
+        inst.props.selectedFactionId === inst.props.playerFactionId ? agreementFacts(state, inst.props.playerFactionId) : null,
+      ]
+      : null,
+    card: inst.card,
+    pair: inst.pair,
+    cardData: inst.card
+      ? inst.card.kind === 'asset'
+        ? (() => {
+          const asset = assetsOf(state).find((a) => a.id === inst.card!.id);
+          return asset ? assetCard(state, inst.props.playerFactionId, asset) : null;
+        })()
+        : regionCard(state, inst.props.playerFactionId, inst.card.id as ContestedRegionId)
+      : null,
   });
   if (propsKey === inst.lastPropsKey) return;
   inst.lastPropsKey = propsKey;
 
   inst.dossierEl?.remove();
-  inst.dossierEl = buildDossier(inst);
+  inst.dossierEl = buildOverlay(inst);
   inst.dossierSizes = null;
   inst.dossierDock = null;
   if (inst.dossierEl) inst.hudLayer.appendChild(inst.dossierEl);

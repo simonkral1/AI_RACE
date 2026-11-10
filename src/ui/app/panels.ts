@@ -194,7 +194,15 @@ export const formAlliance = (a: string, b: string): void => {
 };
 
 export const getMapTargetActions = (targetFactionId: string): MapTargetAction[] =>
-  app.state.factions[targetFactionId] ? [{ id: 'write_directive', name: 'Write directive' }] : [];
+  app.state.factions[targetFactionId] ? [{ id: 'write_directive', name: 'Target in directive' }] : [];
+
+/** Append plain-language text to the directive composer and focus it (map cards, agreement offers). */
+const seedDirective = (text: string): void => {
+  if (app.isAdvancing || app.state.gameOver) return;
+  app.directiveDraft = app.directiveDraft.trim() ? `${app.directiveDraft}\n${text}` : text;
+  hooks.renderCommandCenter();
+  focusDirective();
+};
 
 export const renderWorldMapPanel = (): void => {
   if (!worldMapContainer) return;
@@ -220,10 +228,13 @@ export const renderWorldMapPanel = (): void => {
         hooks.renderCommandCenter();
         focusDirective();
       },
-      onOpenChat: () => {
-        if (app.selectedMapFactionId) app.selectedChatFactionId = app.selectedMapFactionId;
+      // A later package replaces the modal with a Talk tab; only this callback changes then.
+      onOpenChat: (factionId) => {
+        app.selectedChatFactionId = factionId;
         openFactionChatModal();
       },
+      // No direct-offer handler here: the offer is seeded as a directive so the player's order flow decides.
+      onSeedDirective: seedDirective,
     },
   );
 };
