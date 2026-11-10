@@ -2,10 +2,10 @@
 
 import type { FactionState, GameState } from './types.js';
 import { BALANCE, MAX_TURN, GOVERNMENT_VICTORY } from './constants.js';
-import { activeAgreements, bilateralTrust, ensureCampaignState, marketAccess } from './campaign.js';
-import { formatBand, getLaunchRiskBand } from './risk.js';
+import { activeAgreements, activeLicense, bilateralTrust, controlStreak, ensureCampaignState, labsControlledBy, marketAccess } from './campaign.js';
+import { bandMidpoint, formatBand, getLaunchRiskBand } from './risk.js';
 
-export type VictoryType = 'safe_agi' | 'dominant' | 'public_trust' | 'regulatory' | 'alliance' | 'control';
+export type VictoryType = 'safe_agi' | 'dominant' | 'public_trust' | 'regulatory' | 'alliance' | 'control' | 'governed_transition';
 export type LossType = 'catastrophe' | 'obsolescence' | 'collapse' | 'coup';
 export const MIN_VICTORY_TURN = 0;
 
@@ -18,11 +18,11 @@ export const VICTORY_THRESHOLDS = {
   publicTrust: { minTrust: 95, minCapability: 80, minProducts: 3, minMarkets: 2 },
   regulatory: { maxTurn: MAX_TURN, labSafetyMin: GOVERNMENT_VICTORY.allLabsSafeThreshold, globalSafetyMin: GOVERNMENT_VICTORY.globalSafetyThreshold },
   alliance: { minTrust: 50, minAllies: 3, minInfluence: 85 },
-  control: { minInfluence: 90, minHardPower: 60 },
+  control: { minInfluence: 90, minHardPower: 60, minQuarters: BALANCE.government.controlQuarters },
   obsolescence: { capabilityGap: 50 }, collapse: { minTrust: 20 }, coup: { minInfluence: 30, labCapabilityDanger: 70 },
 } as const;
 
-export interface VictoryResult { victory: boolean; type?: VictoryType; winnerId?: string; message: string; details?: Record<string, number | string>; }
+export interface VictoryResult { victory: boolean; type?: VictoryType; winnerId?: string; /** A government that shares the win (governed transition). */ coWinnerId?: string; message: string; details?: Record<string, number | string>; }
 export interface LossResult { loss: boolean; type?: LossType; loserId?: string; message: string; details?: Record<string, number | string>; }
 export interface VictoryRequirement { text: string; met: boolean; }
 export interface VictoryProgress {
@@ -40,7 +40,7 @@ export interface VictoryDistances {
   publicTrust?: { trustNeeded: number; capabilityNeeded: number; productsNeeded: number; marketsNeeded: number; launchRiskLow: number; launchRiskHigh: number; needsAgiCapability: boolean; needsDeploymentCountdown: boolean };
   regulatory?: { labsCompliant: number; totalLabs: number; turnsRemaining: number };
   alliance?: { alliesNeeded: number; currentAllies: number; influenceNeeded: number };
-  control?: { influenceNeeded: number; hardPowerNeeded: number; labsControlled: number; totalLabs: number };
+  control?: { influenceNeeded: number; hardPowerNeeded: number; labsControlled: number; totalLabs: number; quartersHeld?: number; quartersNeeded?: number };
   collapse?: { trustMargin: number };
   obsolescence?: { capabilityGap: number; gapToSafe: number };
   catastrophe?: { launchRiskLow: number; launchRiskHigh: number };
@@ -65,7 +65,8 @@ const requirementProgress = (met: boolean[], values: number[]): number => {
 
 function activeAgreementPartners(state: GameState, governmentId: string): string[] {
   const partners = new Set<string>();
-  for (const agreement of activeAgreements(state, governmentId)) {
+  // A license is authority over a lab, not a coalition partnership, so it does not count toward the alliance victory.
+  for (const agreement of activeAgreements(state, governmentId).filter((a) => a.kind !== 'license')) {
     const partner = agreement.proposerId === governmentId ? agreement.targetId : agreement.proposerId;
     if (partner !== governmentId && state.factions[partner]) partners.add(partner);
   }
@@ -89,6 +90,8 @@ function checkLabVictory(state: GameState, faction: FactionState, deploying: boo
   // A terminal lab result requires an actual launch. An announced/preparing
   // window is only a milestone and cannot produce a passive victory.
   if (deploying && faction.canDeployAgi && deploymentReady(state, faction.id)) {
+    const governed = checkGovernedTransition(state, faction);
+    if (governed.victory) return governed;
     const dominant = checkDominant(state, faction);
     if (dominant.victory) return dominant;
     const publicTrust = checkPublicTrust(state, faction);
@@ -98,6 +101,17 @@ function checkLabVictory(state: GameState, faction: FactionState, deploying: boo
   const dominant = checkDominant(state, faction);
   if (dominant.victory) return dominant;
   return checkPublicTrust(state, faction);
+}
+
+/** A launch that holds under an active license, at a band midpoint no higher than the governed limit, is shared with the licensing government. */
+function checkGovernedTransition(state: GameState, faction: FactionState): VictoryResult {
+  const license = activeLicense(state, faction.id);
+  const midpoint = bandMidpoint(getLaunchRiskBand(state, faction.id));
+  if (license && midpoint <= BALANCE.government.license.governedMidpoint) {
+    const government = state.factions[license.proposerId];
+    return { victory: true, type: 'governed_transition', winnerId: faction.id, coWinnerId: government.id, message: `${faction.name}'s licensed AGI launch held at a risk band midpoint of ${Math.round(midpoint * 100)}%. ${faction.name} and ${government.name} share the win: a governed transition.`, details: { midpoint, governmentId: government.id } };
+  }
+  return { victory: false, message: 'Governed transition conditions not met' };
 }
 
 function checkDominant(state: GameState, faction: FactionState): VictoryResult {
@@ -139,8 +153,9 @@ function checkAlliance(state: GameState, faction: FactionState): VictoryResult {
 }
 function checkControl(state: GameState, faction: FactionState): VictoryResult {
   const total = labs(state).length;
-  const covered = coveredLabs(state, faction.id);
-  if (faction.resources.influence >= VICTORY_THRESHOLDS.control.minInfluence && faction.hardPower >= VICTORY_THRESHOLDS.control.minHardPower && covered === total) return { victory: true, type: 'control', winnerId: faction.id, message: `${faction.name} achieved enforceable regulatory control over AI development!`, details: { coveredLabs: covered, totalLabs: total, influence: faction.resources.influence, hardPower: faction.hardPower } };
+  const controlled = labsControlledBy(state, faction.id).length;
+  const quarters = controlStreak(state, faction.id);
+  if (faction.resources.influence >= VICTORY_THRESHOLDS.control.minInfluence && faction.hardPower >= VICTORY_THRESHOLDS.control.minHardPower && controlled === total && quarters >= VICTORY_THRESHOLDS.control.minQuarters) return { victory: true, type: 'control', winnerId: faction.id, message: `${faction.name} held every laboratory under license or injunction for ${quarters} consecutive quarters and achieved control over AI development!`, details: { controlledLabs: controlled, totalLabs: total, quarters, influence: faction.resources.influence, hardPower: faction.hardPower } };
   return { victory: false, message: 'Control conditions not met' };
 }
 
@@ -206,9 +221,11 @@ function addGovernmentProgress(progress: VictoryProgress[], state: GameState, fa
   const trusted = trustedAgreementPartners(state, faction.id);
   const alliance = [faction.resources.influence >= 85, trusted.length >= 3];
   progress.push({ type: 'alliance', label: 'Alliance Victory', progress: requirementProgress(alliance, [faction.resources.influence / 85, trusted.length / 3]), requirements: ['Influence ≥ 85', '3 distinct active agreement partners with bilateral trust ≥ 50'], subRequirements: [{ text: `Influence ≥ 85 (now ${faction.resources.influence.toFixed(0)})`, met: alliance[0] }, { text: `3 trusted active partners (now ${trusted.length}/${partners.length} active)`, met: alliance[1] }], currentStatus: `Trusted partners ${trusted.length}/3, active partners ${partners.length}, influence ${faction.resources.influence.toFixed(0)}` });
-  const coverage = coveredLabs(state, faction.id);
-  const control = [faction.resources.influence >= 90, faction.hardPower >= 60, coverage === labList.length];
-  progress.push({ type: 'control', label: 'Control Victory', progress: requirementProgress(control, [faction.resources.influence / 90, faction.hardPower / 60, labList.length ? coverage / labList.length : 0]), requirements: ['Influence ≥ 90', 'Hard power ≥ 60', `Current regulatory coverage for all ${labList.length} labs`], subRequirements: [{ text: `Influence ≥ 90 (now ${faction.resources.influence.toFixed(0)})`, met: control[0] }, { text: `Hard power ≥ 60 (now ${faction.hardPower.toFixed(0)})`, met: control[1] }, { text: `Regulatory coverage for all labs (${coverage}/${labList.length})`, met: control[2] }], currentStatus: `Coverage ${coverage}/${labList.length}, influence ${faction.resources.influence.toFixed(0)}, hard power ${faction.hardPower.toFixed(0)}` });
+  const controlled = labsControlledBy(state, faction.id).length;
+  const held = controlStreak(state, faction.id);
+  const need = VICTORY_THRESHOLDS.control.minQuarters;
+  const control = [faction.resources.influence >= 90, faction.hardPower >= 60, controlled === labList.length, held >= need];
+  progress.push({ type: 'control', label: 'Control Victory', progress: requirementProgress(control, [faction.resources.influence / 90, faction.hardPower / 60, labList.length ? controlled / labList.length : 0, held / need]), requirements: ['Influence ≥ 90', 'Hard power ≥ 60', `Every lab (${labList.length}) under your license or injunction`, `Held for ${need} consecutive quarters`], subRequirements: [{ text: `Influence ≥ 90 (now ${faction.resources.influence.toFixed(0)})`, met: control[0] }, { text: `Hard power ≥ 60 (now ${faction.hardPower.toFixed(0)})`, met: control[1] }, { text: `Every lab under your license or injunction (${controlled}/${labList.length})`, met: control[2] }, { text: `Held ${need} consecutive quarters (now ${held})`, met: control[3] }], currentStatus: `Controlled ${controlled}/${labList.length}, held ${held}/${need} quarters, influence ${faction.resources.influence.toFixed(0)}, hard power ${faction.hardPower.toFixed(0)}` });
   const dangerous = labList.filter((lab) => lab.capabilityScore >= VICTORY_THRESHOLDS.coup.labCapabilityDanger - 10);
   if (faction.resources.influence < 50 && dangerous.length) progress.push({ type: 'coup', label: 'Regulatory-Authority Crisis', progress: clampProgress(100 - (faction.resources.influence - 30) / 20 * 100), isWarning: true, requirements: ['Influence must stay above 30', 'Keep labs below capability 70'], currentStatus: `Influence ${faction.resources.influence.toFixed(0)}, dangerous labs ${dangerous.length}` });
 }
@@ -234,7 +251,7 @@ export function getVictoryDistances(state: GameState, factionId: string): Victor
     result.regulatory = { labsCompliant: labList.filter((lab) => lab.safetyScore >= 70).length, totalLabs: labList.length, turnsRemaining: MAX_TURN - state.turn };
     const trusted = trustedAgreementPartners(state, faction.id);
     result.alliance = { alliesNeeded: Math.max(0, 3 - trusted.length), currentAllies: trusted.length, influenceNeeded: Math.max(0, 85 - faction.resources.influence) };
-    result.control = { influenceNeeded: Math.max(0, 90 - faction.resources.influence), hardPowerNeeded: Math.max(0, 60 - faction.hardPower), labsControlled: coveredLabs(state, faction.id), totalLabs: labList.length };
+    result.control = { influenceNeeded: Math.max(0, 90 - faction.resources.influence), hardPowerNeeded: Math.max(0, 60 - faction.hardPower), labsControlled: labsControlledBy(state, faction.id).length, totalLabs: labList.length, quartersHeld: controlStreak(state, faction.id), quartersNeeded: VICTORY_THRESHOLDS.control.minQuarters };
   }
   return result;
 }

@@ -5,9 +5,9 @@ import { computeGlobalSafety, applyResourceDelta, applyScoreDelta, applyStatDelt
 import { unlockAvailableTechs } from './tech.js';
 import { getResearchPerks } from './researchStrategy.js';
 import { getActionIssue } from './actionRules.js';
-import { announceDeployment, changeBilateralTrust, checkAgreementAction, ensureCampaignState, recordIntelligence, runCampaignDiplomacy, tickAgreements, tickEconomy, updateInstitutionalCrisis, updateSafetyPressure, withdrawDeployment } from './campaign.js';
+import { activateMobilization, announceDeployment, applyExportControls, breachLicenseOnLaunch, changeBilateralTrust, checkAgreementAction, enforcePostureDirectives, ensureCampaignState, exportControlYield, recordInjunction, recordIntelligence, runCampaignDiplomacy, tickAgreements, tickEconomy, updateControlStreaks, updateInstitutionalCrisis, updateSafetyPressure, withdrawDeployment } from './campaign.js';
 import { clamp } from './utils.js';
-import { applyContainedFailure, describeLaunch, getObservedLaunchRisk, resolveLaunch, syncGeneration } from './risk.js';
+import { applyContainedFailure, bandMidpoint, describeLaunch, getObservedLaunchRisk, resolveLaunch, syncGeneration } from './risk.js';
 import { ActionChoice, ActionDefinition, ActionKind, BranchId, FactionState, GameState, Openness } from './types.js';
 import {
   checkVictoryConditions,
@@ -473,10 +473,11 @@ const resolveAction = (
       break;
 
     case 'hardware_partnership': {
-      const granted = Math.min(12, 100 - faction.resources.compute);
+      const yielded = 12 * exportControlYield(state, faction.id);
+      const granted = Math.min(yielded, 100 - faction.resources.compute);
       campaign.leases.push({ endTurn: state.turn + 3, compute: granted, upkeep: 3 });
       applyResourceDelta(faction, { compute: granted });
-      state.log.push(`${faction.name} leased 12 compute for three quarters at 3 capital per quarter.`);
+      state.log.push(`${faction.name} leased ${granted} compute for three quarters at 3 capital per quarter${yielded < 12 ? ' (halved by export controls)' : ''}.`);
     }
       break;
 
@@ -571,6 +572,7 @@ const resolveAction = (
       if (target && targetDeployment) {
         const delay = BALANCE.risk.window.injunction.delayQuarters;
         targetDeployment.launchTurn = Math.max(targetDeployment.launchTurn, state.turn) + delay;
+        recordInjunction(state, faction.id, target.id, targetDeployment.announcedTurn, state.turn + delay);
         state.log.push(`${faction.name} obtained an injunction against ${target.name}'s launch, delaying it ${delay} quarters to turn ${targetDeployment.launchTurn}.`);
       }
       break;
@@ -581,6 +583,16 @@ const resolveAction = (
       resolveSabotage(faction, target, state, rng);
       break;
     }
+    case 'export_controls': {
+      const target = choice.targetFactionId ? state.factions[choice.targetFactionId] : undefined;
+      campaign.cooldowns[action.id] = state.turn + BALANCE.government.exportControls.cooldown;
+      if (target && target.type === 'lab') applyExportControls(state, faction.id, target.id);
+      break;
+    }
+    case 'state_mobilization':
+      campaign.cooldowns[action.id] = state.turn + BALANCE.government.mobilization.cooldown;
+      activateMobilization(state, faction.id, 'cn_lab');
+      break;
 
     case 'investigate_safety':
       campaign.auditUntil = state.turn + 3;
@@ -645,6 +657,7 @@ export const resolveTurn = (
   runCampaignDiplomacy(state, playerFactionId);
   advanceCalendar(state);
   state.log.push(`--- ${state.year} Q${state.quarter} ---`);
+  enforcePostureDirectives(state);
 
   for (const faction of Object.values(state.factions)) {
     normalizeUnifiedResearch(faction);
@@ -749,6 +762,8 @@ export const resolveTurn = (
     const faction = state.factions[factionId];
     if (!faction) continue;
     const band = getObservedLaunchRisk(state, factionId, factionId)!;
+    // A launch whose visible band midpoint is above the license limit breaches a license, whatever the outcome.
+    breachLicenseOnLaunch(state, factionId, bandMidpoint(band));
     const outcome = resolveLaunch(state, factionId, rng);
     state.log.push(describeLaunch(state, factionId, outcome, band));
 
@@ -757,6 +772,7 @@ export const resolveTurn = (
       state.gameOver = true;
       state.winnerId = faction.id;
       state.victoryType = victoryResult.type ?? 'safe_agi';
+      state.coWinnerId = victoryResult.coWinnerId;
       state.log.push(victoryResult.message);
       return;
     }
@@ -781,6 +797,7 @@ export const resolveTurn = (
   //   2. The condition must be HELD for VICTORY_SUSTAIN_TURNS consecutive turns
   //      (a single lucky spike is not enough — the lead must be sustained).
   let decisiveCandidate: { factionId: string; type: VictoryType; message: string } | null = null;
+  updateControlStreaks(state);
   if (state.turn >= EARLIEST_DECISIVE_TURN) {
     for (const faction of Object.values(state.factions)) {
       const victoryResult = checkVictoryConditions(state, faction.id, false);
@@ -803,7 +820,8 @@ export const resolveTurn = (
       state.victoryWatch = { factionId: decisiveCandidate.factionId, type: decisiveCandidate.type, turns: 1 };
     }
 
-    if (state.victoryWatch!.turns >= VICTORY_SUSTAIN_TURNS) {
+    // Control is sustained by its own consecutive-quarters counter (see `updateControlStreaks`).
+    if (state.victoryWatch!.turns >= VICTORY_SUSTAIN_TURNS || decisiveCandidate.type === 'control') {
       state.gameOver = true;
       state.winnerId = decisiveCandidate.factionId;
       state.victoryType = decisiveCandidate.type;

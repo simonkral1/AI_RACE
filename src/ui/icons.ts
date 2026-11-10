@@ -55,6 +55,7 @@ export const OUTCOME_ICON: Record<string, string> = {
   regulatory: 'scroll',
   alliance: 'globe',
   control: 'lock',
+  governed_transition: 'handshake',
   catastrophe: 'flame',
   obsolescence: 'trendingDown',
   collapse: 'chevronsDown',

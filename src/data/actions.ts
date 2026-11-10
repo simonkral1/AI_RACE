@@ -290,4 +290,17 @@ export const ACTIONS: ActionDefinition[] = [
     id: 'sabotage', name: 'Sabotage Launch', kind: 'sabotage',
     allowedFor: ['lab', 'government'], baseResearch: {}, baseResourceDelta: {}, exposure: 2,
   },
+  // ============================================================
+  // GOVERNMENT MOVES (R6)
+  // ============================================================
+  {
+    id: 'export_controls', name: 'Export Controls (US Gov)', kind: 'export_controls',
+    allowedFor: ['government'], factionSpecific: 'us_gov', baseResearch: {},
+    baseResourceDelta: { influence: -BALANCE.government.exportControls.influenceCost }, exposure: 0,
+  },
+  {
+    id: 'state_mobilization', name: 'State Mobilisation (PRC Gov)', kind: 'state_mobilization',
+    allowedFor: ['government'], factionSpecific: 'cn_gov', baseResearch: {},
+    baseResourceDelta: { capital: -BALANCE.government.mobilization.capitalCost }, exposure: 0,
+  },
 ];

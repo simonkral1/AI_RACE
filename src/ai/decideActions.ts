@@ -2,7 +2,7 @@ import { ACTIONS } from '../data/actions.js';
 import { FACTION_TEMPLATES } from '../data/factions.js';
 import { ACTION_POINTS_PER_TURN, SAFETY_THRESHOLDS } from '../core/constants.js';
 import { chooseWindowMove, decideLaunch } from './launchPolicy.js';
-import { ensureCampaignState, homeGovernment } from '../core/campaign.js';
+import { activeLicense, ensureCampaignState, homeGovernment } from '../core/campaign.js';
 import { getActionIssue } from '../core/actionRules.js';
 import { observedCapability } from '../core/intelligence.js';
 import { getResearchPerks, getDefaultResearchTarget } from '../core/researchStrategy.js';
@@ -196,6 +196,27 @@ const chooseLabSecondary = (state: GameState, faction: FactionState, strategy: R
   return action('policy', 'open');
 };
 
+/**
+ * R6 moves in character. The US Executive restrains a foreign lab that is keeping pace with its own labs
+ * (unless that lab holds its license); the PRC Executive mobilises DeepCent when it is not leading.
+ */
+const chooseGovernmentSpecial = (state: GameState, faction: FactionState, local: FactionState[], external: FactionState | undefined): ActionChoice | null => {
+  const campaign = campaignFor(state, faction.id);
+  if (state.turn < 3 || faction.resources.capital < 20) return null;
+  if (faction.id === 'us_gov' && external && activeLicense(state, external.id)?.proposerId !== faction.id) {
+    const best = Math.max(0, ...local.map((lab) => observedCapability(state, faction.id, lab.id)));
+    const choice = action('export_controls', 'open', external.id);
+    if (observedCapability(state, faction.id, external.id) >= best - 3 && (campaign.cooldowns.export_controls ?? -1) <= state.turn && getActionIssue(state, faction.id, choice, state.turn + 1) === null) return choice;
+  }
+  if (faction.id === 'cn_gov') {
+    const deepcent = state.factions.cn_lab;
+    const lead = Math.max(...labs(state).filter((lab) => lab.id !== 'cn_lab').map((lab) => lab.capabilityScore));
+    const choice = action('state_mobilization', 'open');
+    if (deepcent && deepcent.capabilityScore < lead && (campaign.cooldowns.state_mobilization ?? -1) <= state.turn && getActionIssue(state, faction.id, choice, state.turn + 1) === null) return choice;
+  }
+  return null;
+};
+
 const chooseGovernmentActions = (state: GameState, faction: FactionState, rng: () => number): ActionChoice[] => {
   const strategy = getStrategy(faction.id);
   const local = localLabs(state, faction.id);
@@ -213,7 +234,9 @@ const chooseGovernmentActions = (state: GameState, faction: FactionState, rng: (
   }
   else choices.push(action('policy', 'open'));
 
-  if (state.globalSafety < SAFETY_THRESHOLDS.global && faction.id === 'us_gov' && external && (campaign.cooldowns.executive_order ?? -1) <= state.turn) {
+  const special = chooseGovernmentSpecial(state, faction, local, external);
+  if (special) choices.push(special);
+  else if (state.globalSafety < SAFETY_THRESHOLDS.global && faction.id === 'us_gov' && external && (campaign.cooldowns.executive_order ?? -1) <= state.turn) {
     const choice = action('executive_order', 'open', external.id);
     if (!getActionIssue(state, faction.id, choice, state.turn + 1)) choices.push(choice);
   } else if (faction.resources.capital < 35) choices.push(action('secure_funding', 'open'));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createInitialState } from '../src/core/state.js';
-import { activeAgreements, announceDeployment, checkAgreementAction, ensureCampaignState, proposeAgreement, respondToAgreement, tickAgreements } from '../src/core/campaign.js';
+import { activeAgreements, announceDeployment, checkAgreementAction, ensureCampaignState, proposeAgreement, respondToAgreement, tickAgreements, updateControlStreaks } from '../src/core/campaign.js';
 import { checkGovernmentVictory } from '../src/core/engine.js';
 import { GOVERNMENT_VICTORY, MAX_TURN } from '../src/core/constants.js';
 import { checkVictoryConditions, checkLossConditions, VICTORY_THRESHOLDS, calculateVictoryProgress } from '../src/core/victoryConditions.js';
@@ -23,10 +23,12 @@ describe('campaign-backed victory requirements', () => {
     const government = state.factions.us_gov;
     government.resources.influence = 100;
     government.hardPower = 60;
-    const campaign = ensureCampaignState(state);
+    // Control now means consented authority: every lab licensed for four consecutive quarters (regulatory coverage no longer counts).
     for (const lab of Object.values(state.factions).filter((faction) => faction.type === 'lab')) {
-      campaign.factions[government.id].regulatoryCoverage[lab.id] = state.turn;
+      respondToAgreement(state, proposeAgreement(state, government.id, lab.id, 'license')!.id, lab.id, true);
+      state.turn += 1;
     }
+    for (let quarter = 0; quarter < VICTORY_THRESHOLDS.control.minQuarters; quarter += 1) updateControlStreaks(state);
 
     const result = checkVictoryConditions(state, government.id);
     expect(result.type).toBe('control');

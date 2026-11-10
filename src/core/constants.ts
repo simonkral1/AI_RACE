@@ -123,9 +123,8 @@ export const BALANCE = {
       shareSafety: { assurance: 8, capitalCost: 6, minTrust: 40, cooldown: 2 },
       injunction: { delayQuarters: 2, influenceCost: 10, minInfluence: 60 },
       sabotage: { delayQuarters: 1, tension: 25, trustLoss: 10, cooldown: 2 },
-      /** Scripted-AI triggers (band midpoint of the launching rival). */
+      /** Scripted-AI trigger (band midpoint of the launching rival). Government triggers: `BALANCE.government`. */
       aiShareSafetyMinMidpoint: 0.20,
-      aiInjunctionMinMidpoint: 0.15,
     },
     /** Incidental assurance faucets that were trimmed. */
     faucets: {
@@ -133,5 +132,40 @@ export const BALANCE = {
       agreementAssurancePerQuarter: 1,
       publicationSpilloverCap: 1,
     },
+  },
+  /** R6: governments (package E4). */
+  government: {
+    /** License agreement: a government licenses a lab in its jurisdiction. */
+    license: {
+      /** Quarters a license runs before it must be renewed. */
+      duration: 8,
+      compute: 8,
+      marketAccess: 1,
+      /** Assurance the lab must keep (after the grace quarter). */
+      assuranceFloor: 60,
+      /** Floor from this generation (lab milestones unlocked) upward. */
+      highGeneration: 3,
+      highGenerationFloor: 75,
+      /** Quarters after signing, and after a generation change, in which the floor is not enforced. */
+      graceQuarters: 1,
+      /** Launching with a band midpoint above this breaches the license. */
+      breachMidpoint: 0.15,
+      /** A launch that holds, with a band midpoint at or below this, is a governed transition. */
+      governedMidpoint: 0.10,
+      /** Scripted governments: first quarter to offer, domestic vs foreign trust needed, quarters before re-offering after a refusal. */
+      aiOfferFromTurn: 1,
+      aiForeignOfferTrust: 50,
+      aiReofferAfter: 4,
+      /** Scripted labs: bilateral trust needed to sign, extra trust for a foreign government, and how far below the floor a lab will sign. */
+      aiAcceptTrust: 30,
+      aiAcceptForeignTrust: 60,
+      aiAcceptAssuranceMargin: 4,
+    },
+    /** Control victory: every lab licensed by, or under an injunction from, the government for this many consecutive quarters. */
+    controlQuarters: 4,
+    exportControls: { quarters: 3, yield: 0.5, tension: 15, influenceCost: 5, cooldown: 5, aiMinForeignCompute: 45 },
+    mobilization: { quarters: 2, compute: 10, publicOpinion: -5, minCapability: 70, capitalCost: 6, cooldown: 5 },
+    /** Scripted injunctions: only against a clearly dangerous visible band, once per target window, never against a lab under 0.10 holding the government's own license. */
+    injunction: { aiMinMidpoint: 0.25, exemptMidpoint: 0.10 },
   },
 };

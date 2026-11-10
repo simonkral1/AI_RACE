@@ -4,8 +4,9 @@ import { clamp } from './utils.js';
 import { getResearchMilestone, getResearchPerks } from './researchStrategy.js';
 import { BALANCE } from './constants.js';
 import { getObservedFaction, observedCapability } from './intelligence.js';
+import { bandMidpoint, getLaunchRiskBand } from './risk.js';
 
-export type AgreementKind = 'compute_access' | 'joint_evaluation' | 'deployment_pause';
+export type AgreementKind = 'compute_access' | 'joint_evaluation' | 'deployment_pause' | 'license';
 export interface Agreement {
   id: string;
   kind: AgreementKind;
@@ -17,7 +18,13 @@ export interface Agreement {
   status: 'offered' | 'active' | 'declined' | 'expired' | 'breached';
   grantedCompute: number;
   breachedBy?: string;
+  /** License only: last quarter (inclusive) in which the assurance floor is not enforced. */
+  graceUntil?: number;
+  /** License only: the lab's generation when the grace was last set; a change starts a new grace quarter. */
+  generation?: number;
 }
+/** An injunction a government obtained against a launching lab (spec R5), kept for the control victory and the scripted AI. */
+export interface InjunctionRecord { governmentId: string; labId: string; turn: number; until: number; windowTurn: number }
 export interface IntelReport {
   turn: number;
   expires: number;
@@ -65,17 +72,26 @@ export interface CampaignState {
   intel: Record<string, Record<string, IntelReport>>;
   bilateralTrust: Record<string, number>;
   assets: StrategicAsset[];
+  /** R6: lab id -> export controls in force (compute builds and leases yield half until `until`). */
+  exportControls: Record<string, { until: number; by: string }>;
+  /** R6: PRC state mobilisation; enforced on `posture` when that field exists (see `enforcePostureDirectives`). */
+  mobilization: { until: number; by: string; labId: string } | null;
+  injunctions: InjunctionRecord[];
+  /** R6: government id -> consecutive quarters in which it controlled every lab. */
+  controlStreak: Record<string, number>;
 }
 
 export const AGREEMENT_LABELS: Record<AgreementKind, string> = {
   compute_access: 'Compute access and audit',
   joint_evaluation: 'Joint safety evaluation',
   deployment_pause: 'Two-quarter deployment pause',
+  license: 'Government license',
 };
 export const AGREEMENT_TERMS: Record<AgreementKind, string> = {
   compute_access: 'Government supplies 10 compute for 3 quarters. Lab pays 3 capital per quarter, grants inspections and pauses deployment for 2 quarters. Supplier contributes 2 capital per quarter.',
   joint_evaluation: 'Both parties pay 2 capital per quarter for 3 quarters, gain 1 assurance per quarter and exchange verified intelligence. Secret research breaks the agreement.',
   deployment_pause: 'Both parties commit to a 2-quarter deployment pause, gain 1 assurance each quarter and permit inspections. Accelerating development or launching AGI breaks the agreement.',
+  license: `A government licenses a lab in its jurisdiction for ${BALANCE.government.license.duration} quarters. The lab gains ${BALANCE.government.license.compute} compute and ${BALANCE.government.license.marketAccess} market access, and must keep assurance at ${BALANCE.government.license.assuranceFloor} or more (${BALANCE.government.license.highGenerationFloor} from generation ${BALANCE.government.license.highGeneration}), with one grace quarter after signing and after each generation change. Falling short after grace, or launching with a risk band midpoint above ${Math.round(BALANCE.government.license.breachMidpoint * 100)}%, breaches it. A launch that holds under a license with a midpoint of ${Math.round(BALANCE.government.license.governedMidpoint * 100)}% or less is a governed transition that the government shares.`,
 };
 
 const ASSETS: StrategicAsset[] = [
@@ -87,12 +103,18 @@ const ASSETS: StrategicAsset[] = [
 ];
 export const homeGovernment = (id: string): string => id.startsWith('cn_') ? 'cn_gov' : 'us_gov';
 const pairKey = (a: string, b: string): string => [a, b].sort().join(':');
+export const agreementDuration = (kind: AgreementKind): number => kind === 'license' ? BALANCE.government.license.duration : kind === 'deployment_pause' ? 2 : 3;
 
 const milestoneGeneration = (faction: FactionState): number => faction.type === 'lab' ? getResearchMilestone(faction).index : 0;
 
 export function ensureCampaignState(state: GameState): CampaignState {
-  state.campaign ??= { factions: {}, agreements: [], intel: {}, bilateralTrust: {}, assets: ASSETS.map(a => ({ ...a })) };
+  state.campaign ??= { factions: {}, agreements: [], intel: {}, bilateralTrust: {}, assets: ASSETS.map(a => ({ ...a })), exportControls: {}, mobilization: null, injunctions: [], controlStreak: {} };
   const campaign = state.campaign;
+  // Saves written before the government package lack these.
+  campaign.exportControls ??= {};
+  campaign.mobilization ??= null;
+  campaign.injunctions ??= [];
+  campaign.controlStreak ??= {};
   for (const id of Object.keys(state.factions)) {
     campaign.factions[id] ??= {
       projects: [], leases: [], products: 0, netIncome: 0, runway: null, cooldowns: {}, deployment: null,
@@ -134,10 +156,12 @@ export const activeAgreements = (state: GameState, factionId?: string): Agreemen
 export function proposeAgreement(state: GameState, proposerId: string, targetId: string, kind: AgreementKind): Agreement | null {
   if (state.gameOver || proposerId === targetId || !state.factions[proposerId] || !state.factions[targetId] || !AGREEMENT_LABELS[kind]) return null;
   if (kind === 'compute_access' && (state.factions[proposerId].type !== 'government' || state.factions[targetId].type !== 'lab')) return null;
+  if (kind === 'license' && (state.factions[proposerId].type !== 'government' || state.factions[targetId].type !== 'lab' || !canRegulate(state, proposerId, targetId))) return null;
   const campaign = ensureCampaignState(state);
+  if (kind === 'license' && campaign.agreements.some(a => a.kind === 'license' && a.targetId === targetId && (a.status === 'offered' || a.status === 'active'))) return null;
   if (campaign.agreements.some(a => a.kind === kind && pairKey(a.proposerId, a.targetId) === pairKey(proposerId, targetId) && (a.status === 'offered' || a.status === 'active'))) return null;
   if (campaign.agreements.filter(a => a.proposerId === proposerId && a.offeredTurn === state.turn).length >= 2) return null;
-  const agreement: Agreement = { id: `agreement-${state.turn}-${campaign.agreements.length}`, kind, proposerId, targetId, offeredTurn: state.turn, startTurn: state.turn, endTurn: state.turn + (kind === 'deployment_pause' ? 2 : 3), status: 'offered', grantedCompute: 0 };
+  const agreement: Agreement = { id: `agreement-${state.turn}-${campaign.agreements.length}`, kind, proposerId, targetId, offeredTurn: state.turn, startTurn: state.turn, endTurn: state.turn + agreementDuration(kind), status: 'offered', grantedCompute: 0 };
   campaign.agreements.push(agreement);
   state.log.push(`${state.factions[proposerId].name} offered ${AGREEMENT_LABELS[kind]} to ${state.factions[targetId].name}.`);
   return agreement;
@@ -150,7 +174,14 @@ export function respondToAgreement(state: GameState, id: string, responderId: st
   agreement.status = accept ? 'active' : 'declined';
   if (accept) {
     agreement.startTurn = state.turn;
-    agreement.endTurn = state.turn + (agreement.kind === 'deployment_pause' ? 2 : 3);
+    agreement.endTurn = state.turn + agreementDuration(agreement.kind);
+    if (agreement.kind === 'license') {
+      const lab = state.factions[agreement.targetId];
+      agreement.grantedCompute = Math.min(BALANCE.government.license.compute, 100 - lab.resources.compute);
+      applyResourceDelta(lab, { compute: agreement.grantedCompute });
+      agreement.generation = milestoneGeneration(lab);
+      agreement.graceUntil = state.turn + BALANCE.government.license.graceQuarters;
+    }
     if (agreement.kind === 'compute_access') {
       const lab = state.factions[agreement.targetId];
       agreement.grantedCompute = Math.min(10, 100 - lab.resources.compute);
@@ -169,12 +200,61 @@ export function respondToAgreement(state: GameState, id: string, responderId: st
   return true;
 }
 
+/** The active license a lab holds, if any. */
+export const activeLicense = (state: GameState, labId: string): Agreement | undefined =>
+  activeAgreements(state, labId).find(a => a.kind === 'license' && a.targetId === labId);
+
+/** Assurance a licensed lab must keep: 60, or 75 from generation 3. */
+export const licenseFloor = (lab: FactionState): number => {
+  const L = BALANCE.government.license;
+  return milestoneGeneration(lab) >= L.highGeneration ? L.highGenerationFloor : L.assuranceFloor;
+};
+
+/**
+ * Scripted lab decision on a license offer. The lab signs when the compute and market access are worth the
+ * assurance floor to it, it trusts the licensing government, and it is not about to launch above the breach line.
+ */
+function shouldAcceptLicense(state: GameState, agreement: Agreement): boolean {
+  const L = BALANCE.government.license;
+  const lab = state.factions[agreement.targetId];
+  const faction = ensureCampaignState(state).factions[lab.id];
+  const domestic = homeGovernment(lab.id) === agreement.proposerId;
+  if (bilateralTrust(state, agreement.proposerId, lab.id) < (domestic ? L.aiAcceptTrust : L.aiAcceptForeignTrust)) return false;
+  if (faction.deployment && bandMidpoint(getLaunchRiskBand(state, lab.id)) > L.breachMidpoint) return false;
+  const shortfall = Math.max(0, licenseFloor(lab) - lab.safetyScore);
+  if (shortfall > L.aiAcceptAssuranceMargin) return false;
+  const gain = (lab.resources.compute <= 100 - L.compute ? L.compute * 0.5 : 0) + (marketAccess(state, lab.id) < 2 ? 4 : 1.5);
+  const cost = shortfall * 0.5 + 1;
+  return gain >= cost;
+}
+
 export function shouldAcceptAgreement(state: GameState, agreement: Agreement): boolean {
   const target = state.factions[agreement.targetId];
   const faction = ensureCampaignState(state).factions[agreement.targetId];
+  if (agreement.kind === 'license') return !!target && shouldAcceptLicense(state, agreement);
   if (!target || bilateralTrust(state, agreement.proposerId, target.id) < 30) return false;
   if (faction.deployment && faction.deployment.launchTurn <= state.turn + 2 && agreement.kind !== 'joint_evaluation') return false;
   return target.resources.capital >= (agreement.kind === 'deployment_pause' ? 0 : 8);
+}
+
+/**
+ * Scripted governments offer licenses: domestic labs early, foreign labs once bilateral trust allows.
+ * A refused or expired offer is not repeated for a few quarters.
+ */
+function offerLicenses(state: GameState, playerId?: string): void {
+  const L = BALANCE.government.license;
+  const campaign = ensureCampaignState(state);
+  if (state.turn < L.aiOfferFromTurn) return;
+  for (const gov of Object.values(state.factions).filter(f => f.type === 'government' && f.id !== playerId)) {
+    const labList = Object.values(state.factions).filter(f => f.type === 'lab').sort((a, b) => Number(homeGovernment(b.id) === gov.id) - Number(homeGovernment(a.id) === gov.id));
+    for (const lab of labList) {
+      if (homeGovernment(lab.id) !== gov.id && bilateralTrust(state, gov.id, lab.id) < L.aiForeignOfferTrust) continue;
+      if (campaign.agreements.some(a => a.kind === 'license' && a.targetId === lab.id && (a.status === 'offered' || a.status === 'active'))) continue;
+      if (campaign.agreements.some(a => a.kind === 'license' && a.proposerId === gov.id && a.targetId === lab.id && (a.status === 'declined' || a.status === 'expired') && state.turn - a.offeredTurn < L.aiReofferAfter)) continue;
+      const offer = proposeAgreement(state, gov.id, lab.id, 'license');
+      if (offer && lab.id !== playerId) respondToAgreement(state, offer.id, lab.id, shouldAcceptAgreement(state, offer));
+    }
+  }
 }
 
 export function runCampaignDiplomacy(state: GameState, playerId?: string): void {
@@ -183,6 +263,7 @@ export function runCampaignDiplomacy(state: GameState, playerId?: string): void 
     if (state.turn - offer.offeredTurn > 2) { offer.status = 'expired'; continue; }
     if (offer.targetId !== playerId) respondToAgreement(state, offer.id, offer.targetId, shouldAcceptAgreement(state, offer));
   }
+  offerLicenses(state, playerId);
   if (state.turn % 3 !== 0) return;
   for (const gov of Object.values(state.factions).filter(f => f.type === 'government' && f.id !== playerId)) {
     const perceivedRisk = (id: string): number => {
@@ -199,7 +280,7 @@ export function runCampaignDiplomacy(state: GameState, playerId?: string): void 
   }
 }
 
-function endAgreement(state: GameState, a: Agreement, status: 'breached' | 'expired', offender?: string): void {
+export function endAgreement(state: GameState, a: Agreement, status: 'breached' | 'expired', offender?: string): void {
   a.status = status;
   a.breachedBy = offender;
   state.treaties = state.treaties.filter(id => id !== a.id);
@@ -238,6 +319,23 @@ export function tickAgreements(state: GameState): void {
     if (state.turn > agreement.endTurn) { endAgreement(state, agreement, 'expired'); continue; }
     const participants = [state.factions[agreement.proposerId], state.factions[agreement.targetId]];
     const costs = agreement.kind === 'deployment_pause' ? [0, 0] : agreement.kind === 'compute_access' ? [2, 3] : [2, 2];
+    if (agreement.kind === 'license') {
+      // The assurance floor binds after the grace quarter; a new generation restarts the grace.
+      const lab = state.factions[agreement.targetId];
+      const generation = milestoneGeneration(lab);
+      if (agreement.generation !== undefined && generation !== agreement.generation) {
+        agreement.generation = generation;
+        agreement.graceUntil = Math.max(agreement.graceUntil ?? -1, state.turn + BALANCE.government.license.graceQuarters - 1);
+      }
+      if (lab.safetyScore < licenseFloor(lab) && state.turn > (agreement.graceUntil ?? -1)) {
+        state.log.push(`${lab.name}'s assurance (${Math.round(lab.safetyScore)}) fell below its license floor of ${licenseFloor(lab)}.`);
+        endAgreement(state, agreement, 'breached', lab.id);
+      } else {
+        recordIntelligence(state, agreement.proposerId, lab.id, 'inspection');
+        changeBilateralTrust(state, agreement.proposerId, lab.id, 2);
+      }
+      continue;
+    }
     const insolvent = participants.find((f, i) => f.resources.capital < costs[i]);
     if (insolvent) { endAgreement(state, agreement, 'breached', insolvent.id); continue; }
     participants.forEach((f, i) => {
@@ -251,7 +349,8 @@ export function tickAgreements(state: GameState): void {
 
 export function marketAccess(state: GameState, factionId: string): number {
   const campaign = ensureCampaignState(state);
-  return campaign.assets.filter(a => a.kind === 'market' && (a.ownerId === homeGovernment(factionId) || activeAgreements(state, factionId).some(g => g.kind === 'joint_evaluation' && [g.proposerId, g.targetId].includes(a.ownerId)))).length;
+  const markets = campaign.assets.filter(a => a.kind === 'market' && (a.ownerId === homeGovernment(factionId) || activeAgreements(state, factionId).some(g => g.kind === 'joint_evaluation' && [g.proposerId, g.targetId].includes(a.ownerId)))).length;
+  return markets + (activeLicense(state, factionId) ? BALANCE.government.license.marketAccess : 0);
 }
 
 export function canRegulate(state: GameState, governmentId: string, labId: string): boolean {
@@ -265,8 +364,9 @@ export function canRegulate(state: GameState, governmentId: string, labId: strin
 export function tickEconomy(state: GameState, faction: FactionState): void {
   const f = ensureCampaignState(state).factions[faction.id];
   for (const project of f.projects.filter(p => p.readyTurn <= state.turn)) {
-    applyResourceDelta(faction, { compute: project.compute });
-    state.log.push(`${faction.name} completed ${project.compute} owned compute capacity.`);
+    const yielded = project.compute * exportControlYield(state, faction.id);
+    applyResourceDelta(faction, { compute: yielded });
+    state.log.push(`${faction.name} completed ${yielded} owned compute capacity${yielded < project.compute ? ' (halved by export controls)' : ''}.`);
   }
   f.projects = f.projects.filter(p => p.readyTurn > state.turn);
   for (const lease of f.leases.filter(l => l.endTurn < state.turn)) applyResourceDelta(faction, { compute: -lease.compute });
@@ -278,7 +378,7 @@ export function tickEconomy(state: GameState, faction: FactionState): void {
   const upkeep = faction.type === 'lab'
     ? faction.resources.compute * 0.035 / perks.computeEfficiency + faction.resources.cybersecurity * 0.012 + f.products * 0.75 + f.leases.reduce((n, l) => n + l.upkeep, 0) + perks.inferenceUpkeep + (f.obligationUntil >= state.turn ? 2 : 0)
     : faction.hardPower * 0.025;
-  const agreementUpkeep = activeAgreements(state, faction.id).reduce((sum, a) => sum + (a.kind === 'deployment_pause' ? 0 : a.kind === 'compute_access' && a.targetId === faction.id ? 3 : 2), 0);
+  const agreementUpkeep = activeAgreements(state, faction.id).reduce((sum, a) => sum + (a.kind === 'deployment_pause' || a.kind === 'license' ? 0 : a.kind === 'compute_access' && a.targetId === faction.id ? 3 : 2), 0);
   f.netIncome = Math.round((income - upkeep - agreementUpkeep) * 10) / 10;
   // Treaty payments are deducted by tickAgreements, where defaults are resolved.
   applyResourceDelta(faction, { capital: income - upkeep });
@@ -375,4 +475,94 @@ export function withdrawDeployment(state: GameState, factionId: string): void {
     f.deployment = null;
     state.log.push(`${state.factions[factionId].name} withdrew its deployment announcement for further safety work.`);
   }
+}
+
+// ---------------------------------------------------------------------------
+// R6 governments: export controls, state mobilisation, injunction records, control streaks
+// ---------------------------------------------------------------------------
+
+/** Share of compute a lab's builds and leases yield: halved while export controls are in force. */
+export function exportControlYield(state: GameState, labId: string): number {
+  const control = ensureCampaignState(state).exportControls[labId];
+  return control && control.until >= state.turn ? BALANCE.government.exportControls.yield : 1;
+}
+
+export const exportControlsActive = (state: GameState, labId: string): boolean => exportControlYield(state, labId) < 1;
+
+export const ownsChipAsset = (state: GameState, governmentId: string): boolean =>
+  ensureCampaignState(state).assets.some(a => a.kind === 'chips' && a.ownerId === governmentId);
+
+export function applyExportControls(state: GameState, governmentId: string, labId: string): void {
+  const E = BALANCE.government.exportControls;
+  ensureCampaignState(state).exportControls[labId] = { until: state.turn + E.quarters, by: governmentId };
+  const key = [governmentId, labId].sort().join(':');
+  state.tensions.set(key, clamp((state.tensions.get(key) ?? 0) + E.tension, 0, 100));
+  state.log.push(`${state.factions[governmentId].name} imposed export controls on ${state.factions[labId].name}: its compute builds and leases yield half for ${E.quarters} quarters.`);
+}
+
+type PostureLike = Record<'capability' | 'safety' | 'products', number>;
+
+/**
+ * Force posture floors set by directives. The posture mechanic (`FactionState.posture`) is added by another
+ * package; while the field does not exist this does nothing. Called at the start of each quarter and when a directive is issued.
+ */
+export function enforcePostureDirectives(state: GameState): void {
+  const mobilization = ensureCampaignState(state).mobilization;
+  if (!mobilization || mobilization.until < state.turn) return;
+  const posture = (state.factions[mobilization.labId] as { posture?: PostureLike } | undefined)?.posture;
+  if (!posture || typeof posture.capability !== 'number') return;
+  const floor = BALANCE.government.mobilization.minCapability;
+  if (posture.capability >= floor) return;
+  const rest = posture.safety + posture.products;
+  const safety = rest > 0 ? Math.round(posture.safety / rest * (100 - floor)) : Math.round((100 - floor) / 2);
+  posture.capability = floor;
+  posture.safety = safety;
+  posture.products = 100 - floor - safety;
+}
+
+export function activateMobilization(state: GameState, governmentId: string, labId: string): void {
+  const M = BALANCE.government.mobilization;
+  const lab = state.factions[labId];
+  applyResourceDelta(lab, { compute: M.compute });
+  state.factions[governmentId].publicOpinion = clamp(state.factions[governmentId].publicOpinion + M.publicOpinion, 0, 100);
+  ensureCampaignState(state).mobilization = { until: state.turn + M.quarters, by: governmentId, labId };
+  enforcePostureDirectives(state);
+  state.log.push(`${state.factions[governmentId].name} ordered state mobilisation: ${lab.name} gained ${M.compute} compute and must hold at least ${M.minCapability} capability posture for ${M.quarters} quarters.`);
+}
+
+export function recordInjunction(state: GameState, governmentId: string, labId: string, windowTurn: number, until: number): void {
+  ensureCampaignState(state).injunctions.push({ governmentId, labId, turn: state.turn, until, windowTurn });
+}
+
+/** Whether `governmentId` has already obtained an injunction against this lab's current deployment window. */
+export const injunctionFiledForWindow = (state: GameState, governmentId: string, labId: string): boolean => {
+  const window = ensureCampaignState(state).factions[labId]?.deployment;
+  return !!window && ensureCampaignState(state).injunctions.some(i => i.governmentId === governmentId && i.labId === labId && i.windowTurn === window.announcedTurn);
+};
+
+/** Labs a government holds under consented or court-ordered authority: an active license from it, or an injunction it imposed. */
+export function labsControlledBy(state: GameState, governmentId: string): string[] {
+  const campaign = ensureCampaignState(state);
+  return Object.values(state.factions).filter(f => f.type === 'lab').map(f => f.id).filter(labId =>
+    activeAgreements(state, labId).some(a => a.kind === 'license' && a.proposerId === governmentId && a.targetId === labId)
+    || campaign.injunctions.some(i => i.governmentId === governmentId && i.labId === labId && i.until >= state.turn));
+}
+
+/** Advance each government's consecutive-quarters-of-control counter. Called once per quarter. */
+export function updateControlStreaks(state: GameState): void {
+  const campaign = ensureCampaignState(state);
+  const total = Object.values(state.factions).filter(f => f.type === 'lab').length;
+  for (const gov of Object.values(state.factions).filter(f => f.type === 'government')) {
+    campaign.controlStreak[gov.id] = total > 0 && labsControlledBy(state, gov.id).length === total ? (campaign.controlStreak[gov.id] ?? 0) + 1 : 0;
+  }
+}
+export const controlStreak = (state: GameState, governmentId: string): number => ensureCampaignState(state).controlStreak[governmentId] ?? 0;
+
+/** Record a license breach caused by launching above the breach midpoint. Returns true when a license was breached. */
+export function breachLicenseOnLaunch(state: GameState, labId: string, midpoint: number): boolean {
+  const license = activeLicense(state, labId);
+  if (!license || midpoint <= BALANCE.government.license.breachMidpoint) return false;
+  state.log.push(`${state.factions[labId].name} launched with a risk band midpoint of ${Math.round(midpoint * 100)}%, above its license limit of ${Math.round(BALANCE.government.license.breachMidpoint * 100)}%.`);
+  endAgreement(state, license, 'breached', labId);
+  return true;
 }
