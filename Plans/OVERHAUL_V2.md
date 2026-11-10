@@ -281,13 +281,9 @@ the map. Include a tutorial in the interface when it first boots up."
 
 Design response (supersedes section 5 where they differ):
 
-- **Research is a roadmap by default, not a graph (package R1, after E1).** The Research screen opens on two
-  simple lanes. Each lane shows its four milestones as a single track with "you are here", the next
-  milestone, what it needs and roughly when. Under each lane the player picks one of three focus cards
-  (capability: Scaling, Agents, Reasoning; assurance: Interpretability, Alignment, Governance), each saying
-  in one or two plain sentences what it gives. The engine queues technologies along the chosen focus toward
-  the next milestone; the player never has to pick individual technologies. The full graph built in U3
-  stays behind a "Full tree" button for players who want it.
+- **Research is a small set of consequential bets (packages R1a and R1b, after E1) — see section 12.** Simon
+  rejected the first response to this point (a roadmap with auto-queued focus cards): "I want to be making
+  decisions that feel consequential on the tech, but not at such a granular level."
 - **One way to talk to anyone (package U2, after E1).** The command rail becomes four tabs: Orders, Talk,
   Brief, Standing. Talk is a messenger: contacts row (Advisor plus the four other factions, with sigils and
   unread dots), a thread with bubbles, a "typing" state while an agent thinks, suggested openers per
@@ -308,8 +304,83 @@ Design response (supersedes section 5 where they differ):
 |---|---|---|---|
 | M2 | Map interaction | `WorldMapCanvas.ts`, `src/ui/map/`, map CSS | running |
 | T1 | First-run tutorial | `src/ui/tutorial.ts`, tutorial CSS | running |
-| R1 | Research roadmap and focus cards | research screen, focus per track | after E1 |
+| R1a | Research bets: compact tree, exclusive forks, perks, choose-research flow, AI choices | `src/data/techTree.ts`, research parts of core, AI | after E1 |
+| R1b | Research board and decision prompt | research screen components | after R1a |
 | U2 | Command rail: Orders, Talk, Brief, Standing | rail components, chat | after E1 |
 
 Also found in the director's live playtest: a page reload before the first quarter resolves loses the new
 campaign (no autosave yet at turn 0).
+
+## 12. Research bets (replaces the 162-node tree for play)
+
+About 47 technologies instead of 162. Each is a decision with a named, lasting consequence. A lab makes
+roughly 12 to 15 research decisions in a campaign, about one every two quarters. Numbers are starting values
+in `BALANCE`; E5 tunes them. Keep the eight existing milestone ids.
+
+### Rules
+- Three kinds of node. **Milestones** gate generations (unchanged ids; completed by training runs once E3
+  lands). **Forks** are groups of three approaches between milestones: taking one closes the other two for
+  the campaign, and the next milestone requires one of them. **Bets** are lines with three levels (I, II,
+  III) bought in order, plus a few one-off strategic projects.
+- The player always chooses. When a lane has no project in progress and something is affordable or within
+  two quarters, the game shows a "Choose research" decision; Advance asks once ("decide now or let the pool
+  accumulate") instead of silently idling or auto-picking. Scripted and agent-driven factions choose by
+  persona. Fork choices are public knowledge once taken (rivals can see how you build).
+- Every node carries `summary` (one plain sentence of what you get) and `tradeoff` (one plain sentence of
+  what it costs you), shown everywhere the node appears.
+
+### Lab capability lane (capability pool)
+| Node | Cost | You get | It costs you |
+|---|---|---|---|
+| `cap_foundation_model` (milestone) | 20 | Generation 1 | — |
+| Fork "How you build": `cap_scale` | 60 | +6 capability per later milestone; compute counts 15% more for research | Training runs need +15 compute and cost 30% more capital |
+| … `cap_agents` | 60 | Research output +20%; products earn +1 capital each | Safety deficit +8; incident chance +20% |
+| … `cap_reasoning` | 60 | Research output +12%; training runs need 10 less compute | 2 capital upkeep per quarter; products earn 20% less |
+| `cap_reliable_agent` (milestone) | 120 | Generation 2 | — |
+| Fork "How you automate": `cap_closed_loop` | 160 | Research output +40% | Assurance decay +0.10 per generation; risk band half-width +0.04 |
+| … `cap_supervised_automation` | 160 | Assurance decay −0.10; band half-width −0.03 | Research output only +15% |
+| … `cap_open_collaboration` | 160 | Research output +25% while you hold any active agreement; trust +8 | Rival labs gain 30% of your capability output as spillover |
+| `cap_ai_researcher` (milestone) | 260 | Generation 3 | — |
+| Fork "How you finish": `cap_crash_program` | 240 | Final training run one quarter shorter and needs 10 less compute | Launch risk +0.06 |
+| … `cap_verified_build` | 240 | +10 assurance when the final run completes; band half-width −0.04 | Final run one quarter longer |
+| … `cap_staged_release` | 240 | A limited release before launch: two quarters, pays product income, halves your band | Your window is public two quarters earlier |
+| `cap_agi_breakthrough` (milestone) | 500 | Deployment-ready system | — |
+
+### Lab assurance bets (safety pool), levels cost 40 / 90 / 160
+| Line | Each level gives | Level III adds |
+|---|---|---|
+| `safe_interp_1..3` Interpretability | Band half-width −0.05 | Shows whether the true risk is in the upper or lower half of the band |
+| `safe_align_1..3` Alignment | Assurance decay −0.07 per generation | Validation 25% faster |
+| `safe_control_1..3` Control | Moves 20% of catastrophe chance into contained failure; incident damage −20% | Contained failure no longer blocks relaunch for four quarters (two instead) |
+| `safe_evals_1..3` Evaluations | Validation +15% faster | I: eligible for licences and foreign markets. II: joint evaluations give double assurance. III: `share_safety` gives +14 instead of +8 |
+
+### Lab strategic projects
+| Node | Pool, cost | You get | It costs you |
+|---|---|---|---|
+| `ops_security_1`, `ops_security_2` | capability, 50 / 110 | Espionage and sabotage against you succeed far less | 1 capital upkeep per level |
+| `ops_efficient_inference` | capability, 70 | Product income +40% | — |
+| `ops_datacenter_engineering` | capability, 80 | Compute builds yield +50%; compute upkeep −15% | — |
+| `ops_offensive_cyber` | capability, 90 | Espionage success +20%; sabotage delays two quarters | Tension +10 with every lab when detected |
+| `pol_policy_shop` | safety, 50 | +2 influence per quarter; agreements cost 1 less per quarter | — |
+| `pol_open_weights` (irreversible) | safety, 60 | Trust +15, influence +10; contested regions drift toward your bloc | Every rival lab gains 40 capability research; secret research gives no bonus afterwards |
+
+### Government lanes
+- Milestones (safety pool): `gov_model_eval_authority` 40, `gov_incident_reporting_mandate` 90,
+  `gov_treaty_verification_protocols` 160, `gov_global_safety_backstop` 260.
+- Fork "How you govern" after the first milestone: `gov_light_touch` (labs accept licences more readily,
+  bilateral trust +10 with domestic labs; injunctions cost double) or `gov_hard_enforcement` (injunctions
+  delay three quarters, export controls last five; bilateral trust −10 with every lab).
+- Bets, three levels each at 40 / 90 / 160: `gov_oversight_1..3` (safety pool: inspection-grade intel on
+  licensed labs, licence floors +5 per level, licensed labs' bands narrow 0.03 per level),
+  `gov_diplomacy_1..3` (safety pool: +2 influence per quarter per level, agreements with foreign factions
+  cost 1 less, level III counts double toward alliance), `gov_program_1..3` (capability pool: +6 compute and
+  +5 hard power per level, level III lets the government host a lab's training run compute).
+
+### Consequences for other code
+- `getResearchPerks` and `risk.ts` read the new perks (band width, decay, contained share, validation
+  speed, run threshold/duration/cost, launch-risk delta, product and build multipliers, security). The old
+  transfer-tech list and the `evaluations/monitoring/containment` counts are replaced by these.
+- Events, tests, scripted AI and agent prompts that name old tech ids are updated; old saves keep their
+  owned ids as inert history and get the nearest new equivalents for milestones only.
+- The full-screen graph from U3 renders the new tree as the "board": with 30-odd nodes per faction it fits
+  on one screen without panning.
