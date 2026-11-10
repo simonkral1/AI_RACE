@@ -1,6 +1,5 @@
 import { ACTION_POINTS_PER_TURN } from '../../core/constants.js';
 import { ActionChoice, GameState } from '../../core/types.js';
-import { type ActionDossierEntry } from '../components/ExpandedCommandCenter.js';
 import { type ActionReviewItem } from '../components/ActionReviewModal.js';
 import { type ActionReviewRequest } from '../../ai/gamemaster.js';
 import { getAction } from '../../core/engine.js';
@@ -449,24 +448,11 @@ export const narrateActionReviewItems = async (
 
     return {
       ...draft,
-      source: evaluation.startsWith('[AI Error]') ? 'error' : 'llm',
+      source: evaluation === ACTION_REVIEW_AI_ERROR ? 'error' : 'llm',
       evaluation,
     };
   });
 };
-
-export const toActionDossier = (items: ActionReviewItem[]): ActionDossierEntry[] =>
-  items.map((item) => ({
-    actorName: item.actorName,
-    title: item.actionName,
-    openness: item.openness,
-    source: item.source,
-    summary: item.evaluation
-      .split('\n')
-      .map((line) => line.trim())
-      .find((line) => line.length > 0)?.replace(/^This turn:\s*/i, '') ?? item.evaluation,
-    intel: item.intel,
-  }));
 
 export const describePlayerOutcome = (before: TurnSnapshot, after: TurnSnapshot): string => {
   const capabilityDelta = after.capability - before.capability;

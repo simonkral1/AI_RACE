@@ -8,6 +8,31 @@ import { withRequestTimeout } from './asyncUi.js';
 import { app, commandCenterContainer, gamemaster, hooks, ordersContainer } from './appState.js';
 import { normalizeOrders } from './orders.js';
 import { handleGamemasterMessage } from './gamemasterPanel.js';
+import { rail } from '../rail/railState.js';
+import { POSTURE_KEYS, setPosture } from '../../core/posture.js';
+import type { Posture } from '../../core/types.js';
+
+/** What the player reads when the interpreter fails: what happened and what to do, never a raw error marker. */
+export const INTERPRETER_FAILED = 'The interpreter did not return usable moves. Reword your orders or retry.';
+
+/** Strip the client's error marker; a generic transport failure becomes the standard message. */
+export const friendlyInterpretNote = (note: string | undefined): string => {
+  const text = (note ?? '').replace(/^\[AI Error\]\s*/i, '').trim();
+  if (!text || /unable to interpret|llm|connection|proxy|failed|timed out/i.test(text)) return INTERPRETER_FAILED;
+  return text;
+};
+
+/** A posture the interpreter prepared, if the result carries one (`posture` is added by the agent package). */
+const readPreparedPosture = (interpretation: object): Partial<Posture> | null => {
+  const raw = (interpretation as { posture?: unknown }).posture;
+  if (!raw || typeof raw !== 'object') return null;
+  const out: Partial<Posture> = {};
+  for (const key of POSTURE_KEYS) {
+    const value = (raw as Record<string, unknown>)[key];
+    if (typeof value === 'number' && Number.isFinite(value)) out[key] = value;
+  }
+  return Object.keys(out).length ? out : null;
+};
 
 export const TARGETED_ACTION_IDS = new Set(['espionage', 'subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'form_alliance']);
 
@@ -55,7 +80,7 @@ export const syncNarrativeDirective = (): void => {
 export const updateLockedDirectiveNote = (): void => {
   app.directiveInterpretationSource = 'fallback';
   if (!app.lockedDirectives.length) {
-    app.directiveInterpretationNote = 'Write your directive above. Advancing without one continues ongoing projects and the economy only.';
+    app.directiveInterpretationNote = 'Write your orders below. Advancing without any continues ongoing projects and the economy only.';
     return;
   }
   const count = app.lockedDirectives.length;
@@ -74,6 +99,7 @@ export const clearDirectiveQueue = (): void => {
   app.directiveInterpretationRequestKey += 1;
   app.lockedDirectives = [];
   app.directiveDraft = '';
+  rail.preparedPosture = null;
   syncNarrativeDirective();
   updateLockedDirectiveNote();
 };
@@ -85,28 +111,31 @@ export const prepareDirectivePlan = async (): Promise<void> => {
   const text = app.lockedDirectives.join(' | ').trim();
   const requestKey = ++app.directiveInterpretationRequestKey;
   app.preparedDirective = '';
+  rail.preparedPosture = null;
   if (!text) { app.directiveInterpretationPending = false; updateLockedDirectiveNote(); hooks.render(app.state); return; }
   app.directiveInterpretationPending = true;
-  app.directiveInterpretationNote = 'Interpreting your directive...';
+  app.directiveInterpretationNote = 'Interpreting your orders...';
   hooks.render(app.state);
   try {
     const interpretation = await withRequestTimeout(gamemaster.interpretDirectiveActions(
       text, app.state, app.playerFactionId, getPlayerAllowedActions(), getPlayerActionTargets(), ACTION_POINTS_PER_TURN,
     ));
     if (requestKey !== app.directiveInterpretationRequestKey) return;
-    if (!interpretation || !interpretation.orders.length || interpretation.source === 'error') {
+    const posture = interpretation ? readPreparedPosture(interpretation) : null;
+    if (!interpretation || interpretation.source === 'error' || (!interpretation.orders.length && !posture)) {
       app.directiveInterpretationSource = 'error';
-      app.directiveInterpretationNote = interpretation?.note || '[AI Error] Unable to interpret directive. Revise your directive or retry.';
+      app.directiveInterpretationNote = friendlyInterpretNote(interpretation?.note);
     } else {
       app.playerOrders = normalizeOrders(interpretation.orders);
       app.preparedDirective = text;
+      rail.preparedPosture = posture;
       app.directiveInterpretationSource = interpretation.source;
-      app.directiveInterpretationNote = 'Your directive is prepared. Review the expected effects, or revise your wording before advancing.';
+      app.directiveInterpretationNote = 'Your orders are prepared. Review the expected effects, or edit your wording before advancing.';
     }
   } catch {
     if (requestKey !== app.directiveInterpretationRequestKey) return;
     app.directiveInterpretationSource = 'error';
-    app.directiveInterpretationNote = '[AI Error] Directive interpretation failed. Revise your directive or retry.';
+    app.directiveInterpretationNote = INTERPRETER_FAILED;
   } finally {
     if (requestKey === app.directiveInterpretationRequestKey) { app.directiveInterpretationPending = false; hooks.render(app.state); }
   }
@@ -119,17 +148,18 @@ export const submitDirective = (rawDirective: string): void => {
   syncNarrativeDirective();
   app.directiveDraft = '';
   gamemaster.recordDirective(app.state.turn, app.playerFactionId, directive);
-  app.state.log.push(`Directive locked for planning: "${directive.substring(0, 90)}"`);
+  app.state.log.push(`Orders sent for planning: "${directive.substring(0, 90)}"`);
   void prepareDirectivePlan();
 };
 
 export const editLockedDirective = (index: number): void => {
   if (index < 0 || index >= app.lockedDirectives.length) return;
-  app.directiveDraft = app.lockedDirectives[index];
+  // The text goes back into the composer, ahead of anything already typed there.
+  app.directiveDraft = [app.lockedDirectives[index], app.directiveDraft.trim()].filter(Boolean).join('\n');
   app.lockedDirectives = app.lockedDirectives.filter((_, i) => i !== index);
   syncNarrativeDirective();
   updateLockedDirectiveNote();
-  app.state.log.push('Directive unlocked for editing.');
+  app.state.log.push('Orders moved back to the composer for editing.');
   void prepareDirectivePlan();
 };
 
@@ -138,8 +168,19 @@ export const removeLockedDirective = (index: number): void => {
   app.lockedDirectives = app.lockedDirectives.filter((_, i) => i !== index);
   syncNarrativeDirective();
   updateLockedDirectiveNote();
-  app.state.log.push('Locked directive removed.');
+  app.state.log.push('Orders removed.');
   void prepareDirectivePlan();
+};
+
+/**
+ * Commit the posture change the interpreter prepared, once, as the quarter starts to advance. The turn flow sets
+ * `isAdvancing` and redraws before it resolves anything, so the rail calls this on that redraw.
+ */
+export const commitPreparedPosture = (): void => {
+  if (!app.isAdvancing || !rail.preparedPosture) return;
+  const prepared = rail.preparedPosture;
+  rail.preparedPosture = null;
+  setPosture(app.state, app.playerFactionId, prepared);
 };
 
 export const renderOrdersSection = (): void => {
@@ -179,6 +220,11 @@ export const setActiveOrderRow = (index: number) => {
 };
 
 export const focusDirective = (): void => {
+  // The composer lives on the Orders tab: bring the player there first.
+  if (rail.tab !== 'orders') {
+    rail.tab = 'orders';
+    hooks.renderCommandCenter();
+  }
   const input = commandCenterContainer?.querySelector<HTMLTextAreaElement>('.command-center__directive-input');
   input?.focus({ preventScroll: true });
   input?.setSelectionRange(input.value.length, input.value.length);

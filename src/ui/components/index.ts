@@ -109,19 +109,6 @@ export {
   type CompactActionsPanelCallbacks,
 } from './CompactActionsPanel.js';
 
-// Gamemaster Modal
-export {
-  renderGamemasterModal,
-  updateGamemasterModal,
-  showGamemasterModal,
-  hideGamemasterModal,
-  injectGamemasterModalStyles,
-  type ChatMessage,
-  type QuickActionType,
-  type GamemasterModalOptions,
-  type GamemasterModalUpdateOptions,
-} from './GamemasterModal.js';
-
 // Research board and decision prompt
 export { ResearchBoard, type ResearchBoardCallbacks } from './ResearchBoard.js';
 export { showResearchDecision, type ResearchDecisionOptions } from './ResearchDecision.js';
@@ -129,8 +116,6 @@ export { showResearchDecision, type ResearchDecisionOptions } from './ResearchDe
 // Expanded Command Center
 export {
   renderExpandedCommandCenter,
-  EXPANDED_COMMAND_CENTER_STYLES,
   type ExpandedCommandCenterOptions,
   type ExpandedCommandCenterCallbacks,
-  type StrategicSituation,
 } from './ExpandedCommandCenter.js';

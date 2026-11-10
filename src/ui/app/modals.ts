@@ -1,8 +1,6 @@
 import { type ActionReviewItem, ActionReviewModal } from '../components/ActionReviewModal.js';
 import { BranchId } from '../../core/types.js';
-import { EXPANDED_COMMAND_CENTER_STYLES } from '../components/ExpandedCommandCenter.js';
 import { EventModal } from '../components/EventModal.js';
-import { type ChatMessage as GMChatMessage, type QuickActionType as GMQuickActionType, hideGamemasterModal, showGamemasterModal, updateGamemasterModal } from '../components/GamemasterModal.js';
 import { TECH_TREE } from '../../data/techTree.js';
 import { ResearchBoard } from '../components/ResearchBoard.js';
 import { OPEN_RESEARCH_EVENT } from '../research/status.js';
@@ -10,8 +8,7 @@ import { autosave } from '../saveManager.js';
 import { computeGlobalSafety } from '../../core/stats.js';
 import { ensureCampaignState } from '../../core/campaign.js';
 import { chooseResearch } from '../../core/researchChoice.js';
-import { withRequestTimeout } from './asyncUi.js';
-import { app, gamemaster, hooks } from './appState.js';
+import { app, hooks } from './appState.js';
 
 /** Set the player's research goal from the tech tree; the quarterly turn funds the route to it. */
 export const handleResearchGoal = (techId: string): void => {
@@ -68,99 +65,6 @@ export const openActionReviewFlow = async (
   });
 };
 
-// Open the Gamemaster modal
-export const openGamemasterModal = (): void => {
-  if (app.gamemasterModalOverlay) return; // Already open
-
-  app.gamemasterModalOverlay = showGamemasterModal({
-    state: app.state,
-    chatHistory: app.gamemasterChatHistory as GMChatMessage[],
-    isLoading: app.gamemasterLoading,
-    factionId: app.playerFactionId,
-    onSendMessage: async (message: string) => {
-      // Add user message to history
-      app.gamemasterChatHistory.push({ role: 'user', content: message, timestamp: Date.now() });
-      app.gamemasterLoading = true;
-      updateGamemasterModalState();
-
-      try {
-        // Get response from gamemaster using askQuestion
-        const response = await withRequestTimeout(gamemaster.askQuestion(message, app.state, app.playerFactionId));
-        app.gamemasterChatHistory.push({ role: 'assistant', content: response, timestamp: Date.now() });
-      } catch (error) {
-        app.gamemasterChatHistory.push({
-          role: 'assistant',
-          content: '[AI Error] Analyst LLM request failed. Check proxy/model and retry.',
-          timestamp: Date.now(),
-        });
-      }
-
-      app.gamemasterLoading = false;
-      updateGamemasterModalState();
-    },
-    onQuickAction: async (action: GMQuickActionType) => {
-      app.gamemasterLoading = true;
-      updateGamemasterModalState();
-
-      try {
-        let response: string;
-        switch (action) {
-          case 'what-should-i-do':
-            app.gamemasterChatHistory.push({ role: 'user', content: 'What should I focus on this turn?', timestamp: Date.now() });
-            response = await withRequestTimeout(gamemaster.getStrategicAdvice(app.state, app.playerFactionId));
-            break;
-          case 'explain-safety':
-            app.gamemasterChatHistory.push({ role: 'user', content: 'Explain how safety works in this game.', timestamp: Date.now() });
-            response = await withRequestTimeout(gamemaster.explainMechanics('safety'));
-            break;
-          case 'explain-capability':
-            app.gamemasterChatHistory.push({ role: 'user', content: 'Explain how capability progression works.', timestamp: Date.now() });
-            response = await withRequestTimeout(gamemaster.explainMechanics('capability'));
-            break;
-          case 'get-summary':
-            app.gamemasterChatHistory.push({ role: 'user', content: 'Give me a summary of the current game state.', timestamp: Date.now() });
-            response = await withRequestTimeout(gamemaster.getGameSummary(app.state, app.playerFactionId));
-            break;
-          default:
-            response = 'I do not understand that request.';
-        }
-        app.gamemasterChatHistory.push({ role: 'assistant', content: response, timestamp: Date.now() });
-      } catch (error) {
-        app.gamemasterChatHistory.push({
-          role: 'assistant',
-          content: '[AI Error] Analyst LLM request failed. Check proxy/model and retry.',
-          timestamp: Date.now(),
-        });
-      }
-
-      app.gamemasterLoading = false;
-      updateGamemasterModalState();
-    },
-    onClose: () => {
-      closeGamemasterModal();
-    },
-  });
-};
-
-// Close the Gamemaster modal
-export const closeGamemasterModal = (): void => {
-  if (app.gamemasterModalOverlay) {
-    hideGamemasterModal(app.gamemasterModalOverlay);
-    app.gamemasterModalOverlay = null;
-  }
-};
-
-// Update the Gamemaster modal with current state
-export const updateGamemasterModalState = (): void => {
-  if (app.gamemasterModalOverlay) {
-    updateGamemasterModal(app.gamemasterModalOverlay, {
-      chatHistory: app.gamemasterChatHistory as GMChatMessage[],
-      isLoading: app.gamemasterLoading,
-      state: app.state,
-    });
-  }
-};
-
 // Open the research board (the full-screen replacement for the old tech tree)
 export const openTechTreeModal = (): void => {
   if (app.techTreeModalInstance?.isOpen()) return; // Already open
@@ -201,13 +105,10 @@ export const toggleTechTreeModal = (): void => {
 // Widgets and prompts ask for the board through this event.
 if (typeof window !== 'undefined') window.addEventListener(OPEN_RESEARCH_EVENT, () => openTechTreeModal());
 
-// Inject Command Center and Tech Tree Modal styles
-export const injectCommandCenterStyles = (): void => {
-  // Inject Expanded Command Center styles
-  if (!document.getElementById('expanded-command-center-styles')) {
-    const commandCenterStyle = document.createElement('style');
-    commandCenterStyle.id = 'expanded-command-center-styles';
-    commandCenterStyle.textContent = EXPANDED_COMMAND_CENTER_STYLES;
-    document.head.appendChild(commandCenterStyle);
-  }
+/**
+ * The analyst no longer has a pop-up: Talk shows it. The turn flow still calls this when the analyst summary or an
+ * event introduction arrives, so it refreshes the command rail (Brief streams the new text in).
+ */
+export const updateGamemasterModalState = (): void => {
+  hooks.renderCommandCenter?.();
 };
