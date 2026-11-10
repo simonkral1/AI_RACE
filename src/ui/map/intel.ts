@@ -17,6 +17,7 @@ import {
   ensureCampaignState,
 } from '../../core/campaign.js';
 import { getObservedFaction } from '../../core/intelligence.js';
+import { getObservedTrainingRun } from '../../core/trainingRuns.js';
 import { formatBand, getGeneration, getObservedLaunchRisk } from '../../core/risk.js';
 import {
   CONTESTED_REGIONS,
@@ -109,9 +110,9 @@ export const liveFacts = (state: GameState, playerId: string, factionId: string)
 
   let trainingRun: LiveFacts['trainingRun'] = null;
   if (faction.type === 'lab' && entry.trainingRun) {
-    // A rival's run is only on the map when the player holds fresh intel on that lab.
+    // A rival's run is only on the map when the player holds fresh intel on that lab, or it is a public AGI run.
     const report = campaign.intel[playerId]?.[factionId];
-    const visible = factionId === playerId || (!!report && report.expires >= state.turn);
+    const visible = factionId === playerId || (!!report && report.expires >= state.turn) || getObservedTrainingRun(state, playerId, factionId) !== null;
     if (visible) {
       const end = numberField(entry.trainingRun, ['endTurn', 'readyTurn', 'completeTurn', 'completesTurn']);
       trainingRun = { turnsLeft: end === null ? null : Math.max(0, end - state.turn) };

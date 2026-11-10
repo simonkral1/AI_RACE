@@ -288,6 +288,8 @@ export class ResearchBoard {
     else state.innerHTML = `${icon('lock')}${o.cost} RP`;
     top.append(state);
     station.append(top, span({ className: 'rb-station__name', text: o.name }));
+    // Training run (R4): what the run is doing, or exactly what it waits for.
+    if (o.runText) station.append(span({ className: 'rb-station__run', text: o.runText, attrs: { 'data-run': 'true' } }));
     station.addEventListener('click', () => this.activate(o));
     return station;
   }

@@ -71,15 +71,19 @@ describe('decideActionsHeuristic', () => {
       expect(choices[0].actionId).toBe('research_safety');
     });
 
-    it('does not sprint every quarter', () => {
+    it('does not sprint every quarter at moderate capital, and sprints with surplus capital', () => {
       const lab = state.factions['us_lab_a'];
-      lab.resources.capital = 60;
+      lab.resources.capital = 40;
       let sprints = 0;
       for (let turn = 1; turn <= 6; turn += 1) {
         state.turn = turn;
         sprints += decideActionsHeuristic(state, 'us_lab_a', deterministicRng).filter((c) => c.actionId.startsWith('research_')).length;
       }
       expect(sprints).toBeLessThanOrEqual(3);
+      // A lab with capital to spare beyond what its next run needs turns it into research (scarcity: capital must not pile up).
+      lab.resources.capital = 90;
+      state.turn = 4;
+      expect(decideActionsHeuristic(state, 'us_lab_a', deterministicRng).some((c) => c.actionId.startsWith('research_'))).toBe(true);
     });
 
     it('deploys products when capital is low', () => {

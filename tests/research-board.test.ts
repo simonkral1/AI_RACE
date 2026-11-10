@@ -195,3 +195,29 @@ describe('research board view model: government', () => {
     expect(m.tracks.capability.label).toBe('Programs');
   });
 });
+
+describe('training runs on the board (R4)', () => {
+  const stationOf = (m: ReturnType<typeof buildBoardModel>, id: string) => {
+    const item = m.road.find((r) => r.type === 'station' && r.station.option.id === id);
+    if (!item || item.type !== 'station') throw new Error(`no station ${id}`);
+    return item.station.option;
+  };
+
+  it('shows the run line on the milestone station and in the track status', () => {
+    const running: ProjectInfo = { betId: 'cap_foundation_model', cost: 20, progress: 20, etaQuarters: 1, run: { phase: 'running', text: 'Training run: 2 quarters left, 25 compute locked' } };
+    const m = buildBoardModel(input({ projects: { capability: running, safety: null } }));
+    expect(stationOf(m, 'cap_foundation_model').runText).toBe('Training run: 2 quarters left, 25 compute locked');
+    expect(m.tracks.capability.project?.runText).toBe('Training run: 2 quarters left, 25 compute locked');
+
+    const waiting: ProjectInfo = { betId: 'cap_foundation_model', cost: 20, progress: 20, etaQuarters: null, run: { phase: 'waiting', text: 'Waiting for 55 free compute (you have 48)' } };
+    const w = buildBoardModel(input({ projects: { capability: waiting, safety: null } }));
+    expect(stationOf(w, 'cap_foundation_model').runText).toBe('Waiting for 55 free compute (you have 48)');
+  });
+
+  it('has no run line without a run', () => {
+    const m = buildBoardModel(input({ projects: { capability: project('cap_foundation_model', 20), safety: null } }));
+    expect(stationOf(m, 'cap_foundation_model').runText).toBeNull();
+    expect(m.tracks.capability.project?.runText).toBeNull();
+    expect(stationOf(buildBoardModel(input()), 'cap_foundation_model').runText).toBeNull();
+  });
+});

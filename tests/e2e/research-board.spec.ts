@@ -69,6 +69,8 @@ test.describe('research board', () => {
     await commit(page, 'cap_foundation_model');
     await page.keyboard.press('Escape');
     await advanceQuarter(page);
+    // Premise changed (training runs): the Foundation model is a one-quarter training run, owned a quarter after it starts.
+    await advanceQuarter(page);
     await openBoard(page);
     await expect(page.locator('.rb [data-bet-id="cap_scale"]')).toHaveAttribute('data-state', 'available');
     await page.locator('.rb [data-bet-id="cap_scale"]').click();
@@ -87,6 +89,8 @@ test.describe('research board', () => {
     await openBoard(page);
     await commit(page, 'cap_foundation_model');
     await page.keyboard.press('Escape');
+    await advanceQuarter(page);
+    // Premise changed (training runs): the Foundation model is a one-quarter training run, owned a quarter after it starts.
     await advanceQuarter(page);
     await openBoard(page);
     await commit(page, 'ops_efficient_inference');

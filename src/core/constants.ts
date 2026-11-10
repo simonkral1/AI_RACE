@@ -16,7 +16,7 @@ export const STARTING_RESEARCH_POINTS = 18;
 export const OPENNESS_MULTIPLIERS = {
   open: {
     research: 0.9,
-    trustDelta: 2,
+    trustDelta: 1, // was 2: every open action no longer adds two trust
     globalSafetyDelta: 1,
     safetyDelta: 0, // BALANCE.risk.faucets.openActionAssurance: open actions give no assurance
     capabilityDelta: 0,
@@ -208,6 +208,50 @@ export const BALANCE = {
       productsFloor: 10,
       richCapital: 70,
     },
+  },
+  /** R4: quarterly capital arithmetic (package E3). Resources must not saturate: the lab that does not manage capital runs short. */
+  economy: {
+    labBaseIncome: 5.5,
+    labTrustIncome: 0.02,
+    /** Capital per operating product before market access and perks. */
+    productIncome: 2.2,
+    govBaseIncome: 6,
+    govInfluenceIncome: 0.025,
+    /** Compute upkeep = compute ^ exponent * coefficient (superlinear). */
+    computeUpkeepExponent: 1.25,
+    computeUpkeepCoefficient: 0.026,
+    cybersecurityUpkeep: 0.03,
+    productUpkeep: 1.0,
+    hardPowerUpkeep: 0.025,
+    /**
+     * Resource drift. Above its anchor, trust and influence erode each quarter by this share of the excess
+     * (scrutiny, rivals and lapsing goodwill), so they have to be earned again instead of piling up to 100.
+     */
+    trustAnchor: 45,
+    trustDrift: 0.15,
+    influenceAnchor: 30,
+    influenceDrift: 0.06,
+    /** Cybersecurity erodes above this level (attackers adapt) by `cyberDrift` of the excess each quarter. */
+    cyberAnchor: 70,
+    cyberDrift: 0.08,
+    /** Scripted labs sprint research every quarter once capital passes this (plus the capital a run needs). */
+    aiSurplusCapital: 55,
+  },
+  /** R4: training runs (package E3). A lab milestone completes through a run, not an instant purchase. */
+  runs: {
+    /** Per lab milestone: free compute needed to start, capital paid at the start, quarters, compute locked while it runs. */
+    milestones: {
+      cap_foundation_model: { threshold: 40, capital: 6, duration: 1, locked: 15 },
+      cap_reliable_agent: { threshold: 55, capital: 12, duration: 2, locked: 25 },
+      cap_ai_researcher: { threshold: 70, capital: 20, duration: 2, locked: 35 },
+      cap_agi_breakthrough: { threshold: 85, capital: 30, duration: 3, locked: 45 },
+    } as Record<string, { threshold: number; capital: number; duration: number; locked: number }>,
+    /** No run needs more free compute than this: compute is capped at 100, and Scale's +15 on the final run's 85 would otherwise ask for all of it. */
+    maxThreshold: 95,
+    /** An AGI-generation run becomes public this many quarters after it starts (Staged release: `windowPublicEarlyQuarters` earlier). */
+    publicAfterQuarters: 1,
+    /** Scripted AI: spare compute above a run's threshold that a lab keeps free before it adds products or leases that would eat into it. */
+    aiComputeMargin: 5,
   },
   /** R6: governments (package E4). */
   government: {

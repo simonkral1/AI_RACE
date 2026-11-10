@@ -6,7 +6,7 @@
  * next turn, the way the decision pipeline validates prepared moves).
  */
 import { ACTIONS } from '../data/actions.js';
-import { decideActionsHeuristic } from '../ai/decideActions.js';
+import { decideActionsHeuristic, runNeeds } from '../ai/decideActions.js';
 import { choosePosture } from '../ai/posturePolicy.js';
 import { chooseAiResearch } from '../ai/researchPolicy.js';
 import { ACTION_POINTS_PER_TURN } from '../core/constants.js';
@@ -177,10 +177,13 @@ export const rush: Policy = (state, factionId, rng) => {
     if (canDeployNow(state, faction)) plan.add(act('deploy_agi'));
     if (campaign.safety.stage === 'crisis') plan.add(act('contain_incident'));
     plan.addFirst(act('research_capabilities'));
+    // Training runs (R4): grow compute toward the next run's threshold, and keep the capital a nearly funded run needs.
+    const { computeWanted, reserve } = runNeeds(state, faction);
+    const needCompute = faction.resources.compute < computeWanted;
     plan.addFirst(
-      faction.resources.capital >= 20 && faction.resources.compute < 70 && act('build_compute'),
+      needCompute && faction.resources.capital - reserve >= 20 && act('build_compute'),
       faction.resources.capital < 20 && act('deploy_products'),
-      faction.resources.compute < 70 && act('hardware_partnership'),
+      needCompute && faction.resources.capital - reserve >= 4 && act('hardware_partnership'),
     );
     return { actions: plan.fill(act('research_capabilities'), act('policy')), posture };
   }
@@ -235,10 +238,14 @@ export const balanced: Policy = (state, factionId, rng) => {
       (launchIsNear(faction) && !launchLooksSafe(state, faction, 0.12));
     plan.addFirst(needSafety ? act('research_safety') : act('research_capabilities'));
     // Economy: revenue when capital is low, compute when scarce, otherwise publish or lobby.
+    // Training runs (R4): compute is built toward the next run's threshold, and its capital is kept back.
+    const { computeWanted, reserve } = runNeeds(state, faction);
+    const needCompute = faction.resources.compute < computeWanted;
+    const spendable = faction.resources.capital - reserve;
     plan.addFirst(
       faction.resources.capital < 30 && campaign.products < 3 && act('deploy_products'),
-      faction.resources.compute < 55 && faction.resources.capital >= 20 && act('build_compute'),
-      faction.resources.compute < 70 && faction.resources.capital >= 12 && act('hardware_partnership'),
+      needCompute && spendable >= 20 && act('build_compute'),
+      needCompute && spendable >= 12 && act('hardware_partnership'),
       faction.opsec < 45 && act('defensive_measures'),
       faction.safetyScore < 80 && act('publish_research'),
       faction.resources.trust < 60 && act('policy'),
