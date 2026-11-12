@@ -24,6 +24,7 @@ import { bindGearMenu, handleKeyboardShortcuts } from './shortcuts.js';
 import { initTheme, installDebugHooks } from './debugHooks.js';
 import { bindCommandCenterAdvance } from './render.js';
 import { initAudioWiring } from '../audio/wiring.js';
+import { initMusic } from '../audio/musicBoot.js';
 
 export const reset = (): void => {
   app.seed += 7;
@@ -340,6 +341,7 @@ export const bootApp = (): void => {
   initTheme();
   bindGearMenu();
   initAudioWiring();
+  initMusic();
   installTutorialReplay();
   initEventModal();
   bindPlayerFactionHandler();
