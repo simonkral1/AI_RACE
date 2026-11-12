@@ -11,6 +11,9 @@ import { getActionIssue, labsWithOpenWindow } from '../core/actionRules.js';
 import { getEconomyForecast, getResearchForecast } from '../core/forecast.js';
 import { getObservedFaction, getPublicGeneration, observedCapability } from '../core/intelligence.js';
 import { getPostureHeadroom } from '../core/posture.js';
+import { REGION_ACTIONS, REGION_ASSET_IDS, getRegionEffects, regionActionCost, regionLabel } from '../core/regions.js';
+import { getFreeCompute } from '../core/compute.js';
+import { getNextRunPlan } from '../core/trainingRuns.js';
 import { bandMidpoint, formatBand, getGeneration, getObservedLaunchRisk } from '../core/risk.js';
 import type { ActionChoice, FactionState, GameState } from '../core/types.js';
 
@@ -26,6 +29,10 @@ export const TARGET_LAB_ONLY = new Set([
 ]);
 /** Deployment-window moves (R5): legal only while some lab has an open window. */
 export const WINDOW_MOVE_IDS = ['share_safety', 'injunction', 'sabotage'] as const;
+
+/** The two public region moves (R8). Their target is `targetRegionId`, never a faction. */
+export const REGION_MOVE_IDS = [...REGION_ACTIONS];
+export const isRegionMove = (actionId: string): boolean => REGION_ACTIONS.has(actionId);
 
 const round1 = (value: number): number => Math.round(value * 10) / 10;
 const pct = (value: number): string => `${Math.round(value * 100)}%`;
@@ -67,6 +74,85 @@ export const researchSection = (state: GameState, factionId: string) => {
       computeFree: round1(economy.computeFree),
       productIncomePerQuarter: round1(economy.productIncome),
     },
+  };
+};
+
+/**
+ * Training runs (R4). A lab milestone completes through a run: it needs free compute and capital to start, locks
+ * compute while it runs, and an AGI-generation run becomes public. Own run and next-run needs for a lab, plus
+ * every rival run this faction can know about (`getObservedFaction(...).trainingRun`). Governments get rivals only.
+ */
+export const trainingRunSection = (state: GameState, factionId: string) => {
+  const faction = state.factions[factionId];
+  const R = BALANCE.runs;
+  const rivals = Object.values(state.factions)
+    .filter((f) => f.type === 'lab' && f.id !== factionId)
+    .map((f) => {
+      const run = getObservedFaction(state, factionId, f.id).trainingRun;
+      return run ? { id: f.id, run: run.name ?? 'a milestone run', quartersLeft: run.quartersLeft, lockedCompute: run.lockedCompute, learnedFrom: run.source } : null;
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  const rules = {
+    howItWorks: `A lab milestone (foundation model, reliable agent, AI researcher, AGI breakthrough) completes through a training run once the capability pool covers its cost. A run starts when you have the free compute and the capital, locks compute while it runs (locked compute earns no research or product income) and finishes after ${Object.values(R.milestones).map((m) => m.duration).join('/')} quarters. An AGI-generation run becomes public ${R.publicAfterQuarters} quarter after it starts; other runs are seen only through inspection or espionage intel.`,
+    perMilestone: Object.entries(R.milestones).map(([id, m]) => ({ milestone: id, freeComputeNeeded: m.threshold, capital: m.capital, quarters: m.duration, computeLocked: m.locked })),
+  };
+  if (faction?.type !== 'lab') return { rules, rivalRuns: rivals };
+  const plan = getNextRunPlan(state, factionId);
+  const status = getResearchForecast(state, factionId).capability.run;
+  return {
+    rules,
+    yourRun: status ? { phase: status.phase, text: status.text } : null,
+    nextMilestone: plan
+      ? { id: plan.techId, poolCoversShare: pct(Math.min(1, plan.funded)), freeComputeNeeded: plan.requirements.threshold, capitalNeeded: plan.requirements.capital, quarters: plan.requirements.duration, computeLocked: plan.requirements.locked, isAgiRun: plan.requirements.final }
+      : null,
+    freeCompute: round1(getFreeCompute(state, factionId)),
+    capital: round1(faction.resources.capital),
+    rivalRuns: rivals,
+  };
+};
+
+/** Trust, influence and cybersecurity above their anchors erode every quarter: spend them or lose them. */
+export const erosionSection = (state: GameState, factionId: string) => {
+  const E = BALANCE.economy;
+  const r = state.factions[factionId]?.resources;
+  const pctOf = (v: number) => `${Math.round(v * 100)}%`;
+  return {
+    rule: `Each quarter trust above ${E.trustAnchor} loses ${pctOf(E.trustDrift)} of the excess, influence above ${E.influenceAnchor} loses ${pctOf(E.influenceDrift)}, cybersecurity above ${E.cyberAnchor} loses ${pctOf(E.cyberDrift)}. Hoarding them is wasted: spend them on moves.`,
+    yours: r ? { trust: round1(r.trust), influence: round1(r.influence), cybersecurity: round1(r.cybersecurity) } : null,
+  };
+};
+
+/**
+ * Contested regions (R8): where each stands toward you, what it does for you, and the region moves legal for this
+ * faction this quarter (court_region for anyone, pressure_region for governments only), each with its cost.
+ */
+export const regionSection = (state: GameState, factionId: string) => {
+  const faction = state.factions[factionId];
+  const fx = getRegionEffects(state, factionId);
+  const C = BALANCE.regions;
+  const legal: Array<{ actionId: string; targetRegionId: string; region: string; cost: string }> = [];
+  const blocked: Array<{ actionId: string; targetRegionId: string; reason: string }> = [];
+  for (const actionId of REGION_MOVE_IDS) {
+    if (actionId === 'pressure_region' && faction?.type !== 'government') continue;
+    for (const targetRegionId of REGION_ASSET_IDS) {
+      const issue = getActionIssue(state, factionId, { actionId, openness: 'open', targetRegionId }, state.turn + 1);
+      if (issue) { blocked.push({ actionId, targetRegionId, reason: issue }); continue; }
+      const cost = Object.entries(regionActionCost(faction, actionId)).map(([k, d]) => `${-d!} ${k}`).join(', ');
+      legal.push({ actionId, targetRegionId, region: regionLabel(targetRegionId), cost });
+    }
+  }
+  return {
+    rules: {
+      alignment: 'Each region has an alignment from -100 (PRC bloc) to +100 (US bloc); "towardYou" is measured toward your own bloc. It drifts every quarter toward the bloc with more influence and trust, and away from a bloc whose faction has a public incident, exposure or detected espionage.',
+      court_region: `Any faction. Public. Moves a region ${C.court.shift} points (more with high trust) toward your bloc; costs ${C.court.cost} capital or influence; you cannot act on the same region again for ${C.court.cooldown} quarters.`,
+      pressure_region: `Governments only. Moves a region ${C.pressure.shift} points toward your bloc, raises tension with the other bloc's government by ${C.pressure.tension}; costs ${C.pressure.influenceCost} influence.`,
+      effects: 'Taiwan and the Netherlands scale every bloc\'s compute build and lease yield; Gulf compute leases cost less for the aligned bloc; the EU and India count as markets for the bloc they lean toward or for licensed labs.',
+      howToAct: 'An action with actionId court_region or pressure_region and "targetRegionId" set to a region asset id (never targetFactionId).',
+    },
+    effectsOnYou: { computeYield: round1(fx.computeYield), gulfLeaseDiscount: fx.gulfLeaseDiscount, marketAccess: fx.marketAccess },
+    regions: fx.regions.map((r) => ({ targetRegionId: r.assetId, name: r.label, alignment: round1(r.alignment), towardYou: round1(r.towardYou), lean: r.lean })),
+    legalRegionMoves: legal,
+    blockedRegionMoves: blocked,
   };
 };
 

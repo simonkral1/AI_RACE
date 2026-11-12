@@ -3,6 +3,7 @@ import http from 'node:http';
 import { describeTiers, priorityForEndpoint, resolveTier, tierForEndpoint, type EndpointFamily, type TierName } from './tiers.js';
 import { SessionPool, type AgentErrorKind, type AgentResult } from './warmSessions.js';
 import { buildGameRules } from './gameRules.js';
+import { DECIDE_SCHEMA } from './agentSchemas.js';
 
 /**
  * Agent Server — one persistent Claude agent per faction, plus the Gamemaster (GM) agent,
@@ -26,7 +27,7 @@ import { buildGameRules } from './gameRules.js';
  *
  * Faction endpoints (browser reaches them through the Vite proxy) answer { output, error? }:
  *   POST /api/agents/negotiate       { gameId, factionId, prompt } -> {to, intent, message}
- *   POST /api/agents/decide          { gameId, factionId, prompt } -> {actions: [...], posture?, research?: {capability?: betId, safety?: betId}}
+ *   POST /api/agents/decide          { gameId, factionId, prompt } -> {actions: [{actionId, openness, targetFactionId?, targetRegionId?}], posture?, research?: {capability?: betId, safety?: betId}, offers?: [{kind, targetFactionId}]}
  *   POST /api/agents/respond         { gameId, factionId, prompt } -> {accept, reply}
  *   POST /api/agents/comms           { gameId, factionId, prompt } -> {reply}
  *   POST /api/agents/launch-decision { gameId, factionId, prompt } -> {launch, reasoning}      (strategic)
@@ -221,47 +222,6 @@ const RESPOND_SCHEMA = {
   additionalProperties: false,
 } as const;
 
-const DECIDE_SCHEMA = {
-  type: 'object',
-  properties: {
-    actions: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          actionId: { type: 'string' },
-          openness: { type: 'string', enum: ['open', 'secret'] },
-          targetFactionId: { type: 'string' },
-        },
-        required: ['actionId', 'openness'],
-        additionalProperties: false,
-      },
-    },
-    posture: {
-      type: 'object',
-      description: 'Optional new compute posture: three integers summing to 100, at most 30 points moved from last quarter. Omit to keep the default plan.',
-      properties: {
-        capability: { type: 'number' },
-        safety: { type: 'number' },
-        products: { type: 'number' },
-      },
-      required: ['capability', 'safety', 'products'],
-      additionalProperties: false,
-    },
-    research: {
-      type: 'object',
-      description: 'Optional research choices: the id of the bet to start on an idle track, taken from researchChoices.choices. Omit a track to leave it idle this quarter. A fork choice closes its sibling options for the campaign and is public.',
-      properties: {
-        capability: { type: 'string' },
-        safety: { type: 'string' },
-      },
-      additionalProperties: false,
-    },
-  },
-  required: ['actions'],
-  additionalProperties: false,
-} as const;
-
 const COMMS_SCHEMA = {
   type: 'object',
   properties: {
@@ -342,7 +302,7 @@ const FACTION_KINDS: Record<FactionAgentKind, { schema: Record<string, unknown>;
   },
   decide: {
     schema: DECIDE_SCHEMA as unknown as Record<string, unknown>,
-    taskLine: 'ACTION PHASE — choose your actions for this quarter (respect maxActions and target requirements) and, optionally, your compute posture and the research you start on each idle track (the bets listed under researchChoices.choices). Launching is decided separately, never here.',
+    taskLine: 'ACTION PHASE — choose your actions for this quarter (respect maxActions and target requirements) and, optionally, your compute posture, the research you start on each idle track (the bets listed under researchChoices.choices) and agreement offers (offers.legalOffers). Region moves (court_region, pressure_region) name their region in targetRegionId. Milestones are training runs, so plan free compute and capital. Launching is decided separately, never here.',
   },
   comms: {
     schema: COMMS_SCHEMA as unknown as Record<string, unknown>,
