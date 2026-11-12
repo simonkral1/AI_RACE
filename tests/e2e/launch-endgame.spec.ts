@@ -181,16 +181,19 @@ test.describe('launch beat and endgame', () => {
 test.describe('event modal', () => {
   test('shows a category band, a location, and each choice in words; the double-click guard holds', async ({ page }) => {
     await openCampaign(page);
-    await hook(page, (t) => { t.showEvent('taiwan_tension'); });
+    await hook(page, (t) => { t.showEvent('region_taiwan_strait'); });
     const modal = page.locator('#eventModal');
     await expect(modal).toBeVisible();
     await expect(modal).toHaveAttribute('data-category', 'geopolitical');
     await expect(modal.locator('.event-modal__label')).toContainText('Geopolitical event');
     await expect(modal.locator('.event-modal__location')).toContainText('Taiwan');
     const choices = modal.locator('.event-modal__choice');
-    await expect(choices).toHaveCount(4);
-    await expect(choices.first().locator('.event-modal__choice-consequence')).toContainText('You gain 12 compute. You lose 15 capital.');
-    await expect(choices.first().locator('.event-modal__effect')).toHaveCount(2);
+    await expect(choices).toHaveCount(3);
+    // The first choice costs influence and capital, moves Taiwan toward your bloc and costs every lab compute.
+    const consequence = choices.first().locator('.event-modal__choice-consequence');
+    await expect(consequence).toContainText('You lose 8 influence and 6 capital.');
+    await expect(consequence).toContainText('Taiwan moves 12 toward your bloc');
+    await expect(choices.first().locator('.event-modal__effect')).toHaveCount(4);
 
     // The first click disables every choice in the same tick, so a second click cannot resolve another one.
     const disabled = await page.evaluate(() => {
@@ -198,7 +201,7 @@ test.describe('event modal', () => {
       buttons[0].click();
       return buttons.map((b) => b.disabled);
     });
-    expect(disabled).toEqual([true, true, true, true]);
+    expect(disabled).toEqual([true, true, true]);
   });
 
   test('an event with no place has no location line', async ({ page }) => {

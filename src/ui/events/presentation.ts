@@ -43,7 +43,9 @@ const PLACES: Array<[RegExp, string]> = [
 ];
 
 /** The place or asset an event is tied to, or null for an event that is about no particular place. */
-export const eventLocation = (event: Pick<EventDefinition, 'title' | 'description'>): string | null => {
+export const eventLocation = (event: Pick<EventDefinition, 'title' | 'description'> & { assetId?: string }): string | null => {
+  // Region events carry the asset they concern; everything else is inferred from the text.
+  if (event.assetId) return regionLabel(event.assetId);
   const text = `${event.title}. ${event.description}`;
   for (const [pattern, name] of PLACES) {
     if (pattern.test(text)) return name;
