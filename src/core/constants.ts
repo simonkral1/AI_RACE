@@ -324,4 +324,50 @@ export const BALANCE = {
     /** Scripted use: a government acts at most once every `governmentEvery` quarters; labs every `labEvery` quarters times the number of labs in their bloc (so blocs get equal numbers of moves). */
     ai: { fromTurn: 3, governmentEvery: 4, labEvery: 4, labMinCapital: 45, pressureMinInfluence: 45, minAlignment: -60, maxAlignment: 45, targetAlignment: 20, secondChoice: 0.35 },
   },
+  /**
+   * Gamemaster rulings (package GM1, Plans/OVERHAUL_V2.md section 15). The gamemaster chooses what happens and how
+   * big it is; these numbers bound it. Anchors: the precedent moves (a lease is 12 compute, a build 12, a subsidy 6
+   * capital, an executive order -10 compute) must fit inside one effect, and two or three of them inside one quarter.
+   */
+  adjudication: {
+    /** Largest absolute change one effect may make. */
+    perEffect: {
+      resource: { compute: 12, capital: 15, trust: 10, influence: 10, cybersecurity: 8 } as Record<string, number>,
+      stat: { opsec: 8, safetyCulture: 6, hardPower: 5, publicOpinion: 10, exposure: 4 } as Record<string, number>,
+      assurance: 8,
+      /** Share of a track's quarterly output a research-pool effect may add or take. */
+      researchPoolShare: 0.4,
+      tension: 25,
+      bilateralTrust: 20,
+      region: 15,
+      globalSafety: 2,
+      delayLaunch: 2,
+      delayRun: 2,
+      projectScale: { min: 0.5, max: 1.5 },
+    },
+    /** Totals per faction per quarter, counted on the faction the effect lands on. Gains and losses are counted apart. */
+    perFactionQuarter: {
+      resourceGain: 30, resourceLoss: 36,
+      statGain: 16, statLoss: 20,
+      assuranceGain: 8, assuranceLoss: 8,
+      /** Sum of absolute shares across both tracks. */
+      researchPoolShare: 0.4,
+      projects: 2,
+      agreements: 2,
+      delays: 2,
+      followUps: 3,
+    },
+    /** Totals for effects that belong to no one faction, per quarter. */
+    world: { tension: 50, bilateralTrust: 40, region: 30, globalSafety: 2 },
+    /** Structure limits so a ruling stays readable. */
+    limits: {
+      effectsPerRuling: 12, checksPerRuling: 4, effectsPerBranch: 6, worldEffects: 8,
+      openSituations: 6, situationEffects: 4, situationScale: 0.5, followUpQuarters: 8,
+      narrativeChars: 1200, noteChars: 400, intentChars: 800, titleChars: 80,
+    },
+    /** Quarters of ruling records kept in the save. */
+    logQuarters: 6,
+    /** Closed situations stay in the save this many quarters. */
+    closedSituationQuarters: 8,
+  },
 };

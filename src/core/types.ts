@@ -193,6 +193,8 @@ export interface GameState {
   campaign?: import('./campaign.js').CampaignState;
   eventState?: import('./campaignEvents.js').EventCampaignState;
   actionResults?: Array<{ factionId: string; actionId: string; executed: boolean; reason?: string; deltas: Record<string, number> }>;
+  /** GM1: the last few quarters of gamemaster rulings, with intents, odds and rolls (src/core/adjudication). */
+  rulings?: import('./adjudication/types.js').RulingLog;
   gameOver: boolean;
   winnerId?: string;
   /** A government that shares the win (governed transition, R6). */
