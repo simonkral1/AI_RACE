@@ -263,7 +263,7 @@ describe('research bets: aggregatePerks', () => {
 
   it('Agents + Closed loop + Interpretability II', () => {
     const p = aggregatePerks(['cap_agents', 'cap_closed_loop', 'safe_interp_1', 'safe_interp_2']);
-    expect(p.researchMult).toBeCloseTo(1.68, 9);
+    expect(p.researchMult).toBeCloseTo(1.1 * 1.22, 9);
     expect(p.productIncomePerProduct).toBe(1);
     expect(p.safetyDeficitDelta).toBe(8);
     expect(p.incidentChanceMult).toBeCloseTo(1.2, 9);
@@ -285,7 +285,8 @@ describe('research bets: aggregatePerks', () => {
     expect(p.assuranceDecayDelta).toBeCloseTo(-0.1, 9);
     expect(p.bandHalfWidthDelta).toBeCloseTo(-0.03 - 0.04 - 0.15, 9);
     expect(p.finalRunAssurance).toBe(10);
-    expect(p.finalRunDurationDelta).toBe(1);
+    expect(p.finalRunDurationDelta).toBe(0);
+    expect(p.finalRunCapitalMult).toBeCloseTo(1.5, 9);
     expect(p.revealsBandHalf).toBe(true);
   });
 
@@ -381,7 +382,7 @@ describe('research bets: describePerks', () => {
 
   it('describes non-neutral fields only', () => {
     const lines = describePerks(aggregatePerks(['cap_agents']));
-    expect(lines).toContain('Research output +20%');
+    expect(lines).toContain('Research output +10%');
     expect(lines).toContain('Capital per product +1');
     expect(lines).toContain('Safety deficit +8');
     expect(lines).toContain('Incident chance +20%');

@@ -193,7 +193,8 @@ describe('full campaigns through different fork combinations', () => {
     expect(getResearchMilestone(lab).index).toBe(4);
     const perks = aggregatePerks(lab.unlockedTechs);
     expect(perks.researchMult).toBeCloseTo(1.12 * 1.15);
-    expect(perks.finalRunDurationDelta).toBe(1);
+    expect(perks.finalRunDurationDelta).toBe(0);
+    expect(perks.finalRunCapitalMult).toBeCloseTo(1.5);
     expect(['cap_scale', 'cap_agents', 'cap_closed_loop', 'cap_open_collaboration', 'cap_crash_program', 'cap_staged_release'].some((id) => lab.unlockedTechs.has(id))).toBe(false);
     expect(getPublicResearch(state, lab.id).map((c) => c.betId)).toEqual(['cap_reasoning', 'cap_supervised_automation', 'cap_verified_build']);
     // Every milestone was a generation: assurance decayed at each, and the bet-line decay deltas applied.
@@ -206,8 +207,8 @@ describe('full campaigns through different fork combinations', () => {
     drive(state, lab.id, ['cap_foundation_model', 'cap_agents', 'cap_reliable_agent', 'cap_closed_loop', 'cap_ai_researcher', 'cap_crash_program', 'cap_agi_breakthrough']);
     expect(lab.canDeployAgi).toBe(true);
     const perks = aggregatePerks(lab.unlockedTechs);
-    expect(perks.researchMult).toBeCloseTo(1.2 * 1.4);
-    expect(perks.launchRiskDelta).toBeCloseTo(0.06);
+    expect(perks.researchMult).toBeCloseTo(1.1 * 1.22);
+    expect(perks.launchRiskDelta).toBeCloseTo(0.16);
     expect(perks.assuranceDecayDelta).toBeCloseTo(0.1);
     expect(MILESTONES.every((id) => lab.unlockedTechs.has(id))).toBe(true);
   });

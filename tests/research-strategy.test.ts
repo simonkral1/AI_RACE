@@ -49,7 +49,7 @@ describe('strategic research', () => {
     lab.unlockedTechs.add('safe_align_1');
     lab.unlockedTechs.add('cap_scale_that_does_not_exist'); // inert history from an old save
     const perks = getResearchPerks(lab);
-    expect(perks.researchMult).toBeCloseTo(1.2);
+    expect(perks.researchMult).toBeCloseTo(1.1);
     expect(perks.productIncomePerProduct).toBe(1);
     expect(perks.bandHalfWidthDelta).toBeCloseTo(-0.05);
     expect(perks.assuranceDecayDelta).toBeCloseTo(-0.07);

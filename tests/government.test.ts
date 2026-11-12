@@ -171,6 +171,7 @@ describe('governed transition', () => {
     narrowBand(s);
     s.globalSafety = 100;
     if (withLicense) sign(s);
+    s.factions.us_gov.unlockedTechs.add('gov_model_eval_authority');
     openLaunchWindow(s, 'us_lab_a');
     return s;
   };
@@ -188,6 +189,14 @@ describe('governed transition', () => {
 
   it('needs the license', () => {
     const s = ready(100, false);
+    resolveTurn(s, LAUNCH, () => 0.99);
+    expect(s.victoryType).toBe('safe_agi');
+    expect(s.coWinnerId).toBeUndefined();
+  });
+
+  it('needs a government that can test models (Model evaluation authority): a passive government shares nothing', () => {
+    const s = ready();
+    s.factions.us_gov.unlockedTechs.delete('gov_model_eval_authority');
     resolveTurn(s, LAUNCH, () => 0.99);
     expect(s.victoryType).toBe('safe_agi');
     expect(s.coWinnerId).toBeUndefined();

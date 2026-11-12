@@ -265,9 +265,9 @@ export const RESEARCH_BETS: ResearchBet[] = [
   cap({
     id: 'cap_agents', name: 'Agents', cost: 60, kind: 'fork', fork: FORK_BUILD, forkLabel: 'How you build',
     prereqs: ['cap_foundation_model'],
-    summary: 'Research output rises 20%, and each product earns 1 more capital.',
+    summary: 'Research output rises 10%, and each product earns 1 more capital.',
     tradeoff: 'Your safety deficit grows by 8 and incidents become 20% more likely.',
-    perks: { researchMult: 1.2, productIncomePerProduct: 1, safetyDeficitDelta: 8, incidentChanceMult: 1.2 },
+    perks: { researchMult: 1.1, productIncomePerProduct: 1, safetyDeficitDelta: 8, incidentChanceMult: 1.2 },
   }),
   cap({
     id: 'cap_reasoning', name: 'Reasoning', cost: 60, kind: 'fork', fork: FORK_BUILD, forkLabel: 'How you build',
@@ -285,9 +285,9 @@ export const RESEARCH_BETS: ResearchBet[] = [
   cap({
     id: 'cap_closed_loop', name: 'Closed loop', cost: 160, kind: 'fork', fork: FORK_AUTOMATE, forkLabel: 'How you automate',
     prereqs: ['cap_reliable_agent'],
-    summary: 'Research output rises 40% as your models do more of the research themselves.',
+    summary: 'Research output rises 22% as your models do more of the research themselves.',
     tradeoff: 'Assurance decays 10 points more at each new generation, and your risk band is 0.04 wider.',
-    perks: { researchMult: 1.4, assuranceDecayDelta: 0.1, bandHalfWidthDelta: 0.04 },
+    perks: { researchMult: 1.22, assuranceDecayDelta: 0.1, bandHalfWidthDelta: 0.04 },
   }),
   cap({
     id: 'cap_supervised_automation', name: 'Supervised automation', cost: 160, kind: 'fork', fork: FORK_AUTOMATE, forkLabel: 'How you automate',
@@ -314,15 +314,15 @@ export const RESEARCH_BETS: ResearchBet[] = [
     id: 'cap_crash_program', name: 'Crash program', cost: 240, kind: 'fork', fork: FORK_FINISH, forkLabel: 'How you finish',
     prereqs: ['cap_ai_researcher'],
     summary: 'The final training run takes one quarter less and needs 10 less compute.',
-    tradeoff: 'Launch risk rises by 0.06.',
-    perks: { finalRunDurationDelta: -1, finalRunThresholdDelta: -10, launchRiskDelta: 0.06 },
+    tradeoff: 'Launch risk rises by 0.16.',
+    perks: { finalRunDurationDelta: -1, finalRunThresholdDelta: -10, launchRiskDelta: 0.16 },
   }),
   cap({
     id: 'cap_verified_build', name: 'Verified build', cost: 240, kind: 'fork', fork: FORK_FINISH, forkLabel: 'How you finish',
     prereqs: ['cap_ai_researcher'],
     summary: 'You gain 10 assurance when the final run completes, and your risk band is 0.04 narrower.',
-    tradeoff: 'The final training run takes one quarter longer.',
-    perks: { finalRunAssurance: 10, bandHalfWidthDelta: -0.04, finalRunDurationDelta: 1 },
+    tradeoff: 'The final training run costs 50% more capital.',
+    perks: { finalRunAssurance: 10, bandHalfWidthDelta: -0.04, finalRunCapitalMult: 1.5 },
   }),
   cap({
     id: 'cap_staged_release', name: 'Staged release', cost: 240, kind: 'fork', fork: FORK_FINISH, forkLabel: 'How you finish',

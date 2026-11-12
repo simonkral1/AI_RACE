@@ -112,8 +112,9 @@ function checkLabVictory(state: GameState, faction: FactionState, deploying: boo
 function checkGovernedTransition(state: GameState, faction: FactionState): VictoryResult {
   const license = activeLicense(state, faction.id);
   const midpoint = bandMidpoint(getLaunchRiskBand(state, faction.id));
-  if (license && midpoint <= BALANCE.government.license.governedMidpoint) {
-    const government = state.factions[license.proposerId];
+  const government = license ? state.factions[license.proposerId] : undefined;
+  // The government must be able to test the model (Model evaluation authority); a licence it never had the means to check shares nothing.
+  if (license && government && government.unlockedTechs.has('gov_model_eval_authority') && midpoint <= BALANCE.government.license.governedMidpoint) {
     return { victory: true, type: 'governed_transition', winnerId: faction.id, coWinnerId: government.id, message: `${faction.name}'s licensed AGI launch held at a risk band midpoint of ${Math.round(midpoint * 100)}%. ${faction.name} and ${government.name} share the win: a governed transition.`, details: { midpoint, governmentId: government.id } };
   }
   return { victory: false, message: 'Governed transition conditions not met' };

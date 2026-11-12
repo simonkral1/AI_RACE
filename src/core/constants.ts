@@ -109,9 +109,9 @@ export const BALANCE = {
     },
     /** AI launch policy: tolerance applies to the band value each persona uses. */
     policy: {
-      openBrain: { tolerance: 0.06, uses: 'high' as 'high' | 'midpoint' },
-      nexus: { tolerance: 0.20, uses: 'midpoint' as 'high' | 'midpoint' },
-      deepcent: { tolerance: 0.12, uses: 'midpoint' as 'high' | 'midpoint' },
+      openBrain: { tolerance: 0.12, uses: 'midpoint' as 'high' | 'midpoint' },
+      nexus: { tolerance: 0.22, uses: 'midpoint' as 'high' | 'midpoint' },
+      deepcent: { tolerance: 0.22, uses: 'midpoint' as 'high' | 'midpoint' },
       rivalWindowBonus: 0.10,
     },
     /** R5: deployment-window moves. */
@@ -158,8 +158,8 @@ export const BALANCE = {
   posture: {
     /** Starting posture per faction: capability / safety / products. */
     defaults: {
-      us_lab_a: { capability: 50, safety: 35, products: 15 },
-      us_lab_b: { capability: 60, safety: 15, products: 25 },
+      us_lab_a: { capability: 55, safety: 30, products: 15 },
+      us_lab_b: { capability: 55, safety: 20, products: 25 },
       cn_lab: { capability: 65, safety: 20, products: 15 },
       us_gov: { capability: 20, safety: 45, products: 35 },
       cn_gov: { capability: 40, safety: 25, products: 35 },
@@ -184,7 +184,7 @@ export const BALANCE = {
     },
     /** Validation (labs): V = safetyOutput * perOutput * (1 - assurance / 100) / (1 + generationDrag * generation). */
     validation: {
-      perOutput: 0.6,
+      perOutput: 0.35,
       generationDrag: 0.4,
     },
     /** research_capabilities / research_safety: pay capital, add a share of that track's quarterly output. */
@@ -211,10 +211,10 @@ export const BALANCE = {
   },
   /** R4: quarterly capital arithmetic (package E3). Resources must not saturate: the lab that does not manage capital runs short. */
   economy: {
-    labBaseIncome: 5.5,
+    labBaseIncome: 7.5,
     labTrustIncome: 0.02,
     /** Capital per operating product before market access and perks. */
-    productIncome: 2.2,
+    productIncome: 1.8,
     govBaseIncome: 6,
     govInfluenceIncome: 0.025,
     /** Compute upkeep = compute ^ exponent * coefficient (superlinear). */

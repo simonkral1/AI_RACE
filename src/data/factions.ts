@@ -26,9 +26,9 @@ export const FACTION_TEMPLATES: FactionTemplate[] = [
     name: 'OpenBrain',  // AI 2027-inspired: leading US AI lab
     type: 'lab',
     resources: {
-      compute: 60,
+      compute: 68,
       cybersecurity: 58,
-      capital: 60,
+      capital: 68,
       influence: 40,
       trust: 60,
     },
@@ -52,9 +52,9 @@ export const FACTION_TEMPLATES: FactionTemplate[] = [
     name: 'Nexus Labs',  // AI 2027-inspired: aggressive US competitor
     type: 'lab',
     resources: {
-      compute: 80,
+      compute: 72,
       cybersecurity: 52,
-      capital: 80,
+      capital: 72,
       influence: 40,
       trust: 55,
     },
