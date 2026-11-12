@@ -1,6 +1,7 @@
 import { FactionState, GameState } from './types.js';
 import { ensureResearchState } from './research.js';
 import { ensureResearchGoals } from './tech.js';
+import { restoreRulings, serializeRulings } from './adjudication/log.js';
 
 /**
  * Serializable version of GameState (Sets and Maps converted to arrays)
@@ -28,6 +29,7 @@ export interface SerializedGameState {
   eventState?: GameState['eventState'];
   globalSafetyModifier?: number;
   victoryWatch?: GameState['victoryWatch'];
+  rulings?: GameState['rulings'];
   // Campaign session context (v2+)
   playerFactionId?: string;
   eventHistory?: string[];
@@ -85,6 +87,7 @@ export const serializeState = (
     eventState: state.eventState,
     globalSafetyModifier: state.globalSafetyModifier,
     victoryWatch: state.victoryWatch,
+    rulings: serializeRulings(state.rulings),
     // Session context
     playerFactionId: sessionContext?.playerFactionId,
     eventHistory: sessionContext?.eventHistory,
@@ -192,10 +195,11 @@ export const deserializeState = (json: SerializedGameState): GameState => {
     lossType: json.lossType,
     loserId: json.loserId,
     // Saves written before the government package lack its campaign fields.
-    campaign: json.campaign && { ...json.campaign, exportControls: json.campaign.exportControls ?? {}, mobilization: json.campaign.mobilization ?? null, injunctions: json.campaign.injunctions ?? [], controlStreak: json.campaign.controlStreak ?? {} },
+    campaign: json.campaign && { ...json.campaign, exportControls: json.campaign.exportControls ?? {}, mobilization: json.campaign.mobilization ?? null, injunctions: json.campaign.injunctions ?? [], controlStreak: json.campaign.controlStreak ?? {}, situations: json.campaign.situations ?? [] },
     eventState: json.eventState,
     globalSafetyModifier: json.globalSafetyModifier ?? 0,
     victoryWatch: json.victoryWatch,
+    rulings: restoreRulings(json.rulings),
   };
 };
 

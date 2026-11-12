@@ -8,6 +8,7 @@ import { getFreeCompute } from './compute.js';
 import { getProductYield } from './posture.js';
 import { bandMidpoint, getLaunchRiskBand } from './risk.js';
 import type { TrainingRun } from './trainingRuns.js';
+import type { Situation } from './adjudication/types.js';
 import { contestedMarketAccess, gulfLeaseDiscount, migrateRegions, newRegionState, regionComputeYield, type RegionState } from './regions.js';
 
 export type AgreementKind = 'compute_access' | 'joint_evaluation' | 'deployment_pause' | 'license';
@@ -99,6 +100,8 @@ export interface CampaignState {
   controlStreak: Record<string, number>;
   /** R8: contested-region bookkeeping (lean levels, public failures this quarter, move cooldowns, market gates). See regions.ts. */
   regions: RegionState;
+  /** GM1: ongoing situations opened by gamemaster rulings (src/core/adjudication/situations.ts). */
+  situations: Situation[];
 }
 
 export const AGREEMENT_LABELS: Record<AgreementKind, string> = {
@@ -152,13 +155,14 @@ export function stagedReleaseLive(state: GameState, factionId: string): boolean 
 }
 
 export function ensureCampaignState(state: GameState): CampaignState {
-  state.campaign ??= { factions: {}, agreements: [], intel: {}, bilateralTrust: {}, assets: ASSETS.map(a => ({ ...a })), exportControls: {}, mobilization: null, injunctions: [], controlStreak: {}, regions: newRegionState() };
+  state.campaign ??= { factions: {}, agreements: [], intel: {}, bilateralTrust: {}, assets: ASSETS.map(a => ({ ...a })), exportControls: {}, mobilization: null, injunctions: [], controlStreak: {}, regions: newRegionState(), situations: [] };
   const campaign = state.campaign;
   // Saves written before the government package lack these.
   campaign.exportControls ??= {};
   campaign.mobilization ??= null;
   campaign.injunctions ??= [];
   campaign.controlStreak ??= {};
+  campaign.situations ??= [];
   // Saves written before the contested regions lack their assets and bookkeeping.
   if (!campaign.regions) migrateRegions(campaign, ASSETS);
   for (const id of Object.keys(state.factions)) {

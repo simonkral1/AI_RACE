@@ -11,6 +11,7 @@ import { getActionIssue } from './actionRules.js';
 import { activateMobilization, announceDeployment, applyExportControls, breachLicenseOnLaunch, changeBilateralTrust, checkAgreementAction, enforcePostureDirectives, ensureCampaignState, exportControlYield, recordInjunction, recordIntelligence, runCampaignDiplomacy, type DiplomacyOptions, tickAgreements, tickEconomy, updateControlStreaks, updateInstitutionalCrisis, updateSafetyPressure, withdrawDeployment } from './campaign.js';
 import { REGION_ACTIONS, choiceRegionId, courtRegion, noteRegionShock, pressureRegion, regionComputeYield, tickRegions } from './regions.js';
 import { clamp } from './utils.js';
+import { runQuarterHook } from './adjudication/quarter.js';
 import { applyContainedFailure, bandMidpoint, describeLaunch, getObservedLaunchRisk, resolveLaunch, syncGeneration } from './risk.js';
 import { ActionChoice, ActionDefinition, ActionKind, BranchId, FactionState, GameState, Openness, ResearchTrack } from './types.js';
 import {
@@ -765,6 +766,9 @@ export const resolveTurn = (
       resolveAction(faction, choice, state, rng, deployAttempts, disclosures, effectBoost);
     }
   }
+
+  // Gamemaster rulings (src/core/adjudication): a quarter resolved by ruling applies it here, in place of action choices; situations tick once a quarter.
+  runQuarterHook(state, rng);
 
   applyResearchDisclosureSpillover(state, disclosures, state.log);
 
