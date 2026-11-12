@@ -8,18 +8,24 @@ import { AgentInvalidReplyError, AgentUnavailableError, getAgentStatus, recordAg
 import { setPosture } from '../core/posture.js';
 import { getObservedFaction } from '../core/intelligence.js';
 import { activeAgreements, ensureCampaignState } from '../core/campaign.js';
+import { choiceRegionId } from '../core/regions.js';
 import { getActionIssue, validateActionPlan } from '../core/actionRules.js';
 import {
   TARGET_LAB_ONLY,
   TARGET_REQUIRED,
   WINDOW_MOVE_IDS,
+  erosionSection,
   governmentSection,
+  isRegionMove,
+  regionSection,
+  trainingRunSection,
   ownRiskSection,
   postureSection,
   researchSection,
   rivalLabsSection,
   windowSection,
 } from './agentContext.js';
+import { offersSection, validateOffersReply, type AgreementOffer } from './agentOffers.js';
 import { buildLaunchPrompt, launchQuestion } from './launchPrompt.js';
 import { AgentStepFailure } from './agentRetry.js';
 import { applyResearchChoices, researchChoicesSection, validateResearchReply, type ResearchReply } from './researchChoices.js';
@@ -34,6 +40,8 @@ export type DecisionOutcome = {
   launch?: { launch: boolean; reasoning: string; failed?: boolean };
   /** Bets the agent chose to start on idle tracks (validated; applied with `applyDecisionOutcome`). A track it left out stays idle. */
   research?: ResearchReply;
+  /** Agreement offers the agent chose to make this quarter (validated like `proposeAgreement`). The turn flow proposes them and the targets' agents answer. */
+  offers?: AgreementOffer[];
 };
 
 export type DecisionContext = {
@@ -51,6 +59,18 @@ export type DecisionContext = {
 const getFactionStrategy = (factionId: string) => {
   const template = FACTION_TEMPLATES.find((item) => item.id === factionId);
   return template?.strategy;
+};
+
+/** The contested region a region move names (`targetRegionId`: an asset id or a region name). Undefined for any other action. */
+const regionTargetOf = (actionId: string, entry: { targetRegionId?: unknown; targetFactionId?: unknown }): string | undefined => {
+  if (!isRegionMove(actionId)) return undefined;
+  const probe: ActionChoice = {
+    actionId,
+    openness: 'open',
+    targetRegionId: typeof entry.targetRegionId === 'string' ? entry.targetRegionId : undefined,
+    targetFactionId: typeof entry.targetFactionId === 'string' ? entry.targetFactionId : undefined,
+  };
+  return choiceRegionId(probe) ?? undefined;
 };
 
 const formatNumber = (value: number): number => Math.round(value * 10) / 10;
@@ -93,7 +113,7 @@ export const buildDecisionPrompt = (
   const catalog = allowedActions.filter((action) => !(WINDOW_MOVE_IDS as readonly string[]).includes(action.id));
   const blocked: Array<{ id: string; reason: string }> = [];
   const available = catalog.filter((action) => {
-    if (TARGET_REQUIRED.has(action.id)) return true; // legality depends on the target you pick
+    if (TARGET_REQUIRED.has(action.id) || isRegionMove(action.id)) return true; // legality depends on the target you pick (regionSection lists the legal region moves)
     const issue = getActionIssue(state, factionId, { actionId: action.id, openness: 'open' }, state.turn + 1);
     if (issue) blocked.push({ id: action.id, reason: issue });
     return !issue;
@@ -102,12 +122,14 @@ export const buildDecisionPrompt = (
   const payload = {
     objective,
     outputFormat:
-      'Return JSON only: {"actions":[{"actionId":"...","openness":"open|secret","targetFactionId":"...?"}],"posture":{"capability":N,"safety":N,"products":N}?,"research":{"capability":"<betId>"?,"safety":"<betId>"?}?} with no extra text. "posture" and "research" are optional.',
+      'Return JSON only: {"actions":[{"actionId":"...","openness":"open|secret","targetFactionId":"...?","targetRegionId":"...?"}],"posture":{"capability":N,"safety":N,"products":N}?,"research":{"capability":"<betId>"?,"safety":"<betId>"?}?,"offers":[{"kind":"...","targetFactionId":"..."}]?} with no extra text. "posture", "research" and "offers" are optional. targetRegionId is only for court_region and pressure_region.',
     constraints: {
       maxActions: ACTION_POINTS_PER_TURN,
       targetRequiredFor: Array.from(TARGET_REQUIRED),
       targetMustBeLabFor: Array.from(TARGET_LAB_ONLY),
       launchRule: 'Do not choose deploy_agi here: announcing and launching AGI is decided in a separate question when you are able to.',
+      regionRule: 'court_region (any faction) and pressure_region (governments only) are public moves on a contested region: set "targetRegionId" to an asset id from regions.regions (never targetFactionId). Legal moves, costs and cooldowns are in regions.legalRegionMoves.',
+      offerRule: 'Optional "offers": agreement offers from offers.legalOffers. The target faction\'s own agent accepts or declines; do not assume acceptance.',
       windowMoveRule: 'share_safety, injunction and sabotage may only be chosen from deploymentWindow.legalWindowMoves; there are none when no window is open.',
       researchRule: 'Optional. For an idle track listed under researchChoices.idleTracks, name the bet id (from researchChoices.choices) to start on it. Leave a track out to keep it idle this quarter. A fork option closes its siblings for the campaign and is public.',
       postureRule: `Optional. Three integers that sum to 100. At most ${BALANCE.posture.inertia} points may move from ranLastQuarter; a larger change is cut back. Omit "posture" to keep defaultThisQuarter.`,
@@ -117,6 +139,7 @@ export const buildDecisionPrompt = (
       name: action.name,
       kind: action.kind,
       requiresTarget: TARGET_REQUIRED.has(action.id),
+      ...(isRegionMove(action.id) ? { requiresTargetRegionId: true } : {}),
       cost: action.baseResourceDelta,
       scoreEffects: action.scoreEffects,
       exposure: action.exposure,
@@ -141,6 +164,10 @@ export const buildDecisionPrompt = (
     },
     posture: postureSection(faction),
     research: researchSection(state, factionId),
+    trainingRuns: trainingRunSection(state, factionId),
+    erosion: erosionSection(state, factionId),
+    regions: regionSection(state, factionId),
+    offers: offersSection(state, factionId),
     ...(isLab
       ? { launchRisk: ownRiskSection(state, factionId), labs: rivalLabsSection(state, factionId) }
       : { governance: governmentSection(state, factionId) }),
@@ -149,6 +176,8 @@ export const buildDecisionPrompt = (
     ...researchChoicesSection(state, factionId),
     guidance: [
       `Choose 1-${ACTION_POINTS_PER_TURN} actions that best advance the objective, and adjust your compute posture only when the situation calls for it.`,
+      'Milestones are training runs: keep enough free compute and capital for the next run (trainingRuns.nextMilestone), and expect the AGI run to be visible to everyone.',
+      'Trust, influence and cybersecurity erode above their anchors (erosion): spend them, for example on court_region, instead of letting them decay.',
       'Research output is split by posture: safety share buys validation (assurance), capability share buys frontier steps. A new lab milestone cuts assurance, so plan safety share before you ship.',
       'If an action requires a target, choose a valid target from otherFactions.',
       'Secret actions increase exposure; high exposure can trigger detection penalties.',
@@ -158,7 +187,7 @@ export const buildDecisionPrompt = (
     activeAgreements: activeAgreements(state, factionId),
     playerCommsContext: context?.playerCommsContext ?? null,
     roleBoundary:
-      'You are the faction decision engine, not the Gamemaster. Produce action decisions, an optional posture and optional research choices only.',
+      'You are the faction decision engine, not the Gamemaster. Produce action decisions, an optional posture, optional research choices and optional agreement offers only.',
   };
 
   return `You are a strategy game AI.\n\n${JSON.stringify(payload)}`;
@@ -185,7 +214,7 @@ export const normalizeChoices = (
   const normalized: ActionChoice[] = [];
   for (const item of obj.actions) {
     if (!item || typeof item !== 'object') continue;
-    const choice = item as { actionId?: unknown; openness?: unknown; targetFactionId?: unknown };
+    const choice = item as { actionId?: unknown; openness?: unknown; targetFactionId?: unknown; targetRegionId?: unknown };
     const actionId = String(choice.actionId ?? '').trim();
     if (!allowedActions.has(actionId)) continue;
     const action = ACTIONS.find((candidate) => candidate.id === actionId);
@@ -195,6 +224,13 @@ export const normalizeChoices = (
     const openness = choice.openness === 'secret' ? 'secret' : 'open';
 
     let targetFactionId = typeof choice.targetFactionId === 'string' ? choice.targetFactionId.trim() : '';
+    if (isRegionMove(actionId)) {
+      // Region moves name a region, not a faction. An unnamed or unknown region is dropped.
+      const targetRegionId = regionTargetOf(actionId, choice);
+      if (!targetRegionId) continue;
+      normalized.push({ actionId, openness: 'open', targetRegionId });
+      continue;
+    }
     if (TARGET_REQUIRED.has(actionId)) {
       const target = targetFactionId ? state.factions[targetFactionId] : undefined;
       if (!target || target.id === factionId || (TARGET_LAB_ONLY.has(actionId) && target.type !== 'lab')) {
@@ -235,14 +271,14 @@ export const validateDecisionReply = (
 ): RepairValidation<ActionChoice[]> => {
   const list = raw && typeof raw === 'object' ? (raw as { actions?: unknown }).actions : undefined;
   if (!Array.isArray(list) || list.length === 0) {
-    return { ok: false, message: 'Reply must be {"actions":[{"actionId","openness","targetFactionId?"}]} with at least one action.' };
+    return { ok: false, message: 'Reply must be {"actions":[{"actionId","openness","targetFactionId?","targetRegionId?"}]} with at least one action.' };
   }
 
   const problems: string[] = [];
   const choices: ActionChoice[] = [];
   list.slice(0, ACTION_POINTS_PER_TURN).forEach((item, index) => {
     const entry = (item && typeof item === 'object' ? item : {}) as {
-      actionId?: unknown; openness?: unknown; targetFactionId?: unknown;
+      actionId?: unknown; openness?: unknown; targetFactionId?: unknown; targetRegionId?: unknown;
     };
     const actionId = String(entry.actionId ?? '').trim();
     const slot = `Action ${index + 1} (${actionId || 'missing actionId'})`;
@@ -257,6 +293,7 @@ export const validateDecisionReply = (
       actionId,
       openness: entry.openness === 'secret' ? 'secret' : 'open',
       targetFactionId: TARGET_REQUIRED.has(actionId) ? targetFactionId : undefined,
+      ...(isRegionMove(actionId) ? { targetRegionId: regionTargetOf(actionId, entry) ?? entry.targetRegionId as string | undefined } : {}),
     };
     const issue = getActionIssue(state, factionId, choice, state.turn + 1);
     if (issue) problems.push(`${slot}: ${issue}`);
@@ -352,6 +389,7 @@ export const decideActionsWithLlm = async (
   let lastRaw: { actions?: unknown } | null = null;
   let posture: Posture | null = null;
   let research: ResearchReply | null = null;
+  let offers: AgreementOffer[] = [];
   const repaired = await requestWithRepair(
     async (repairPrompt) => {
       lastRaw = await agentDecide(factionId, repairPrompt ?? prompt);
@@ -361,14 +399,16 @@ export const decideActionsWithLlm = async (
       const actions = validateDecisionReply(raw, allowedSet, factionId, state);
       const postureCheck = validatePostureReply(raw);
       const researchCheck = validateResearchReply(raw, state, factionId);
-      if (actions.ok && postureCheck.ok && researchCheck.ok) {
+      const offersCheck = validateOffersReply(raw, state, factionId);
+      if (actions.ok && postureCheck.ok && researchCheck.ok && offersCheck.ok) {
         posture = postureCheck.value;
         research = researchCheck.value;
+        offers = offersCheck.value;
         return actions;
       }
       return {
         ok: false,
-        message: [!actions.ok ? actions.message : '', !postureCheck.ok ? postureCheck.message : '', !researchCheck.ok ? researchCheck.message : ''].filter(Boolean).join('\n'),
+        message: [!actions.ok ? actions.message : '', !postureCheck.ok ? postureCheck.message : '', !researchCheck.ok ? researchCheck.message : '', !offersCheck.ok ? offersCheck.message : ''].filter(Boolean).join('\n'),
       };
     },
     { tier: 'operational', endpoint: 'agents/decide' },
@@ -383,9 +423,13 @@ export const decideActionsWithLlm = async (
     // Research that stayed invalid after repair is dropped: those tracks stay idle this quarter.
     const salvagedResearch = validateResearchReply(lastRaw, state, factionId);
     research = salvagedResearch.ok ? salvagedResearch.value : null;
+    // Offers that stayed illegal after repair are dropped: no offer is made rather than a wrong one.
+    const salvagedOffers = validateOffersReply(lastRaw, state, factionId);
+    offers = salvagedOffers.ok ? salvagedOffers.value : [];
   }
   if (posture && context?.outcome) context.outcome.posture = posture;
   if (research && context?.outcome) context.outcome.research = research;
+  if (offers.length && context?.outcome) context.outcome.offers = offers;
   if (!choices && context?.strict) {
     const status = getAgentStatus().operational;
     throw new AgentStepFailure(`${state.factions[factionId]?.name ?? factionId} did not deliver a usable decision (${status.lastFailureReason ?? 'no reply'}).`);

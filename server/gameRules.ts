@@ -14,6 +14,10 @@ export const buildGameRules = (): string => {
   const W = R.window;
   const G = BALANCE.government;
   const L = G.license;
+  const T = BALANCE.runs;
+  const E = BALANCE.economy;
+  const RG = BALANCE.regions;
+  const runRows = Object.values(T.milestones);
   return `
 You are playing AGI Race, a turn-based strategy game about the race to artificial general intelligence
 (2026-2033, one turn per quarter, ${MAX_TURN} turns). Factions: three AI labs (OpenBrain, Nexus Labs, DeepCent)
@@ -39,6 +43,27 @@ validation, which is driven by your safety share of compute, with diminishing re
 lab milestone you unlock (foundation model, reliable agent, AI researcher, AGI breakthrough) makes the new system
 less validated: assurance drops by about ${Math.round(R.decay.base * 100)}% at each milestone (less with safety transfer techs), so
 shipping capability costs you assurance you must earn back.
+
+TRAINING RUNS. A lab milestone is not bought outright: once the capability pool covers its cost it needs a training run.
+A run starts when you have enough free compute (compute not locked by a run) and the capital: ${runRows.map((m) => m.threshold).join('/')} free compute, ${runRows.map((m) => m.capital).join('/')} capital,
+${runRows.map((m) => m.duration).join('/')} quarters and ${runRows.map((m) => m.locked).join('/')} compute locked while it runs (foundation, agents, AI researcher, AGI). Locked compute produces no research or product income, so a run
+is a bet on a quarter or two of lean income. The milestone, and its assurance drop, arrive when the run completes. A run for
+the AGI breakthrough becomes public ${T.publicAfterQuarters} quarter after it starts; rivals learn of the other runs only through inspection or espionage intel. Your prompt
+shows your next milestone's needs (trainingRuns.nextMilestone) and any rival run you can see (trainingRuns.rivalRuns).
+
+EROSION. Trust above ${E.trustAnchor}, influence above ${E.influenceAnchor} and cybersecurity above ${E.cyberAnchor} erode every quarter by ${Math.round(E.trustDrift * 100)}%, ${Math.round(E.influenceDrift * 100)}% and ${Math.round(E.cyberDrift * 100)}% of the excess.
+Banked goodwill is wasted; spend it on moves. Compute upkeep grows faster than linearly with the compute you hold.
+
+CONTESTED REGIONS. Five places sit between the blocs: Taiwan's fabs, Dutch lithography, Gulf compute, the EU market and the
+Indian market. Each has an alignment from -100 (PRC bloc) to +100 (US bloc) that drifts every quarter toward the bloc with more
+influence and trust and away from a bloc whose faction has a public incident, exposure or detected espionage. Taiwan and the
+Netherlands scale every lab's compute build and lease yield (0.7x to 1.2x); aligned Gulf compute leases cost ${RG.effects.gulfLeaseDiscount} less per quarter;
+the EU and India count toward market access for the bloc they lean toward or for licensed labs. Two public moves act on a region and
+take "targetRegionId" (a region's asset id, never a faction): court_region (any faction; moves it ${RG.court.shift}+ points toward your bloc, costs ${RG.court.cost} capital
+or influence, ${RG.court.cooldown}-quarter cooldown per region) and pressure_region (governments only; ${RG.pressure.shift} points, costs ${RG.pressure.influenceCost} influence, +${RG.pressure.tension} tension with the other bloc's government).
+
+AGREEMENTS. Besides actions you may offer agreements in your reply ("offers": kind compute_access, joint_evaluation, deployment_pause
+or license, plus the target faction). The target's own agent accepts or declines; the terms are exactly as written in your prompt.
 
 LAUNCHING IS A GAMBLE. Once you hold the AGI breakthrough, the action deploy_agi announces a deployment window
 that opens two quarters later; the same action launches when the window has opened. Rivals may react during the

@@ -11,6 +11,7 @@ import { handleGamemasterMessage } from './gamemasterPanel.js';
 import { rail } from '../rail/railState.js';
 import { POSTURE_KEYS, setPosture } from '../../core/posture.js';
 import type { Posture } from '../../core/types.js';
+import type { AgreementOffer } from '../../ai/agentOffers.js';
 
 /** What the player reads when the interpreter fails: what happened and what to do, never a raw error marker. */
 export const INTERPRETER_FAILED = 'The interpreter did not return usable moves. Reword your orders or retry.';
@@ -93,7 +94,16 @@ export const resetPlayerOrdersForFaction = (): void => {
   updateLockedDirectiveNote();
 };
 
+/** Agreement offers the interpreter found in the player's orders; the turn flow proposes them as the quarter advances. */
+let preparedOffers: AgreementOffer[] = [];
+export const takePreparedOffers = (): AgreementOffer[] => {
+  const offers = preparedOffers;
+  preparedOffers = [];
+  return offers;
+};
+
 export const clearDirectiveQueue = (): void => {
+  preparedOffers = [];
   app.preparedDirective = '';
   app.directiveInterpretationPending = false;
   app.directiveInterpretationRequestKey += 1;
@@ -112,6 +122,7 @@ export const prepareDirectivePlan = async (): Promise<void> => {
   const requestKey = ++app.directiveInterpretationRequestKey;
   app.preparedDirective = '';
   rail.preparedPosture = null;
+  preparedOffers = [];
   if (!text) { app.directiveInterpretationPending = false; updateLockedDirectiveNote(); hooks.render(app.state); return; }
   app.directiveInterpretationPending = true;
   app.directiveInterpretationNote = 'Interpreting your orders...';
@@ -122,13 +133,14 @@ export const prepareDirectivePlan = async (): Promise<void> => {
     ));
     if (requestKey !== app.directiveInterpretationRequestKey) return;
     const posture = interpretation ? readPreparedPosture(interpretation) : null;
-    if (!interpretation || interpretation.source === 'error' || (!interpretation.orders.length && !posture)) {
+    if (!interpretation || interpretation.source === 'error' || (!interpretation.orders.length && !posture && !interpretation.offers?.length)) {
       app.directiveInterpretationSource = 'error';
       app.directiveInterpretationNote = friendlyInterpretNote(interpretation?.note);
     } else {
       app.playerOrders = normalizeOrders(interpretation.orders);
       app.preparedDirective = text;
       rail.preparedPosture = posture;
+      preparedOffers = interpretation.offers ?? [];
       app.directiveInterpretationSource = interpretation.source;
       app.directiveInterpretationNote = 'Your orders are prepared. Review the expected effects, or edit your wording before advancing.';
     }

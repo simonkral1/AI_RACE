@@ -8,7 +8,7 @@ import { advanceTrainingRuns } from './trainingRuns.js';
 import { getResearchPerks } from './researchStrategy.js';
 import { getBet } from './researchBets.js';
 import { getActionIssue } from './actionRules.js';
-import { activateMobilization, announceDeployment, applyExportControls, breachLicenseOnLaunch, changeBilateralTrust, checkAgreementAction, enforcePostureDirectives, ensureCampaignState, exportControlYield, recordInjunction, recordIntelligence, runCampaignDiplomacy, tickAgreements, tickEconomy, updateControlStreaks, updateInstitutionalCrisis, updateSafetyPressure, withdrawDeployment } from './campaign.js';
+import { activateMobilization, announceDeployment, applyExportControls, breachLicenseOnLaunch, changeBilateralTrust, checkAgreementAction, enforcePostureDirectives, ensureCampaignState, exportControlYield, recordInjunction, recordIntelligence, runCampaignDiplomacy, type DiplomacyOptions, tickAgreements, tickEconomy, updateControlStreaks, updateInstitutionalCrisis, updateSafetyPressure, withdrawDeployment } from './campaign.js';
 import { REGION_ACTIONS, choiceRegionId, courtRegion, noteRegionShock, pressureRegion, regionComputeYield, tickRegions } from './regions.js';
 import { clamp } from './utils.js';
 import { applyContainedFailure, bandMidpoint, describeLaunch, getObservedLaunchRisk, resolveLaunch, syncGeneration } from './risk.js';
@@ -700,6 +700,8 @@ export const resolveTurn = (
   choices: Record<string, ActionChoice[]>,
   rng: () => number,
   playerFactionId?: string,
+  /** Agents decided every AI offer and answer before this call: the scripted diplomacy stays off. Default scripted. */
+  diplomacy: DiplomacyOptions = {},
 ): void => {
   if (state.gameOver) return;
 
@@ -707,7 +709,7 @@ export const resolveTurn = (
   const deployAttempts: string[] = [];
   const disclosures: ResearchDisclosure[] = [];
   ensureCampaignState(state);
-  runCampaignDiplomacy(state, playerFactionId);
+  runCampaignDiplomacy(state, playerFactionId, diplomacy);
   advanceCalendar(state);
   state.log.push(`--- ${state.year} Q${state.quarter} ---`);
   enforcePostureDirectives(state);

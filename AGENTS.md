@@ -166,6 +166,29 @@ The browser reaches it through the Vite proxy (`/api/agents`, `/api/gm`).
     messages (`proactiveComms`) and decorative dialogue fallbacks are off in the player build.
   - Connection check: `boot.ensureAgentsReachable` calls `/api/agents/health` before a new or resumed campaign; if it
     fails the start screen says so and offers Retry. `warmAgents(gameId, factionIds)` starts only the AI factions.
+- **Training runs, regions and agent offers (G1c).** The decide prompt (`buildDecisionPrompt`) adds `trainingRuns`
+  (milestone needs, your run via `getResearchForecast(...).capability.run`, next milestone, rival runs through
+  `getObservedFaction(...).trainingRun`), `erosion` (trust, influence and cybersecurity anchors), `regions`
+  (`getRegionEffects`, plus `legalRegionMoves` checked with `getActionIssue`) and `offers` (`src/ai/agentOffers.ts`);
+  `server/gameRules.ts` states the same rules. The sections live in `agentContext.ts` and are shared with the order
+  interpreter. Final decide schema (`server/agentSchemas.ts`, `DECIDE_SCHEMA`):
+  `{ actions: [{ actionId, openness, targetFactionId?, targetRegionId? }], posture?, research?, offers?: [{ kind, targetFactionId }] }`.
+  - Region moves (`court_region` any faction, `pressure_region` governments) are not in the target-required set. They take
+    `targetRegionId` (asset id or region name, resolved by `choiceRegionId`) and are validated with the engine's
+    `getActionIssue`; `llmDecision` no longer drops them as "non-faction targets", and the catalogue lists them rather
+    than marking them blocked.
+  - Offers: the decide reply's `offers` are validated like `proposeAgreement` (`validateOffersReply`, one repair
+    round-trip, at most two per quarter). `turnFlow.advance()` proposes them (`runAgentOffers`) and the target's agent
+    answers through `offerConsent.requestAgreementConsent` inside `runAgentStep`; an offer to the player waits in Talk,
+    an unanswered one lapses. Offers in the player's own orders ("Offer X a deployment pause") come from the
+    interpreter's `offers` and take the same path. With agents on, `resolveTurn(..., { agentsDecide: true })` ->
+    `runCampaignDiplomacy(..., { agentsDecide: true })` skips scripted answers and scripted proposals (licences, the
+    three-quarterly government offers); stale offers still expire. The default is scripted, so the simulator and
+    `?no_llm=1` are unchanged.
+  - Interpreter (`interpretDirectiveActions`): reply `{ orders: [{ actionId, openness, targetFactionId?, targetRegionId? }],
+    posture?, offers? }`. The prompt teaches the launch-window, map-card and agreement sentences the interface writes
+    (`tests/ai/g1c-agents.test.ts` feeds those exact sentences through reply validation with a mocked reply). A region
+    move with no region in the reply takes the one named in the sentence.
 - `?no_llm=1` makes every agent client return `null` without touching the network. Use it in browser tests
   unless you are explicitly validating live agent behaviour. Mocked `/api/**` routes in `tests/e2e` work as before.
 

@@ -315,12 +315,16 @@ function offerLicenses(state: GameState, playerId?: string): void {
   }
 }
 
-export function runCampaignDiplomacy(state: GameState, playerId?: string): void {
+/** `agentsDecide`: agents make and answer every AI offer (before the quarter resolves), so the scripted proposals and answers below are off. Stale offers still expire. */
+export interface DiplomacyOptions { agentsDecide?: boolean }
+
+export function runCampaignDiplomacy(state: GameState, playerId?: string, options: DiplomacyOptions = {}): void {
   const campaign = ensureCampaignState(state);
   for (const offer of campaign.agreements.filter(a => a.status === 'offered')) {
     if (state.turn - offer.offeredTurn > 2) { offer.status = 'expired'; continue; }
-    if (offer.targetId !== playerId) respondToAgreement(state, offer.id, offer.targetId, shouldAcceptAgreement(state, offer));
+    if (!options.agentsDecide && offer.targetId !== playerId) respondToAgreement(state, offer.id, offer.targetId, shouldAcceptAgreement(state, offer));
   }
+  if (options.agentsDecide) return;
   offerLicenses(state, playerId);
   if (state.turn % 3 !== 0) return;
   for (const gov of Object.values(state.factions).filter(f => f.type === 'government' && f.id !== playerId)) {

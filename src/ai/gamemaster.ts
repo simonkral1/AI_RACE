@@ -26,8 +26,11 @@ import { isAgentLlmDisabled } from './agentStatus.js';
 import { requestWithRepair, type RepairValidation } from './agentRepair.js';
 import { validateActionPlan } from '../core/actionRules.js';
 import { BALANCE } from '../core/constants.js';
+import { AGREEMENT_LABELS } from '../core/campaign.js';
 import { clampPostureShift } from '../core/posture.js';
-import { TARGET_REQUIRED, ownRiskSection, postureSection, windowSection } from './agentContext.js';
+import { TARGET_REQUIRED, isRegionMove, ownRiskSection, postureSection, regionSection, trainingRunSection, windowSection } from './agentContext.js';
+import { offersSection, validateOffersReply, type AgreementOffer } from './agentOffers.js';
+import { choiceRegionId, regionLabel, resolveRegionId } from '../core/regions.js';
 import { validatePostureReply } from './llmDecision.js';
 import { getObservedFaction } from '../core/intelligence.js';
 
@@ -101,6 +104,11 @@ export type DirectiveActionInterpretation = {
    * shows it and applies it with `setPosture`, which cuts a move larger than the inertia limit back.
    */
   posture?: Posture;
+  /**
+   * Agreement offers the directive asks for ("Offer X a deployment pause"): they take no action slot. The turn flow
+   * proposes them at the start of the quarter and the target's agent answers.
+   */
+  offers?: AgreementOffer[];
   source: 'llm' | 'error';
   note: string;
 };
@@ -632,6 +640,8 @@ const inferDirectiveOpenness = (directive: string, actionId: string): 'open' | '
   return 'open';
 };
 
+const stringOrUndefined = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+
 const normalizeInterpretedOrders = (
   rawOrders: unknown[],
   directive: string,
@@ -663,7 +673,13 @@ const normalizeInterpretedOrders = (
       ?? candidate.targetName;
     const resolvedTarget = resolveTargetId(targetHint, targets) ?? directiveTargetId;
 
-    if (TARGET_REQUIRED_ACTIONS.has(actionId)) {
+    if (isRegionMove(actionId)) {
+      // Region moves name a region (asset id or name), taken from the reply or else from the sentence itself.
+      const regionId = choiceRegionId({ actionId, openness, targetRegionId: stringOrUndefined(candidate.targetRegionId), targetFactionId: stringOrUndefined(candidate.targetFactionId) ?? stringOrUndefined(candidate.target) })
+        ?? resolveRegionId(directive);
+      if (!regionId) continue;
+      normalized.push({ actionId, openness: 'open', targetRegionId: regionId });
+    } else if (TARGET_REQUIRED_ACTIONS.has(actionId)) {
       if (!resolvedTarget || resolvedTarget === factionId) continue;
       normalized.push({
         actionId,
@@ -696,9 +712,11 @@ const describeInterpretedOrders = (
     .map((order, index) => {
       const actionName = actionNames.get(order.actionId) ?? order.actionId;
       const opennessLabel = order.openness === 'secret' ? 'private' : 'open';
-      const targetLabel = order.targetFactionId
-        ? ` targeting ${targetNames.get(order.targetFactionId) ?? order.targetFactionId}`
-        : '';
+      const targetLabel = order.targetRegionId
+        ? ` targeting ${regionLabel(order.targetRegionId)}`
+        : order.targetFactionId
+          ? ` targeting ${targetNames.get(order.targetFactionId) ?? order.targetFactionId}`
+          : '';
       return `${index + 1}. ${actionName} (${opennessLabel})${targetLabel}`;
     })
     .join('  ');
@@ -923,6 +941,7 @@ Rules:
       id: action.id,
       name: action.name,
       requiresTarget: TARGET_REQUIRED_ACTIONS.has(action.id),
+      ...(isRegionMove(action.id) ? { requiresTargetRegionId: true } : {}),
     }));
     const focus = state.factions[factionId];
     // Rule-aware context: the compute posture the player may shift, and the deployment-window moves that are
@@ -930,6 +949,9 @@ Rules:
     const postureFacts = focus ? postureSection(focus) : null;
     const windowFacts = windowSection(state, factionId);
     const riskFacts = focus?.type === 'lab' ? ownRiskSection(state, factionId) : null;
+    const regionFacts = focus ? regionSection(state, factionId) : null;
+    const runFacts = focus ? trainingRunSection(state, factionId) : null;
+    const offerFacts = focus ? offersSection(state, factionId) : null;
 
     const prompt = `Game snapshot:
 ${stateJson}
@@ -950,17 +972,28 @@ ${riskFacts ? `
 Your launch situation (the risk is only ever a band, never a single number):
 ${JSON.stringify(riskFacts, null, 2)}
 ` : ''}
+Contested regions (region moves court_region and pressure_region take targetRegionId):
+${JSON.stringify(regionFacts, null, 2)}
+
+Training runs (milestones complete through a run; they are not instant purchases):
+${JSON.stringify(runFacts, null, 2)}
+
+Agreement offers you may make (they take no action slot):
+${JSON.stringify(offerFacts, null, 2)}
+
 Valid targets:
 ${JSON.stringify(targets, null, 2)}
 
 Return JSON only with this exact shape:
 {
   "orders": [
-    {"actionId":"<allowed action id>","openness":"open|secret","targetFactionId":"<target id if required>"}
+    {"actionId":"<allowed action id>","openness":"open|secret","targetFactionId":"<target id if required>","targetRegionId":"<region asset id, only for court_region and pressure_region>"}
   ],
-  "posture": {"capability":N,"safety":N,"products":N}
+  "posture": {"capability":N,"safety":N,"products":N},
+  "offers": [{"kind":"compute_access|joint_evaluation|deployment_pause|license","targetFactionId":"<faction id>"}]
 }
 "posture" is optional: include it only when the directive explicitly asks to shift compute between capability, safety and products (for example "move 20 points to safety").
+"offers" is optional: include it only when the directive offers or proposes an agreement.
 
 Rules:
 - Choose between one and ${Math.max(1, maxActions)} orders that directly express the directive. If the directive only asks to shift compute, "orders" may be an empty list.
@@ -969,6 +1002,10 @@ Rules:
 - Use only allowed action ids.
 - share_safety, injunction and sabotage are only legal against a target listed in legalWindowMoves; never order them when no window is open.
 - Use a targetFactionId only for actions that require a target.
+- Region sentences ("Court the Gulf in public", "Pressure Taiwan to move toward our bloc", "Secure access to Dutch lithography equipment", "Offer India a compute partnership", "Lobby the Netherlands", "Win India's market") are region moves: court_region, or pressure_region only when a government says pressure or press and the move is legal. Set targetRegionId to the asset id (taiwan_fabs, netherlands_litho, gulf_compute, eu_market, india_market) and never targetFactionId. A lab can only court.
+- "Offer X a deployment pause", "Propose a two-quarter pause", "Offer X a joint safety evaluation", "Offer X a compute access agreement" or "a licence" are agreement offers, not actions: put them under "offers" (deployment_pause, joint_evaluation, compute_access, license) with the faction as targetFactionId, and leave the action slots to any other order in the directive.
+- "Share our safety work with X", "Issue an injunction against X", "Sabotage X's launch" and "Impose export controls on X" are the actions share_safety, injunction, sabotage and export_controls with X as target; "Announce an AGI deployment window" is deploy_agi; "Order state mobilisation" is state_mobilization.
+- A milestone (foundation model, reliable agent, AI researcher, AGI breakthrough) is a training run that starts by itself once the pool, free compute and capital allow; an order about training or scaling is a research or compute order (research_capabilities, build_compute), never a purchase.
 - If a target is required, it must be one of the valid targets.
 - Use "secret" only when the directive clearly implies covert/private behavior.
 - A posture is an absolute allocation built from the current "defaultThisQuarter" posture: take the points from the slot the player names (or evenly from the other two) and give them to the slot they name. At most ${BALANCE.posture.inertia} points may differ from "ranLastQuarter"; ask for what the player said and the game will cut it back if needed.`;
@@ -976,7 +1013,7 @@ Rules:
     const slots = Math.max(1, maxActions);
     const targetIds = targets.map((target) => target.id).join(', ') || 'none';
 
-    type Interpreted = { orders: ActionChoice[]; posture?: Posture };
+    type Interpreted = { orders: ActionChoice[]; posture?: Posture; offers?: AgreementOffer[] };
 
     // Structurally sound orders from the latest reply; kept so a reply that is only illegal (for example
     // unaffordable) still yields a plan after the repair round-trip, as the player's own plan review
@@ -997,17 +1034,25 @@ Rules:
         lastStructural = null;
         return postureCheck;
       }
-      const posture = postureCheck.value ?? undefined;
+      // A posture identical to the one already planned is a no-op the model echoed back; ignore it.
+      const requestedPosture = postureCheck.value ?? undefined;
+      const posture = requestedPosture && focus && (['capability', 'safety', 'products'] as const).every((key) => requestedPosture[key] === focus.posture[key]) ? undefined : requestedPosture;
+      const offersCheck = validateOffersReply(parsed, state, factionId);
+      if (!offersCheck.ok) {
+        lastStructural = null;
+        return offersCheck;
+      }
+      const offers = offersCheck.value.length ? offersCheck.value : undefined;
       const rawOrders = Array.isArray(parsed.orders)
         ? parsed.orders
         : Array.isArray(parsed.actions)
           ? parsed.actions
           : [];
       const orders = normalizeInterpretedOrders(rawOrders, directive, factionId, allowedActions, targets, maxActions);
-      // A directive that only shifts compute is valid with no orders.
-      if (posture && rawOrders.length === 0) {
-        lastStructural = { orders: [], posture };
-        return { ok: true, value: { orders: [], posture } };
+      // A directive that only shifts compute or only offers an agreement is valid with no orders.
+      if ((posture || offers) && rawOrders.length === 0) {
+        lastStructural = { orders: [], posture, offers };
+        return { ok: true, value: { orders: [], posture, offers } };
       }
       if (!orders.length || orders.length !== Math.min(rawOrders.length, slots)) {
         lastStructural = null;
@@ -1016,9 +1061,9 @@ Rules:
           message: `Some orders were unusable. Return exactly ${slots} order(s) using only these action ids: ${allowedActions.map((a) => a.id).join(', ')}. Actions that need a target must name one of: ${targetIds}.`,
         };
       }
-      lastStructural = { orders, posture };
+      lastStructural = { orders, posture, offers };
       const issue = validateActionPlan(state, factionId, orders);
-      return issue ? { ok: false, message: issue } : { ok: true, value: { orders, posture } };
+      return issue ? { ok: false, message: issue } : { ok: true, value: { orders, posture, offers } };
     };
 
     try {
@@ -1032,6 +1077,7 @@ Rules:
 
       const parts: string[] = [];
       if (result.orders.length) parts.push(describeInterpretedOrders(result.orders, allowedActions, targets));
+      if (result.offers?.length) parts.push(result.offers.map((o) => `Offer ${AGREEMENT_LABELS[o.kind]} to ${targets.find((t) => t.id === o.targetFactionId)?.name ?? o.targetFactionId}`).join('  '));
       if (result.posture && focus) {
         const requested = result.posture;
         const reachable = clampPostureShift(focus.postureBase, requested);
@@ -1041,6 +1087,7 @@ Rules:
       return {
         orders: result.orders,
         ...(result.posture ? { posture: result.posture } : {}),
+        ...(result.offers ? { offers: result.offers } : {}),
         source: 'llm',
         note: `Plan: ${parts.join('  ')}`,
       };

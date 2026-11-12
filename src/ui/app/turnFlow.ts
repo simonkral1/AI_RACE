@@ -22,11 +22,14 @@ import { ACTION_REVIEW_AI_ERROR, app, gamemaster, hooks, lastInboundTurnByFactio
 import { renderGamemasterPanelUI, updateGamemasterNarrative } from './gamemasterPanel.js';
 import { areAllied, formAlliance, renderEventPanel, renderWorldMapPanel } from './panels.js';
 import { updateGamemasterModalState } from './modals.js';
-import { clearDirectiveQueue, findInvalidTargetedOrder, prepareDirectivePlan, readPlayerOrders, renderOrdersSection, submitDirective, summarizeOrdersForDirectiveNote } from './directives.js';
+import { takePreparedOffers, clearDirectiveQueue, findInvalidTargetedOrder, prepareDirectivePlan, readPlayerOrders, renderOrdersSection, submitDirective, summarizeOrdersForDirectiveNote } from './directives.js';
 import { setTurnAdvanceLoading, withRequestTimeout } from './asyncUi.js';
 import { TurnSnapshot, buildDeterministicActionReviewItems, buildTurnActionReviewDrafts, buildTurnMechanicsExplanation, buildTurnNarrativeEntries, buildTurnNetDeltas, captureTurnSnapshot, narrateActionReviewItems } from './actionReview.js';
 import { confirmResearchBeforeAdvance } from '../research/advancePrompt.js';
 import { appendFactionChatMessage, awaitPendingOfferReplies, buildFactionDecisionContext, renderCommsPanel, updateFactionChatModalState, withdrawUnansweredOffers } from './factionComms.js';
+import { type AgreementOffer, runAgentOffers } from '../../ai/agentOffers.js';
+import { requestAgreementConsent } from '../../ai/offerConsent.js';
+import { AGREEMENT_LABELS } from '../../core/campaign.js';
 import { agentsEnabled, runAgentStep, type StepResult } from '../../ai/agentRetry.js';
 import { askAgentWait } from '../components/AgentWait.js';
 import { requestAnalystText } from './gamemasterPanel.js';
@@ -310,26 +313,57 @@ export const advance = async (): Promise<void> => {
         if (!strict) {
           const { actions, outcome } = await decide();
           applyDecisionOutcome(app.state, factionId, outcome);
-          return { factionId, actions };
+          return { factionId, actions, offers: [] as AgreementOffer[] };
         }
         const result = await guarded(factionId, decide);
         if (result.status === 'ok') {
           applyDecisionOutcome(app.state, factionId, result.value.outcome);
-          return { factionId, actions: result.value.actions };
+          return { factionId, actions: result.value.actions, offers: result.value.outcome.offers ?? [] };
         }
         // Continue without them: no action, no posture change, no research started this quarter.
         app.state.factions[factionId].posture = postureBefore.get(factionId)!;
         app.state.log.push(`${nameOf(factionId)} took no action this quarter: its agent did not reply and you chose to continue without them.`);
-        return { factionId, actions: [] as ActionChoice[] };
+        return { factionId, actions: [] as ActionChoice[], offers: [] as AgreementOffer[] };
       }),
     );
     for (const aiChoice of aiChoices) {
       choices[aiChoice.factionId] = aiChoice.actions;
     }
 
+    // Agreement offers come from the agents' decide replies; each target's own agent answers (a player target keeps it
+    // pending in Talk). With agents on, the engine's scripted proposals and answers are off (see resolveTurn below).
+    if (strict) {
+      const offersByFaction: Record<string, AgreementOffer[]> = Object.fromEntries(aiChoices.filter((c) => c.offers.length).map((c) => [c.factionId, c.offers]));
+      // Offers in the player's own orders ("Offer X a deployment pause") go through the same path: the target's agent answers.
+      const playerOffers = takePreparedOffers();
+      if (playerOffers.length) offersByFaction[app.playerFactionId] = playerOffers;
+      if (Object.keys(offersByFaction).length) {
+        setTurnAdvanceLoading(true, 'Agents answering agreement offers...');
+        setWorldMapStatus('Agreement offers under review');
+        const outcomes = await runAgentOffers(app.state, offersByFaction, app.playerFactionId, async (agreement) => {
+          const result = await guarded(agreement.targetId, () => requestAgreementConsent(app.state, agreement, []));
+          if (result.status === 'ok') return result.value;
+          app.state.log.push(`[Diplomacy] ${nameOf(agreement.targetId)} gave no answer to ${nameOf(agreement.proposerId)}'s offer: its agent did not reply and you chose to continue without them.`);
+          return null;
+        });
+        for (const { agreement, status, reply } of outcomes) {
+          const label = AGREEMENT_LABELS[agreement.kind];
+          if (status === 'player') {
+            appendFactionChatMessage(agreement.proposerId, { role: 'assistant', content: `We are offering you ${label}. Written terms are below. Accept to put them in force, or decline.`, timestamp: Date.now() });
+            app.turnNarrativeFeed = [`${nameOf(agreement.proposerId)} offers you ${label}.`, ...app.turnNarrativeFeed].slice(0, 24);
+          } else if (status !== 'unanswered') {
+            app.state.log.push(`[Diplomacy] ${nameOf(agreement.targetId)} ${status === 'accepted' ? 'accepted' : 'declined'} ${nameOf(agreement.proposerId)}'s offer of ${label}: ${reply}`);
+            app.turnNarrativeFeed = [`${label}: ${nameOf(agreement.targetId)} ${status} ${nameOf(agreement.proposerId)}'s offer.`, ...app.turnNarrativeFeed].slice(0, 24);
+            app.latestNegotiations = [...app.latestNegotiations, { turn: app.state.turn, fromFactionId: agreement.targetId, toFactionId: agreement.proposerId, intent: status === 'accepted' ? 'alliance_formed' : 'alliance_declined', message: reply ?? '' }];
+          }
+        }
+        renderWorldMapPanel();
+      }
+    }
+
     setTurnAdvanceLoading(true, 'Resolving outcomes...');
     setWorldMapStatus('Resolving quarter');
-    resolveTurn(app.state, choices, app.rng, app.playerFactionId);
+    resolveTurn(app.state, choices, app.rng, app.playerFactionId, { agentsDecide: strict });
     setWorldMapStatus(null);
     const turnLog = getVisibleLog(app.state, app.playerFactionId, app.state.log.slice(turnLogStart));
 
