@@ -179,25 +179,23 @@ subscription). No OpenRouter. Tiers, each overridable by env (`AGENT_TIER_<NAME>
 - Median faction ends with no resource pinned at 100.
 - The balanced policy beats random-legal ≥ 75% head to head.
 
-## 7. Working rules for every package
+## 7. Working rules (direct mode, from 2026-11-12)
 
-- First check your base: `git log -1 --format=%h` must show the commit named in your brief. Worktrees have
-  been created from `main` by mistake; if yours differs, run `git reset --hard <that commit>` before reading
-  or changing anything.
-- You are a leaf worker in your own git worktree. Do not spawn agents. Stay inside your owned files; if you
-  need a change elsewhere, make the smallest possible one and list it in your report.
-- Setup: `ln -s /Users/simon/Repositories/agi_race/node_modules node_modules` (run `npm install` instead only
-  if you add a dependency).
-- Gates before you finish: `npx tsc --noEmit`; `npx vitest run`; for anything touching the browser game,
-  `E2E_PORT=<port from your brief> npx playwright test`; for engine packages, `npm run sim -- --turns 32
-  --seed 1 --runs 20` must complete. Update or add tests for what you change; never delete a test to get green
-  without saying so.
-- Look at your work: for visual packages take Playwright screenshots at 1440×900 (and 390×844 where layout
-  changes) and read them before declaring done.
-- Commit on your worktree branch (message ends with `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`).
-  Do not push, do not touch other branches.
-- Final report: branch and commit hash, what changed (files), exact gate output counts, anything skipped,
-  uncertain, or requested from another package.
+Simon asked for changes to land in the running build without the worktree, merge and full-suite routine.
+
+- Work directly in `/Users/simon/Repositories/agi_race` on `overhaul-v2`. The game on 5173 hot-reloads every
+  save; the agent server on 8788 runs as `npm run agent-server:dev` (`tsx watch`) and restarts when a server
+  file changes. Keep the tree compiling at every save.
+- Check with `npm run check` (type check plus all unit tests, about 8 seconds). Run only the browser specs a
+  change touches (`E2E_PORT=<free port> npx playwright test <files>`); the full browser suite and
+  `npm run balance` run at checkpoints or on request.
+- Small and medium changes are made by the lead directly. Subagents take large or parallel pieces only,
+  without worktrees, on files no one else is editing, with no git and no full-suite gates. They are leaf
+  workers and report what changed and what they checked.
+- Git is for occasional checkpoint commits of explicit paths (message ends with
+  `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`). No push.
+- Update or add tests for what you change; never delete a test to get green without saying so. For visual
+  work, look at a screenshot before calling it done.
 
 ## 8. Packages and status
 
@@ -456,7 +454,7 @@ government still co-wins about 30% through licences.
 | E3 | Training runs and scarcity | Milestones as runs on the new tree (`getTrainingRunPerks` exists; Verified build's +10 hook must move to run completion; `windowPublicEarlyQuarters` unimplemented); capital and trust still pin at 100 |
 | W1 | Contested regions | `regionDriftTowardBloc` perk stored but unused; map already draws regions and reads `asset.alignment` |
 | U5b/U6 | Endgame, event modal, deployment-window board | Endgame needs governed transition and contained failure framing and a race timeline; window moves (`share_safety`, `injunction`, `sabotage`, `export_controls`) lack target pickers in the interface |
-| E5 | Asymmetry and balance tuning | After E3. Targets in section 6; levers: validation rate, Nexus path speed, licence co-win conditions, OpenBrain's reach |
+| E5 | Asymmetry and balance tuning | Merged 2026-11-12 (df94dbd): 10 of 10 targets at 200 runs on seeds 1-200 (not an independent sample). A governed transition now needs the licensing government to hold Model evaluation authority; victory text in the interface does not say so yet |
 | Z1 | Polish | Brief needs a "Give orders" action (the rail opens Brief after each quarter and the composer is on Orders); dead `CompactActionsPanel.ts`; dead selectors in `tokens.css`; map rewrites about 500 DOM attributes a second while idle; no autosave at turn 0; docs; a stale git stash entry `a3-old-split-tag` that only Simon should drop |
 
 ## 15. The gamemaster decides (replaces the order interpreter) — Simon, 2026-11-12
@@ -521,6 +519,7 @@ repair round-trip; what is still out of bounds is clamped and logged as clamped.
 ### Packages
 | ID | Package | Status |
 |---|---|---|
-| GM1 | Engine side: ruling and effect types, validator and caps, apply with seeded rolls, situations, persistence, ruling log | running |
-| GM2 | Gamemaster and faction agents: adjudication prompt and endpoint, intents from AI factions, chief-of-staff conversation, quarter flow, Brief shows rulings | after GM1 and G1c |
+| GM1 | Engine side: ruling and effect types, validator and caps, apply with seeded rolls, situations, persistence, ruling log | merged (bc859fb) |
+| GM2 | Gamemaster and faction agents: adjudication prompt and endpoint, intents from AI factions, chief-of-staff conversation, quarter flow, Brief shows rulings | running, directly in the main checkout |
+| S1, S2, G1c | Sound effects, generative music, agent prompts know regions and runs | merged (bc859fb); sound and music not yet judged by ear |
 | GM3 | Evaluation set: about forty intents with expected verdict ranges, run live; tune caps and the precedent sheet | after GM2 |

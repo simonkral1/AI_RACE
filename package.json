@@ -9,6 +9,8 @@
     "sim": "tsx src/cli.ts --sim",
     "balance": "tsx src/sim/balance.ts",
     "agent-server": "tsx server/agentServer.ts",
+    "agent-server:dev": "tsx watch --clear-screen=false server/agentServer.ts",
+    "check": "tsc --noEmit && vitest run --reporter=dot",
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",

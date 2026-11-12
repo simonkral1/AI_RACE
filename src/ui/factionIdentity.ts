@@ -90,7 +90,7 @@ export const FACTION_IDENTITIES: Record<string, FactionIdentity> = {
     howToWin:
       'Launch a validated system with a tight risk range before a rival does, ideally under a government licence.',
     difficulty: 'Standard',
-    posture: { capability: 50, safety: 35, products: 15 },
+    posture: { capability: 55, safety: 30, products: 15 },
     postureLabels: LAB_POSTURE_LABELS,
     trait: {
       name: 'Open research',
@@ -123,7 +123,7 @@ export const FACTION_IDENTITIES: Record<string, FactionIdentity> = {
     howToWin:
       'Reach each generation first and fund the lead with product revenue, then launch while rivals are still validating.',
     difficulty: 'Standard',
-    posture: { capability: 60, safety: 15, products: 25 },
+    posture: { capability: 55, safety: 20, products: 25 },
     postureLabels: LAB_POSTURE_LABELS,
     trait: {
       name: 'Move fast',
