@@ -7,7 +7,8 @@
  */
 import { BALANCE } from '../constants.js';
 import { resolveTurn } from '../engine.js';
-import type { GameState } from '../types.js';
+import type { ActionChoice, GameState } from '../types.js';
+import type { DiplomacyOptions } from '../campaign.js';
 import { applyEffectList, applyQuarterRuling, writeLog, type EffectSink } from './apply.js';
 import { ensureRulingLog } from './log.js';
 import { audienceOf, closeSituation, getOpenSituations, pruneSituations } from './situations.js';
@@ -60,6 +61,13 @@ export interface ResolveByRulingOptions {
   intents?: Intent[];
   /** Throw on any validation problem instead of bounding the ruling and carrying on. */
   strict?: boolean;
+  /**
+   * Launch moves only (announce or launch through `deploy_agi`): the race itself is physics the gamemaster cannot rule on,
+   * so a faction's own launch decision enters the quarter here rather than through its intent.
+   */
+  choices?: Record<string, ActionChoice[]>;
+  /** Agents answered every offer before the quarter resolved: keep the scripted diplomacy off. */
+  diplomacy?: DiplomacyOptions;
 }
 
 /**
@@ -75,7 +83,7 @@ export function resolveQuarterByRuling(state: GameState, ruling: QuarterRuling, 
   }
   pending = { ruling, intents: options.intents ?? [] };
   try {
-    resolveTurn(state, {}, rng, options.playerFactionId);
+    resolveTurn(state, options.choices ?? {}, rng, options.playerFactionId, options.diplomacy);
   } finally {
     pending = null;
   }

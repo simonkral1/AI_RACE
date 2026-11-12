@@ -101,7 +101,52 @@ const effectChips = (effects: string[], failed: boolean): HTMLElement => {
   return row;
 };
 
+const renderRuling = (options: RailBriefOptions): HTMLElement => {
+  const ruling = options.model.ruling!;
+  const section = div({ className: 'rail-brief__section rail-brief__ruling', dataset: { verdict: ruling.verdict } });
+  section.appendChild(sectionTitle('What you did'));
+  const head = div({ className: 'rail-brief__item-head' });
+  head.append(
+    span({ className: 'rail-brief__item-title', text: ruling.summary || 'Your orders' }),
+    span({ className: `rail-tag rail-verdict rail-verdict--${ruling.verdict}`, text: ruling.verdictLabel }),
+  );
+  section.appendChild(head);
+  section.appendChild(div({ className: 'rail-brief__ruling-text', text: ruling.narrative }));
+  if (ruling.checks.length) {
+    const list = div({ className: 'rail-checks' });
+    for (const check of ruling.checks) {
+      list.appendChild(div({
+        className: `rail-check ${check.succeeded ? 'rail-check--came-off' : 'rail-check--missed'}`,
+        text: `${check.what}: ${check.chancePct}% chance. ${check.succeeded ? 'It happened.' : 'It did not happen.'}`,
+      }));
+    }
+    section.appendChild(list);
+  }
+  if (ruling.effects.length) section.appendChild(effectChips(ruling.effects, false));
+  if (ruling.boundedNote) section.appendChild(div({ className: 'rail-note rail-brief__bounded', text: ruling.boundedNote }));
+  return section;
+};
+
+const renderWorld = (options: RailBriefOptions): HTMLElement | null => {
+  const { worldNarrative, situations } = options.model;
+  if (!worldNarrative && !situations.length) return null;
+  const section = div({ className: 'rail-brief__section rail-brief__world' });
+  section.appendChild(sectionTitle('The world', situations.length ? String(situations.length) : ''));
+  if (worldNarrative) section.appendChild(div({ className: 'rail-brief__line', text: worldNarrative }));
+  for (const situation of situations) {
+    const card = div({ className: 'rail-situation', dataset: { situation: situation.id } });
+    card.append(
+      div({ className: 'rail-situation__title', text: situation.title }),
+      div({ className: 'rail-situation__text', text: situation.description }),
+      div({ className: 'rail-situation__meta', text: `${situation.eachQuarter.length ? `Each quarter: ${situation.eachQuarter.join('; ')}. ` : 'No direct effect each quarter. '}${situation.ends}.` }),
+    );
+    section.appendChild(card);
+  }
+  return section;
+};
+
 const renderMoves = (options: RailBriefOptions): HTMLElement => {
+  if (options.model.ruling) return renderRuling(options);
   const section = div({ className: 'rail-brief__section rail-brief__moves' });
   section.appendChild(sectionTitle('What you did'));
   const { moves } = options.model;
@@ -191,6 +236,7 @@ export const renderBriefTab = (options: RailBriefOptions, callbacks: RailBriefCa
     renderNarrative(options, callbacks),
     renderMoves(options),
     renderRivals(options),
+    ...(renderWorld(options) ? [renderWorld(options)!] : []),
     renderDecisions(options, callbacks),
     renderLog(options),
   );

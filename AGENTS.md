@@ -189,6 +189,41 @@ The browser reaches it through the Vite proxy (`/api/agents`, `/api/gm`).
     posture?, offers? }`. The prompt teaches the launch-window, map-card and agreement sentences the interface writes
     (`tests/ai/g1c-agents.test.ts` feeds those exact sentences through reply validation with a mocked reply). A region
     move with no region in the reply takes the one named in the sentence.
+- **Rulings (GM2; Plans/OVERHAUL_V2.md section 15).** In the player build a quarter is not resolved from chosen moves. The
+  order interpreter and the `decide` action list are no longer on the player path (`interpretDirectiveActions`, `agents/decide`
+  and `resolveTurn` with choices stay for `?no_llm=1`, the simulator and the CLI, unchanged).
+  - Flow in `turnFlow.advance()` (`runRulingQuarter`): negotiation and alliance consent as before; then every AI faction states an
+    intent (`agents/intent`, operational, in parallel; a lab that can launch is asked the strategic launch question first and
+    its `deploy_agi` goes to the engine as a launch choice); offers are answered by the targets' agents; the player's intent is
+    the Orders text verbatim (`composePlayerIntent`: first message, then "The leader then added: ..." for each clarification);
+    then one ruling call, then `resolveQuarterByRuling(state, ruling, rng, { playerFactionId, intents, choices, diplomacy })`.
+    A failed intent or ruling uses `runAgentStep`/`AgentWait` (Retry, or "Continue without them": no initiative, or an empty
+    ruling for the gamemaster). No scripted substitute.
+  - Prompts (`src/ai/rulingPrompts.ts`): `buildIntentPrompt` (what the faction may know, its precedents from `buildPrecedents`,
+    the situations it can see, due follow-ups), `buildRulingPrompt` (true world state in compact form, every intent verbatim,
+    open situations, due follow-ups, standing agreements, the precedent sheet per faction, the `BALANCE.adjudication` caps; each
+    lab's launch band is the band it sees, never the true risk or `riskBias`), `buildChiefOfStaffRequest`. System prompts live in
+    `server/rulingPrompts.ts` (gamemaster, chief of staff, the intent task line).
+  - Endpoints: `/api/agents/intent` (operational) replies `{ intent, posture?, research?, offers? }` (`INTENT_SCHEMA`);
+    `/api/gm/rule-quarter` (strategic) and `/api/gm/rule-quarter-quiet` (operational) reply a `QuarterRuling`
+    (`QUARTER_RULING_SCHEMA`); `/api/gm/chief-of-staff` (operational) replies `{ plan, expectation, question?, posture?, offers?,
+    launch? }` (`CHIEF_OF_STAFF_SCHEMA`). The gamemaster (`gmrule:<game>`) and the chief of staff (`cos:<game>`) have their own warm
+    sessions and system prompts. Quiet quarters (`isQuietQuarter`: no launch window, no crisis-stage lab, no situation due) use the
+    operational endpoint by default; `?quiet_gm=strategic` or `localStorage agi_race_quiet_gm=strategic` sends every quarter to the
+    strategic tier (`src/ai/rulingSettings.ts`; there is no settings screen yet).
+  - Repair loop (`src/ai/rulingFlow.ts`, `requestQuarterRuling`): `validateQuarterRuling` problems go back once to the same session
+    (`requestWithRepair`), then `clampQuarterRuling`; what was clamped is added to the player's record in the Brief. A faction the
+    gamemaster forgot gets a plain "no ruling" entry. If the repair call itself fails the first reply is clamped.
+  - Orders tab: a conversation with the chief of staff (`src/ai/chiefOfStaff.ts`, `RailOrders`). Any length of text; the reply
+    restates the plan, says in words what it will likely cost and risk, and may ask one question. A posture asked for in words still
+    applies through `setPosture`; agreement offers written in orders still go to the other faction's agent; `launch: true` makes
+    the player's own `deploy_agi` launch choice (the gamemaster cannot rule on launching). A chief of staff that fails shows Retry
+    and never holds the quarter.
+  - Brief (`briefModel.buildBrief`, `RailBrief`): the player's verdict, narrative, each check with its stated chance and whether it
+    came off, the applied effects as chips, a quiet note when something was bounded; rivals' public narratives only; the world line
+    and the situations the player can see (what they do each quarter, when they end). A ruled quarter has no per-action review
+    items. `render_game_to_text()` gains `intent`, `lastRuling` and `situations`; `playerOrders` and `playerActionResults` stay for
+    `?no_llm=1`.
 - `?no_llm=1` makes every agent client return `null` without touching the network. Use it in browser tests
   unless you are explicitly validating live agent behaviour. Mocked `/api/**` routes in `tests/e2e` work as before.
 

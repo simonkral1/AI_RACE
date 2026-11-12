@@ -9,6 +9,8 @@ import { getResearchForecast } from '../../core/forecast.js';
 import { labsWithOpenWindow } from '../../core/actionRules.js';
 import type { ActionReviewItem } from '../components/ActionReviewModal.js';
 import { quarterLabel } from './railState.js';
+import { getRulingHistory, situationsVisibleTo, type RulingRecord, type Verdict } from '../../core/adjudication/index.js';
+import { describeSimpleEffect } from '../../ai/rulingPrompts.js';
 
 export interface BriefMove {
   title: string;
@@ -37,9 +39,51 @@ export interface BriefDecision {
   go: { label: string; to: 'talk' | 'orders' | 'standing' | 'research'; contactId?: string; prefill?: string };
 }
 
+export const VERDICT_LABELS: Record<Verdict, string> = {
+  succeeded: 'Succeeded', partly: 'Partly succeeded', failed: 'Failed', backfired: 'Backfired', impossible: 'Not possible',
+};
+
+export interface BriefCheck {
+  what: string;
+  /** The chance the gamemaster stated, as a whole percent. */
+  chancePct: number;
+  /** Whether it came off. */
+  succeeded: boolean;
+}
+
+/** The gamemaster's ruling on the player's own intent, as the Brief shows it. */
+export interface BriefRuling {
+  verdict: Verdict;
+  verdictLabel: string;
+  intent: string;
+  summary: string;
+  narrative: string;
+  checks: BriefCheck[];
+  /** What was applied, as short chips such as "+4 capital". */
+  effects: string[];
+  /** A quiet note when the engine bounded or skipped part of the ruling. */
+  boundedNote: string | null;
+}
+
+export interface BriefSituation {
+  id: string;
+  title: string;
+  description: string;
+  /** What it does each quarter, in words. */
+  eachQuarter: string[];
+  /** When it ends, in words. */
+  ends: string;
+}
+
 export interface BriefModel {
   /** Quarter that just resolved, or null before the first advance. */
   resolved: string | null;
+  /** The player's ruling for the quarter that just resolved; null when the quarter was not resolved by ruling. */
+  ruling: BriefRuling | null;
+  /** A line about the world from the gamemaster, if any. */
+  worldNarrative: string | null;
+  /** Open situations the player can see. */
+  situations: BriefSituation[];
   moves: BriefMove[];
   rivals: BriefRivalGroup[];
   decisions: BriefDecision[];
@@ -65,6 +109,38 @@ const withoutActor = (line: string, name: string): string => {
   return rest.charAt(0).toUpperCase() + rest.slice(1);
 };
 
+const humanKey = (key: string): string => key.replace(/([A-Z])/g, ' $1').toLowerCase();
+
+/** "OpenBrain: compute +4" becomes "+4 compute" for the player's own faction; other lines keep their subject. */
+export const effectChip = (text: string, ownName: string): string => {
+  const m = /^(.+?): (.+) ([+-]\d+(?:\.\d+)?)(?: RP)?$/.exec(text);
+  if (m) return m[1] === ownName ? `${m[3]} ${humanKey(m[2])}` : `${m[1]} ${humanKey(m[2])} ${m[3]}`;
+  return text.startsWith(`${ownName}: `) ? text.slice(ownName.length + 2) : text;
+};
+
+const endsText = (state: GameState, endsTurn: number | undefined): string => {
+  if (endsTurn === undefined) return 'No set end';
+  const left = endsTurn - state.turn;
+  return left <= 0 ? 'Ends this quarter' : left === 1 ? 'Ends in 1 quarter' : `Ends in ${left} quarters (${quarterLabel(endsTurn - 1)})`;
+};
+
+/** The ruling record for the quarter that just resolved, if the quarter was ruled. */
+export const lastRulingRecord = (state: GameState): ReturnType<typeof getRulingHistory>[number] | null => {
+  const last = getRulingHistory(state, 1)[0];
+  return last && last.turn === state.turn ? last : null;
+};
+
+const toBriefRuling = (record: RulingRecord, ownName: string): BriefRuling => ({
+  verdict: record.verdict,
+  verdictLabel: VERDICT_LABELS[record.verdict] ?? record.verdict,
+  intent: record.intent,
+  summary: record.intentSummary,
+  narrative: record.narrative,
+  checks: record.checks.map((c) => ({ what: c.what, chancePct: Math.round(c.chance * 100), succeeded: c.succeeded })),
+  effects: record.applied.map((a) => effectChip(a.text, ownName)),
+  boundedNote: record.clamped.length ? `${record.clamped.length === 1 ? 'One detail was' : `${record.clamped.length} details were`} bounded by the game's limits.` : null,
+});
+
 export const buildBrief = (
   state: GameState,
   playerId: string,
@@ -75,6 +151,9 @@ export const buildBrief = (
   const campaign = ensureCampaignState(state);
   const mine = items.filter((item) => item.actorName === player?.name);
   const theirs = items.filter((item) => item.actorName !== player?.name);
+  const quarter = lastRulingRecord(state);
+  const ownRecord = quarter?.records.find((r) => r.factionId === playerId);
+  const ruling = ownRecord && player ? toBriefRuling(ownRecord, player.name) : null;
 
   const moves: BriefMove[] = mine.map((item) => {
     const failed = item.effects.some((effect) => effect.startsWith('Not executed'));
@@ -88,7 +167,12 @@ export const buildBrief = (
   });
 
   const groups = new Map<string, BriefRivalGroup>();
-  for (const item of theirs) {
+  // A ruled quarter shows rivals' public narratives only: what the world learned, never what it could not see.
+  for (const r of quarter?.records ?? []) {
+    if (r.factionId === playerId || !r.publicNarrative?.trim()) continue;
+    groups.set(r.factionId, { factionId: r.factionId, name: state.factions[r.factionId]?.name ?? r.factionId, lines: [r.publicNarrative.trim()] });
+  }
+  for (const item of quarter ? [] : theirs) {
     const faction = Object.values(state.factions).find((f) => f.name === item.actorName);
     if (!faction) continue;
     const group = groups.get(faction.id) ?? { factionId: faction.id, name: faction.name, lines: [] };
@@ -171,7 +255,14 @@ export const buildBrief = (
 
   return {
     resolved: state.turn > 0 ? quarterLabel(state.turn - 1) : null,
-    moves,
+    ruling,
+    worldNarrative: quarter?.worldNarrative?.trim() || null,
+    situations: situationsVisibleTo(state, playerId).map((x) => ({
+      id: x.id, title: x.title, description: x.description,
+      eachQuarter: x.perQuarter.map((e) => describeSimpleEffect(state, e)),
+      ends: endsText(state, x.endsTurn),
+    })),
+    moves: quarter ? [] : moves,
     rivals: [...groups.values()],
     decisions,
   };

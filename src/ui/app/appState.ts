@@ -71,6 +71,8 @@ export interface AppState {
   directiveInterpretationPending: boolean;
   directiveInterpretationRequestKey: number;
   preparedDirective: string;
+  /** The chief of staff's replies, one per message in `lockedDirectives` (null while unanswered). */
+  cosReplies: Array<import('../../ai/chiefOfStaff.js').CosReply | null>;
   isAdvancing: boolean;
   gamemasterChatHistory: ChatMessage[];
   gamemasterNarrative: string;
@@ -133,6 +135,7 @@ export const app: AppState = {
   directiveInterpretationPending: false,
   directiveInterpretationRequestKey: 0,
   preparedDirective: '',
+  cosReplies: [],
   isAdvancing: false,
   gamemasterChatHistory: [],
   gamemasterNarrative: '',

@@ -124,6 +124,19 @@ export const agentRespond = async (
 export const agentComms = async (factionId: string, prompt: string): Promise<{ reply?: unknown } | null> =>
   asObject(await callOutputOrNull('agents/comms', { factionId, prompt }));
 
+export type IntentReply = { intent?: unknown; posture?: unknown; research?: unknown; offers?: unknown };
+
+/**
+ * Operational tier: a faction's quarterly intent (package GM2). Throws AgentUnavailableError / AgentInvalidReplyError;
+ * returns null only under ?no_llm=1.
+ */
+export const agentIntent = async (factionId: string, prompt: string): Promise<IntentReply | null> => {
+  if (isAgentLlmDisabled()) return null;
+  const out = asObject<IntentReply>(await callOutput('agents/intent', { factionId, prompt }));
+  if (!out) return invalid('agents/intent', 'expected { intent, posture?, research?, offers? }');
+  return out;
+};
+
 export type AgentProbeTask = 'dialogue' | 'event-choice' | 'faction-directive' | 'narrative-effects';
 
 /**

@@ -48,6 +48,10 @@ export const ENDPOINT_TIERS: Record<string, TierName> = {
   '/api/agents/negotiate': 'operational',
   '/api/agents/respond': 'operational',
   '/api/agents/comms': 'operational',
+  '/api/agents/intent': 'operational',
+  '/api/gm/chief-of-staff': 'operational',
+  /** A quiet quarter (no open launch window, no crisis-stage lab, no situation due) when the setting asks for the cheaper tier. */
+  '/api/gm/rule-quarter-quiet': 'operational',
   '/api/gm/advice': 'operational',
   '/api/gm/ask': 'operational',
   '/api/gm/explain': 'operational',
@@ -59,6 +63,7 @@ export const ENDPOINT_TIERS: Record<string, TierName> = {
   '/api/agents/launch-decision': 'strategic',
   '/api/agents/crisis-response': 'strategic',
   '/api/gm/adjudicate': 'strategic',
+  '/api/gm/rule-quarter': 'strategic',
   '/api/gm/retrospective': 'strategic',
 };
 
@@ -73,7 +78,11 @@ export const ENDPOINT_PRIORITY: Record<string, number> = {
   '/api/gm/advice': 0,
   '/api/gm/explain': 0,
   '/api/agents/comms': 0,
+  '/api/gm/chief-of-staff': 0,
   '/api/agents/decide': 1,
+  '/api/agents/intent': 1,
+  '/api/gm/rule-quarter': 1,
+  '/api/gm/rule-quarter-quiet': 1,
   '/api/agents/negotiate': 1,
   '/api/agents/respond': 1,
   '/api/agents/launch-decision': 1,

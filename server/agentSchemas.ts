@@ -54,3 +54,31 @@ export const DECIDE_SCHEMA = {
   required: ['actions'],
   additionalProperties: false,
 } as const;
+
+/** The AI factions' quarterly reply (package GM2): what they do, in their own words. The gamemaster decides what happens. */
+export const INTENT_SCHEMA = {
+  type: 'object',
+  properties: {
+    intent: { type: 'string', description: 'A short paragraph in your own voice: what you do this quarter and how. Several initiatives are allowed; effort spread across many is thinner. Say what you try, never what happens.' },
+    posture: DECIDE_SCHEMA.properties.posture,
+    research: DECIDE_SCHEMA.properties.research,
+    offers: DECIDE_SCHEMA.properties.offers,
+  },
+  required: ['intent'],
+  additionalProperties: false,
+} as const;
+
+/** The chief of staff's reply to the player's orders (operational tier). An estimate in words, not the ruling. */
+export const CHIEF_OF_STAFF_SCHEMA = {
+  type: 'object',
+  properties: {
+    plan: { type: 'string', description: 'The plan restated in one or two sentences, as you understood it.' },
+    expectation: { type: 'string', description: 'In words, what it will likely cost and what it risks, using the precedents. An estimate, not a promise.' },
+    question: { type: 'string', description: 'At most one clarifying question, only when the answer would change the plan. Omit otherwise.' },
+    posture: DECIDE_SCHEMA.properties.posture,
+    offers: DECIDE_SCHEMA.properties.offers,
+    launch: { type: 'boolean', description: 'True only when the orders say to announce the AGI deployment window or to launch.' },
+  },
+  required: ['plan', 'expectation'],
+  additionalProperties: false,
+} as const;

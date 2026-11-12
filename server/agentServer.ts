@@ -3,7 +3,9 @@ import http from 'node:http';
 import { describeTiers, priorityForEndpoint, resolveTier, tierForEndpoint, type EndpointFamily, type TierName } from './tiers.js';
 import { SessionPool, type AgentErrorKind, type AgentResult } from './warmSessions.js';
 import { buildGameRules } from './gameRules.js';
-import { DECIDE_SCHEMA } from './agentSchemas.js';
+import { CHIEF_OF_STAFF_SCHEMA, DECIDE_SCHEMA, INTENT_SCHEMA } from './agentSchemas.js';
+import { INTENT_TASK_LINE, buildChiefOfStaffPrompt, buildGamemasterRulingPrompt } from './rulingPrompts.js';
+import { QUARTER_RULING_SCHEMA } from '../src/core/adjudication/schema.js';
 
 /**
  * Agent Server — one persistent Claude agent per faction, plus the Gamemaster (GM) agent,
@@ -28,6 +30,7 @@ import { DECIDE_SCHEMA } from './agentSchemas.js';
  * Faction endpoints (browser reaches them through the Vite proxy) answer { output, error? }:
  *   POST /api/agents/negotiate       { gameId, factionId, prompt } -> {to, intent, message}
  *   POST /api/agents/decide          { gameId, factionId, prompt } -> {actions: [{actionId, openness, targetFactionId?, targetRegionId?}], posture?, research?: {capability?: betId, safety?: betId}, offers?: [{kind, targetFactionId}]}
+ *   POST /api/agents/intent          { gameId, factionId, prompt } -> {intent, posture?, research?, offers?}   (GM2: the quarterly reply with agents on)
  *   POST /api/agents/respond         { gameId, factionId, prompt } -> {accept, reply}
  *   POST /api/agents/comms           { gameId, factionId, prompt } -> {reply}
  *   POST /api/agents/launch-decision { gameId, factionId, prompt } -> {launch, reasoning}      (strategic)
@@ -43,6 +46,9 @@ import { DECIDE_SCHEMA } from './agentSchemas.js';
  *   opening, turn-summary, introduce-event, action-review    { gameId, prompt } -> { content }
  *   POST /api/gm/adjudicate    { gameId, prompt } -> { output: {ruling, effects[]}, content }  (strategic)
  *   POST /api/gm/retrospective { gameId, prompt } -> { output: {content}, content }            (strategic)
+ *   POST /api/gm/rule-quarter  { gameId, prompt } -> { output: QuarterRuling }                  (strategic; GM2)
+ *   POST /api/gm/rule-quarter-quiet { gameId, prompt } -> { output: QuarterRuling }             (operational: quiet quarters, when the client asks)
+ *   POST /api/gm/chief-of-staff { gameId, prompt } -> { output: {plan, expectation, question?, posture?, offers?, launch?} } (operational; the player's orders conversation)
  *
  * On failure `output`/`content` is null and `error` says why: 'timeout' | 'agent_error' | 'invalid_reply'.
  * Structured replies are schema-checked here before they are returned.
@@ -67,6 +73,12 @@ Your role: guide the player with structured analyst briefings — what happened,
 const gmHistory = new Map<string, string[]>();
 
 const gmSessionKey = (gameId: string, tier: TierName): string => (tier === 'reflex' ? `gmfast:${gameId}` : `gm:${gameId}`);
+
+const GM_RULING_SYSTEM_PROMPT = buildGamemasterRulingPrompt();
+const CHIEF_OF_STAFF_SYSTEM_PROMPT = buildChiefOfStaffPrompt();
+/** The gamemaster who rules on quarters keeps its own warm session, so it remembers its earlier rulings. */
+const gmRulingSessionKey = (gameId: string): string => `gmrule:${gameId}`;
+const chiefOfStaffSessionKey = (gameId: string): string => `cos:${gameId}`;
 
 const addGmHistoryEntry = (gameId: string, entry: string): void => {
   if (!gmHistory.has(gameId)) gmHistory.set(gameId, []);
@@ -289,7 +301,7 @@ const RETROSPECTIVE_SCHEMA = {
 
 const sessionKey = (gameId: string, factionId: string): string => `${gameId}:${factionId}`;
 
-type FactionAgentKind = 'negotiate' | 'decide' | 'respond' | 'comms' | 'launch-decision' | 'crisis-response';
+type FactionAgentKind = 'negotiate' | 'decide' | 'intent' | 'respond' | 'comms' | 'launch-decision' | 'crisis-response';
 
 const FACTION_KINDS: Record<FactionAgentKind, { schema: Record<string, unknown>; taskLine: string }> = {
   negotiate: {
@@ -303,6 +315,10 @@ const FACTION_KINDS: Record<FactionAgentKind, { schema: Record<string, unknown>;
   decide: {
     schema: DECIDE_SCHEMA as unknown as Record<string, unknown>,
     taskLine: 'ACTION PHASE — choose your actions for this quarter (respect maxActions and target requirements) and, optionally, your compute posture, the research you start on each idle track (the bets listed under researchChoices.choices) and agreement offers (offers.legalOffers). Region moves (court_region, pressure_region) name their region in targetRegionId. Milestones are training runs, so plan free compute and capital. Launching is decided separately, never here.',
+  },
+  intent: {
+    schema: INTENT_SCHEMA as unknown as Record<string, unknown>,
+    taskLine: INTENT_TASK_LINE,
   },
   comms: {
     schema: COMMS_SCHEMA as unknown as Record<string, unknown>,
@@ -356,7 +372,7 @@ const probeLanes = (gameId: string): string[] => Array.from({ length: PROBE_LANE
 /** Every session key a game can own. Used by reset. */
 const gameKeys = (gameId: string): Array<(key: string) => boolean> => [
   (key) => key.startsWith(`${gameId}:`),
-  (key) => key === `gm:${gameId}` || key === `gmfast:${gameId}`,
+  (key) => key === `gm:${gameId}` || key === `gmfast:${gameId}` || key === `gmrule:${gameId}` || key === `cos:${gameId}`,
   (key) => key.startsWith(`probe:${gameId}:`),
 ];
 
@@ -371,6 +387,8 @@ const warmGame = (gameId: string, factionIds: string[]): void => {
     warm({ tier: 'operational', family: 'agents', systemPrompt: PERSONAS[factionId], sessionKey: sessionKey(gameId, factionId), label: `warm ${factionId}` });
   }
   warm({ tier: 'operational', family: 'gm', systemPrompt: GM_SYSTEM_PROMPT, sessionKey: gmSessionKey(gameId, 'operational'), label: `warm gm game=${gameId}` });
+  warm({ tier: 'operational', family: 'gm', systemPrompt: GM_RULING_SYSTEM_PROMPT, sessionKey: gmRulingSessionKey(gameId), label: `warm gamemaster game=${gameId}` });
+  warm({ tier: 'operational', family: 'gm', systemPrompt: CHIEF_OF_STAFF_SYSTEM_PROMPT, sessionKey: chiefOfStaffSessionKey(gameId), label: `warm chief-of-staff game=${gameId}` });
   warm({ tier: 'reflex', family: 'agents', systemPrompt: PROBE_SYSTEM_PROMPT, sessionKey: probeLanes(gameId)[0], label: `warm probe game=${gameId}` });
 };
 
@@ -422,6 +440,7 @@ const STRUCTURED_GM_ENDPOINTS: Record<string, Record<string, unknown>> = {
 const FACTION_ENDPOINTS: Record<string, FactionAgentKind> = {
   '/api/agents/negotiate': 'negotiate',
   '/api/agents/decide': 'decide',
+  '/api/agents/intent': 'intent',
   '/api/agents/respond': 'respond',
   '/api/agents/comms': 'comms',
   '/api/agents/launch-decision': 'launch-decision',
@@ -491,6 +510,29 @@ const server = http.createServer(async (req, res) => {
   }
 
   const prompt = String(body.prompt ?? '');
+
+  // GM2: the ruling on a quarter and the chief-of-staff conversation. Their own sessions and system prompts; { output } only.
+  if (url === '/api/gm/rule-quarter' || url === '/api/gm/rule-quarter-quiet' || url === '/api/gm/chief-of-staff') {
+    if (!prompt) {
+      sendJson(res, 400, { error: 'prompt required' });
+      return;
+    }
+    const ruling = url !== '/api/gm/chief-of-staff';
+    const started = Date.now();
+    const result = await runAgent({
+      tier,
+      family: 'gm',
+      label: `GM/${url.replace('/api/gm/', '')} game=${gameId}`,
+      systemPrompt: ruling ? GM_RULING_SYSTEM_PROMPT : CHIEF_OF_STAFF_SYSTEM_PROMPT,
+      prompt,
+      sessionKey: ruling ? gmRulingSessionKey(gameId) : chiefOfStaffSessionKey(gameId),
+      priority: priorityForEndpoint(url),
+      schema: (ruling ? QUARTER_RULING_SCHEMA : CHIEF_OF_STAFF_SCHEMA) as unknown as Record<string, unknown>,
+    });
+    console.log(`[AgentServer] ${url.replace('/api/', '')} [${tier}] game=${gameId} in ${Date.now() - started}ms -> ${result.ok ? 'ok' : result.error}`);
+    sendJson(res, 200, result.ok ? { output: result.value } : failureBody(result.error, 'output'));
+    return;
+  }
 
   // GM endpoints: { gameId, prompt } -> { content } (+ { output } for structured ones)
   if (TEXT_GM_ENDPOINTS.has(url) || url in STRUCTURED_GM_ENDPOINTS) {

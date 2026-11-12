@@ -178,3 +178,34 @@ export const gmRetrospective = async (prompt: string): Promise<string | null> =>
   }
   return content;
 };
+
+/**
+ * Strategic tier (operational on a quiet quarter when `quiet` is set): the gamemaster's ruling on a quarter (package GM2).
+ * Returns the raw `output` for the caller to validate with `validateQuarterRuling`. Throws AgentUnavailableError /
+ * AgentInvalidReplyError; returns null only under ?no_llm=1.
+ */
+export const gmRuleQuarter = async (prompt: string, quiet = false): Promise<unknown | null> => {
+  if (isAgentLlmDisabled()) return null;
+  const endpoint = quiet ? 'gm/rule-quarter-quiet' : 'gm/rule-quarter';
+  const payload = await postAgent<GmBody>(endpoint, { gameId: currentGameId, prompt }, 'gm');
+  if (!payload.output || typeof payload.output !== 'object') {
+    const tier = quiet ? 'operational' : 'strategic';
+    recordAgentFailure(tier, endpoint, 'invalid', 'expected a quarter ruling');
+    throw new AgentInvalidReplyError(endpoint, tier, 'expected a quarter ruling');
+  }
+  return payload.output;
+};
+
+/**
+ * Operational tier: the chief of staff's reply to the player's orders. Raw `output`; throws like gmRuleQuarter.
+ * Returns null only under ?no_llm=1.
+ */
+export const gmChiefOfStaff = async (prompt: string): Promise<unknown | null> => {
+  if (isAgentLlmDisabled()) return null;
+  const payload = await postAgent<GmBody>('gm/chief-of-staff', { gameId: currentGameId, prompt }, 'gm');
+  if (!payload.output || typeof payload.output !== 'object') {
+    recordAgentFailure('operational', 'gm/chief-of-staff', 'invalid', 'expected a plan and an expectation');
+    throw new AgentInvalidReplyError('gm/chief-of-staff', 'operational', 'expected a plan and an expectation');
+  }
+  return payload.output;
+};

@@ -21,8 +21,8 @@ async function mockAgents(page: any, options: { orders?: unknown[]; askFailures?
   await page.route('**/api/**', async (route: any) => {
     const url = route.request().url();
     if (options.delayMs) await new Promise((resolve) => setTimeout(resolve, options.delayMs));
-    if (url.includes('/gm/interpret-directive')) {
-      return route.fulfill({ json: { content: JSON.stringify({ orders: options.orders ?? [] }) } });
+    if (url.includes('/gm/chief-of-staff')) {
+      return route.fulfill({ json: { output: { plan: 'Lease compute for three quarters.', expectation: 'About 4 capital up front and 3 a quarter; it adds compute but does not make you safer.' } } });
     }
     if (url.includes('/gm/ask')) {
       if (state.askFailures > 0) {
@@ -87,15 +87,15 @@ test.describe('Command rail', () => {
     await expect(page.locator('.rail-brief__title')).toContainText('Last quarter');
   });
 
-  test('Orders: chips fill the composer, Enter adds a line and Ctrl+Enter prepares', async ({ page }) => {
-    await mockAgents(page, { orders: [{ actionId: 'hardware_partnership', openness: 'open' }] });
+  test('Orders: chips insert an example intent, Enter adds a line and Ctrl+Enter sends it to the chief of staff', async ({ page }) => {
+    await mockAgents(page);
     await openCampaign(page, 'autostart=1&tutorial=0');
     const input = page.locator('.command-center__directive-input');
     const chip = page.locator('.rail-chip', { hasText: 'Lease compute' });
     await expect(chip).toBeVisible();
     await chip.click();
     await expect(input).toHaveValue(/Lease compute/);
-    expect((await gameText(page)).playerOrders).toEqual([]);
+    expect((await gameText(page)).lockedDirectives).toEqual([]);
 
     await input.press('Enter');
     await input.pressSequentially('Keep it private.');
@@ -104,16 +104,15 @@ test.describe('Command rail', () => {
 
     await input.press('Control+Enter');
     await expect(page.locator('.rail-orders__prepared')).toBeVisible();
-    const move = page.locator('.rail-move').first();
-    await expect(move).toContainText('Lease Compute');
-    await expect(move).toContainText('Cost');
-    await expect(move).toContainText('Effect');
-    await expect(move).toContainText(/Open|Secret/);
-    expect((await gameText(page)).playerOrders).toHaveLength(1);
+    const reply = page.locator('.rail-cos');
+    await expect(reply).toContainText('Lease compute for three quarters.');
+    await expect(reply).toContainText('Likely cost and risk');
+    expect((await gameText(page)).intent).toMatch(/Lease compute[\s\S]*Keep it private/);
+    expect((await gameText(page)).playerOrders).toEqual([]);
   });
 
-  test('Orders: the reply shows a typing indicator while the interpreter works', async ({ page }) => {
-    await mockAgents(page, { orders: [{ actionId: 'build_compute', openness: 'open' }], delayMs: 900 });
+  test('Orders: the reply shows a typing indicator while the chief of staff works', async ({ page }) => {
+    await mockAgents(page, { delayMs: 900 });
     await openCampaign(page, 'autostart=1&tutorial=0');
     await page.locator('.command-center__directive-input').fill('Build one owned compute facility.');
     await page.locator('.command-center__directive-submit').click();

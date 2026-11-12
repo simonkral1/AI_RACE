@@ -4,6 +4,10 @@ import { getResearchPool } from '../../core/research.js';
 import { getEconomyForecast, getResearchForecast } from '../../core/forecast.js';
 import { round1 } from '../../core/utils.js';
 import { readPlayerOrders } from './directives.js';
+import { composePlayerIntent } from '../../ai/rulingFlow.js';
+import { lastRulingRecord } from '../rail/briefModel.js';
+import { situationsVisibleTo } from '../../core/adjudication/index.js';
+import { situationView } from '../../ai/rulingPrompts.js';
 import { ADVISOR_ID, rail } from '../rail/railState.js';
 import { getChatHistoryForFaction } from './factionComms.js';
 import { getAdvisorThread } from './gamemasterPanel.js';
@@ -61,6 +65,12 @@ export const renderGameToText = (): string => {
     activeBranch: app.activeBranch,
     selectedTechId: app.selectedTechId,
     globalSafety: round1(app.state.globalSafety),
+    intent: composePlayerIntent([...app.lockedDirectives, app.directiveDraft]) || null,
+    lastRuling: (() => {
+      const record = lastRulingRecord(app.state)?.records.find((r) => r.factionId === app.playerFactionId);
+      return record ? { intent: record.intent, summary: record.intentSummary, verdict: record.verdict, narrative: record.narrative, checks: record.checks, applied: record.applied, clamped: record.clamped } : null;
+    })(),
+    situations: situationsVisibleTo(app.state, app.playerFactionId).map((s) => ({ ...situationView(app.state, s), endsTurn: s.endsTurn ?? null })),
     narrativeDirective: app.narrativeDirective || null,
     lockedDirectives: [...app.lockedDirectives],
     directiveDraft: app.directiveDraft || null,

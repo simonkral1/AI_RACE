@@ -4,7 +4,7 @@
  * mentioned as a number: agents only ever see a band.
  */
 
-import { ACTION_POINTS_PER_TURN, BALANCE, GOVERNMENT_VICTORY, MAX_TURN } from '../src/core/constants.js';
+import { BALANCE, GOVERNMENT_VICTORY, MAX_TURN } from '../src/core/constants.js';
 
 const pct = (value: number): string => `${Math.round(value * 100)}%`;
 
@@ -21,7 +21,16 @@ export const buildGameRules = (): string => {
   return `
 You are playing AGI Race, a turn-based strategy game about the race to artificial general intelligence
 (2026-2033, one turn per quarter, ${MAX_TURN} turns). Factions: three AI labs (OpenBrain, Nexus Labs, DeepCent)
-and two governments (US Executive, PRC Executive). You act each quarter: up to ${ACTION_POINTS_PER_TURN} actions plus your compute posture.
+and two governments (US Executive, PRC Executive). Each quarter you state an INTENT in your own words (see HOW YOU ACT) plus your compute posture.
+
+HOW YOU ACT. You do not pick moves from a list. Each quarter you write an intent: a short paragraph in your own voice saying what
+you do and how. Anything a real AI lab or government could do is allowed. A gamemaster reads every faction's intent together, so
+yours can collide with a rival's, and decides what actually happens: a verdict, what you learn, what the world learns, costs as well as
+gains, and sometimes a chance roll. Spreading effort across many initiatives thins each one. The moves named below (sprints,
+building or leasing compute, court_region, espionage and so on) are precedents: they show what familiar undertakings have typically
+cost and yielded, not a menu. Your prompt carries the precedents, the situations you can see and any follow-up notes. The race itself
+(research bets, training runs, how posture becomes research, the hidden launch risk, the launch roll and who wins) belongs to the
+engine; the gamemaster cannot change it, only its inputs. Launching is a separate decision asked of you when you can launch.
 
 COMPUTE POSTURE. Your standing split of compute is three integers that sum to 100: capability, safety, products.
 Labs: capability = frontier research, safety = assurance research, products = revenue. Governments: capability =

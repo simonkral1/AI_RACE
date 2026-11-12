@@ -1,11 +1,11 @@
 import { ACTIONS } from '../../data/actions.js';
-import { ACTION_POINTS_PER_TURN } from '../../core/constants.js';
 import { ActionChoice, ActionDefinition } from '../../core/types.js';
 import { type DirectiveActionTarget } from '../../ai/gamemaster.js';
 import { getAction } from '../../core/engine.js';
 import { renderFreeformActions } from '../FreeformActions.js';
-import { withRequestTimeout } from './asyncUi.js';
 import { app, commandCenterContainer, gamemaster, hooks, ordersContainer } from './appState.js';
+import { CHIEF_OF_STAFF_FAILED, askChiefOfStaff } from '../../ai/chiefOfStaff.js';
+import { failureReason } from '../../ai/agentRetry.js';
 import { normalizeOrders } from './orders.js';
 import { handleGamemasterMessage } from './gamemasterPanel.js';
 import { rail } from '../rail/railState.js';
@@ -13,27 +13,8 @@ import { POSTURE_KEYS, setPosture } from '../../core/posture.js';
 import type { Posture } from '../../core/types.js';
 import type { AgreementOffer } from '../../ai/agentOffers.js';
 
-/** What the player reads when the interpreter fails: what happened and what to do, never a raw error marker. */
-export const INTERPRETER_FAILED = 'The interpreter did not return usable moves. Reword your orders or retry.';
-
-/** Strip the client's error marker; a generic transport failure becomes the standard message. */
-export const friendlyInterpretNote = (note: string | undefined): string => {
-  const text = (note ?? '').replace(/^\[AI Error\]\s*/i, '').trim();
-  if (!text || /unable to interpret|llm|connection|proxy|failed|timed out/i.test(text)) return INTERPRETER_FAILED;
-  return text;
-};
-
-/** A posture the interpreter prepared, if the result carries one (`posture` is added by the agent package). */
-const readPreparedPosture = (interpretation: object): Partial<Posture> | null => {
-  const raw = (interpretation as { posture?: unknown }).posture;
-  if (!raw || typeof raw !== 'object') return null;
-  const out: Partial<Posture> = {};
-  for (const key of POSTURE_KEYS) {
-    const value = (raw as Record<string, unknown>)[key];
-    if (typeof value === 'number' && Number.isFinite(value)) out[key] = value;
-  }
-  return Object.keys(out).length ? out : null;
-};
+/** What the player reads when the chief of staff does not answer. Never a raw error marker. */
+export const CHIEF_OF_STAFF_NOTE = CHIEF_OF_STAFF_FAILED;
 
 export const TARGETED_ACTION_IDS = new Set(['espionage', 'subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'form_alliance']);
 
@@ -90,6 +71,7 @@ export const updateLockedDirectiveNote = (): void => {
 
 export const resetPlayerOrdersForFaction = (): void => {
   app.playerOrders = [];
+  app.cosReplies = [];
   app.activeOrderIndex = 0;
   updateLockedDirectiveNote();
 };
@@ -102,8 +84,19 @@ export const takePreparedOffers = (): AgreementOffer[] => {
   return offers;
 };
 
+/** The chief of staff read the orders as announcing the AGI deployment window or launching; the player's own launch call. */
+let preparedLaunch = false;
+export const takePreparedLaunch = (): boolean => {
+  const launch = preparedLaunch;
+  preparedLaunch = false;
+  return launch;
+};
+export const peekPreparedLaunch = (): boolean => preparedLaunch;
+
 export const clearDirectiveQueue = (): void => {
   preparedOffers = [];
+  preparedLaunch = false;
+  app.cosReplies = [];
   app.preparedDirective = '';
   app.directiveInterpretationPending = false;
   app.directiveInterpretationRequestKey += 1;
@@ -117,37 +110,43 @@ export const clearDirectiveQueue = (): void => {
 export const findInvalidTargetedOrder = (orders: ActionChoice[]): ActionChoice | null =>
   orders.find((order) => TARGETED_ACTION_IDS.has(order.actionId) && !order.targetFactionId) ?? null;
 
+/**
+ * Ask the chief of staff about the orders written so far. The reply is an estimate in words: the plan restated, what it
+ * will likely cost and risk, at most one question. A posture change, agreement offers and an announced launch ride along
+ * and are applied as the quarter advances. Failure shows Retry; the orders still go to the gamemaster as written.
+ */
 export const prepareDirectivePlan = async (): Promise<void> => {
-  const text = app.lockedDirectives.join(' | ').trim();
+  const messages = [...app.lockedDirectives];
+  const text = messages.join(' | ').trim();
   const requestKey = ++app.directiveInterpretationRequestKey;
   app.preparedDirective = '';
   rail.preparedPosture = null;
   preparedOffers = [];
+  preparedLaunch = false;
   if (!text) { app.directiveInterpretationPending = false; updateLockedDirectiveNote(); hooks.render(app.state); return; }
   app.directiveInterpretationPending = true;
-  app.directiveInterpretationNote = 'Interpreting your orders...';
+  app.directiveInterpretationNote = 'Your chief of staff is reading your orders...';
   hooks.render(app.state);
   try {
-    const interpretation = await withRequestTimeout(gamemaster.interpretDirectiveActions(
-      text, app.state, app.playerFactionId, getPlayerAllowedActions(), getPlayerActionTargets(), ACTION_POINTS_PER_TURN,
-    ));
+    const reply = await askChiefOfStaff(app.state, app.playerFactionId, messages);
     if (requestKey !== app.directiveInterpretationRequestKey) return;
-    const posture = interpretation ? readPreparedPosture(interpretation) : null;
-    if (!interpretation || interpretation.source === 'error' || (!interpretation.orders.length && !posture && !interpretation.offers?.length)) {
+    if (!reply) {
       app.directiveInterpretationSource = 'error';
-      app.directiveInterpretationNote = friendlyInterpretNote(interpretation?.note);
+      app.directiveInterpretationNote = CHIEF_OF_STAFF_NOTE;
     } else {
-      app.playerOrders = normalizeOrders(interpretation.orders);
+      app.cosReplies = Array.from({ length: messages.length }, (_, i) => (i === messages.length - 1 ? reply : app.cosReplies[i] ?? null));
       app.preparedDirective = text;
-      rail.preparedPosture = posture;
-      preparedOffers = interpretation.offers ?? [];
-      app.directiveInterpretationSource = interpretation.source;
-      app.directiveInterpretationNote = 'Your orders are prepared. Review the expected effects, or edit your wording before advancing.';
+      rail.preparedPosture = reply.posture ?? null;
+      preparedOffers = reply.offers ?? [];
+      preparedLaunch = reply.launch === true;
+      app.directiveInterpretationSource = 'llm';
+      app.directiveInterpretationNote = reply.question ? 'Your chief of staff has a question. Answer it, revise your orders, or advance.' : 'Your orders are understood. Revise them, or advance the quarter.';
     }
-  } catch {
+  } catch (error) {
     if (requestKey !== app.directiveInterpretationRequestKey) return;
     app.directiveInterpretationSource = 'error';
-    app.directiveInterpretationNote = INTERPRETER_FAILED;
+    app.directiveInterpretationNote = CHIEF_OF_STAFF_NOTE;
+    void failureReason(error);
   } finally {
     if (requestKey === app.directiveInterpretationRequestKey) { app.directiveInterpretationPending = false; hooks.render(app.state); }
   }
@@ -160,7 +159,7 @@ export const submitDirective = (rawDirective: string): void => {
   syncNarrativeDirective();
   app.directiveDraft = '';
   gamemaster.recordDirective(app.state.turn, app.playerFactionId, directive);
-  app.state.log.push(`Orders sent for planning: "${directive.substring(0, 90)}"`);
+  app.state.log.push(`Orders sent to your chief of staff: "${directive.substring(0, 90)}"`);
   void prepareDirectivePlan();
 };
 
@@ -169,6 +168,7 @@ export const editLockedDirective = (index: number): void => {
   // The text goes back into the composer, ahead of anything already typed there.
   app.directiveDraft = [app.lockedDirectives[index], app.directiveDraft.trim()].filter(Boolean).join('\n');
   app.lockedDirectives = app.lockedDirectives.filter((_, i) => i !== index);
+  app.cosReplies = app.cosReplies.slice(0, index);
   syncNarrativeDirective();
   updateLockedDirectiveNote();
   app.state.log.push('Orders moved back to the composer for editing.');
@@ -178,6 +178,7 @@ export const editLockedDirective = (index: number): void => {
 export const removeLockedDirective = (index: number): void => {
   if (index < 0 || index >= app.lockedDirectives.length) return;
   app.lockedDirectives = app.lockedDirectives.filter((_, i) => i !== index);
+  app.cosReplies = app.cosReplies.slice(0, index);
   syncNarrativeDirective();
   updateLockedDirectiveNote();
   app.state.log.push('Orders removed.');

@@ -580,3 +580,18 @@
   .rail-typing__dot, .rail-skeleton { animation: none; }
   .posture__seg { transition: none; }
 }
+
+/* Rulings (GM2): verdict tag, stated odds, ongoing situations. */
+.rail-verdict--succeeded { color: var(--color-ok, #3fb27f); }
+.rail-verdict--partly { color: var(--color-warn, #d9a441); }
+.rail-verdict--failed, .rail-verdict--backfired { color: var(--color-bad, #e0626b); }
+.rail-verdict--impossible { color: var(--color-muted, #8a93a6); }
+.rail-brief__ruling-text { margin: 6px 0; line-height: 1.45; }
+.rail-checks { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; font-size: 0.9em; }
+/* A check can be good or bad news for the player ("the leak is traced"), so a check that happened is emphasised, not coloured as a success. */
+.rail-check--came-off { color: var(--color-text, #e6ebf5); font-weight: 600; }
+.rail-check--missed { color: var(--color-muted, #8a93a6); }
+.rail-brief__bounded { margin-top: 6px; opacity: 0.7; }
+.rail-situation { border-left: 2px solid var(--color-border, #3a4256); padding: 4px 0 4px 10px; margin: 8px 0; }
+.rail-situation__title { font-weight: 600; }
+.rail-situation__meta { opacity: 0.75; font-size: 0.9em; margin-top: 2px; }

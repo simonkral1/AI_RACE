@@ -31,19 +31,7 @@ const openTab = async (page: any, tab: 'orders' | 'talk' | 'brief' | 'standing')
   await expect(page.locator(`[data-rail-panel="${tab}"]`)).toBeVisible();
 };
 
-async function mockInterpreter(page: any, orders: Array<Record<string, string>>): Promise<void> {
-  await page.route('**/api/**', async (route: any) => {
-    const url = route.request().url();
-    const content = url.includes('/gm/interpret-directive') ? JSON.stringify({ orders }) : null;
-    // Agents are the only source of every rival's behaviour, so a quarter needs them to answer.
-    if (url.includes('/agents/decide')) return route.fulfill({ json: { output: { actions: [{ actionId: 'policy', openness: 'open' }] } } });
-    if (url.includes('/agents/negotiate')) {
-      const body = route.request().postDataJSON() as { factionId: string };
-      return route.fulfill({ json: { output: { to: body.factionId === 'us_lab_a' ? 'us_lab_b' : 'us_lab_a', intent: 'probe', message: 'We are watching.' } } });
-    }
-    await route.fulfill({ json: { content, output: null } });
-  });
-}
+import { mockRulingAgents } from './rulingMocks';
 
 test.describe('Campaign command center', () => {
   test('offers open-ended directives without action menus or default orders', async ({ page }) => {
@@ -104,24 +92,20 @@ test.describe('Campaign command center', () => {
     await expect.poll(async () => (await gameText(page) as any).researchTargets?.capability).toBe('cap_foundation_model');
   });
 
-  test('previews and executes a single typed intention without a filler action', async ({ page }) => {
-    await mockInterpreter(page, [{ actionId: 'build_compute', openness: 'open' }]);
+  test('reads a typed intention back in words, then the ruling resolves it without any filler action', async ({ page }) => {
+    // Premise changed (GM2): no move cards and no fixed effects; the chief of staff estimates, the gamemaster rules.
+    await mockRulingAgents(page);
     await page.goto('/?autostart=1&research_prompt=0');
     await page.locator('.command-center__directive-input').fill('Build one owned compute facility. Keep the rest of the budget uncommitted.');
     await page.locator('.command-center__directive-submit').click();
-    await expect.poll(async () => (await gameText(page)).playerOrders?.length).toBe(1);
-    await expect(page.locator('.rail-move')).toContainText('Build Owned Compute');
-    await expect(page.locator('.rail-move')).toContainText('Open');
-    await expect(page.locator('.rail-move select')).toHaveCount(0);
+    await expect(page.locator('.rail-cos')).toContainText('Likely cost and risk');
+    await expect(page.locator('.rail-move:not(.rail-move--posture)')).toHaveCount(0);
     expect((await gameText(page)).turn).toBe(0);
-    await page.screenshot({ path: 'output/playwright/campaign-ui/directive-preview.png' });
     await page.locator('.command-center__advance-btn').click();
     await expect.poll(async () => (await gameText(page)).turn, { timeout: 10000 }).toBe(1);
     const after = await gameText(page);
-    expect(after.campaign?.player?.projects?.length).toBe(1);
-    const outcomes = await page.evaluate(() => JSON.parse((window as any).render_game_to_text()).playerActionResults);
-    expect(outcomes).toHaveLength(1);
-    expect(outcomes[0]).toMatchObject({ actionId: 'build_compute', executed: true });
+    expect(after.lastRuling?.intent).toContain('Build one owned compute facility');
+    expect(after.playerActionResults).toEqual([]);
   });
 
   test('keeps multiline writing intact when another control rerenders the rail', async ({ page }) => {
@@ -142,29 +126,24 @@ test.describe('Campaign command center', () => {
     await expect(page.locator('.command-center__directive-input')).toHaveValue(draft);
   });
 
-  test('prepares a typed draft on advance, then allows revision and retry without spending a turn', async ({ page }) => {
-    let fail = false;
-    await page.route('**/api/**', async (route) => {
-      const interpreting = route.request().url().includes('/gm/interpret-directive');
-      await route.fulfill({ json: { content: interpreting && !fail ? JSON.stringify({ orders: [{ actionId: 'research_safety', openness: 'open' }] }) : null, output: null } });
-    });
+  test('sends a typed draft to the chief of staff on advance, then allows revision and retry without spending a turn', async ({ page }) => {
+    const mock = await mockRulingAgents(page);
     await page.goto('/?autostart=1&research_prompt=0');
     await page.locator('.command-center__directive-input').fill('Improve safety through open research.');
     await page.locator('.command-center__advance-btn').click();
-    await expect.poll(async () => (await gameText(page)).playerOrders?.length).toBe(1);
+    await expect(page.locator('.rail-cos')).toBeVisible();
     expect((await gameText(page)).turn).toBe(0);
 
     await page.locator('.rail-orders__edit').click();
     await expect(page.locator('.command-center__directive-input')).toHaveValue('Improve safety through open research.');
-    expect((await gameText(page)).playerOrders).toEqual([]);
-    fail = true;
+    mock.chiefOk = false;
     await page.locator('.command-center__directive-input').press('Control+Enter');
-    await expect(page.locator('.rail-orders__failed')).toContainText('Could not prepare');
+    await expect(page.locator('.rail-orders__failed')).toContainText('did not answer');
     expect((await page.evaluate(() => (window as any).render_game_to_text())).includes('[AI Error]')).toBe(false);
     expect((await gameText(page)).turn).toBe(0);
-    fail = false;
+    mock.chiefOk = true;
     await page.locator('.rail-orders__retry').click();
-    await expect.poll(async () => (await gameText(page)).playerOrders?.length).toBe(1);
+    await expect(page.locator('.rail-cos')).toBeVisible();
     expect((await gameText(page)).turn).toBe(0);
   });
 

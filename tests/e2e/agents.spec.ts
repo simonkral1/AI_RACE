@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { mockRuling } from './rulingMocks';
 
 /**
  * G1b: with agents enabled (no ?no_llm=1) every faction decision comes from an agent. These tests mock /api/**
@@ -20,7 +21,7 @@ async function mockAgents(page: Page, initial: Partial<Mock> = {}): Promise<Mock
   const mock: Mock = { health: true, decideOk: true, summaryOk: true, respond: { accept: true, reply: 'Agreed.' }, calls: {}, ...initial };
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
-    const path = url.pathname.replace('/api/', '');
+    const path = url.pathname.replace('/api/', '').replace('gm/rule-quarter-quiet', 'gm/rule-quarter');
     mock.calls[path] = (mock.calls[path] ?? 0) + 1;
     const answer = (text: string) => JSON.stringify({ answer: text });
     switch (path) {
@@ -32,6 +33,14 @@ async function mockAgents(page: Page, initial: Partial<Mock> = {}): Promise<Mock
       case 'agents/negotiate': {
         const body = route.request().postDataJSON() as { factionId: string };
         return route.fulfill({ json: { output: { to: body.factionId === 'us_lab_a' ? 'us_lab_b' : 'us_lab_a', intent: 'probe', message: 'We are watching your progress.' } } });
+      }
+      case 'gm/rule-quarter':
+        return route.fulfill({ json: { output: mockRuling() } });
+      case 'agents/intent': {
+        const body = route.request().postDataJSON() as { factionId: string };
+        return mock.decideOk
+          ? route.fulfill({ json: { output: { intent: `${body.factionId} carries on with its programme.` } } })
+          : route.fulfill({ status: 500, json: { error: 'agent_error' } });
       }
       case 'agents/decide':
         return mock.decideOk
@@ -148,7 +157,7 @@ test.describe('Agreement offers are answered by the faction agent', () => {
 });
 
 test.describe('A failed agent pauses the quarter', () => {
-  test('decide failure: waiting card, Retry resumes the quarter', async ({ page }) => {
+  test('intent failure: waiting card, Retry resumes the quarter', async ({ page }) => {
     const mock = await mockAgents(page, { decideOk: false });
     await openCampaign(page);
     await page.locator('.command-center__advance-btn').click();
@@ -161,7 +170,7 @@ test.describe('A failed agent pauses the quarter', () => {
     expect((await gameText(page)).turn).toBe(0);
     await page.screenshot({ path: 'output/playwright/agents/waiting.png' });
     // Each faction was tried twice before the pause appeared.
-    expect(mock.calls['agents/decide']).toBeGreaterThanOrEqual(8);
+    expect(mock.calls['agents/intent']).toBeGreaterThanOrEqual(8);
     mock.decideOk = true;
     while (await wait.locator('.agent-wait__btn--retry').count()) {
       await wait.locator('.agent-wait__btn--retry').first().click();
@@ -171,7 +180,7 @@ test.describe('A failed agent pauses the quarter', () => {
     await expect(page.locator('#agentWait')).toHaveCount(0);
   });
 
-  test('"Continue without them" resolves the quarter with no action from that faction and says so in the log', async ({ page }) => {
+  test('"Continue without them" resolves the quarter with no initiative from that faction and says so in the log', async ({ page }) => {
     await mockAgents(page, { decideOk: false });
     await openCampaign(page);
     await page.locator('.command-center__advance-btn').click();
@@ -184,11 +193,12 @@ test.describe('A failed agent pauses the quarter', () => {
     await expect.poll(async () => (await gameText(page)).turn, { timeout: 15000 }).toBe(1);
     await clearEvent(page);
     await page.locator('[data-rail-tab="brief"]').click();
-    await expect(page.locator('[data-rail-panel="brief"]')).toContainText('took no action this quarter');
+    await expect(page.locator('[data-rail-panel="brief"]')).toContainText('took no initiative this quarter');
     await expect(page.locator('body')).not.toContainText('[AI Error]');
   });
 
-  test('a missing analyst summary never blocks: the Brief says so and Retry fetches it', async ({ page }) => {
+  test('a ruled quarter needs no analyst summary: a failing analyst never blocks it and the Brief shows the ruling', async ({ page }) => {
+    // Premise changed (GM2): the ruling carries the narrative, so the end-of-quarter analyst summary is no longer requested.
     const mock = await mockAgents(page, { summaryOk: false });
     await openCampaign(page);
     await page.locator('.command-center__advance-btn').click();
@@ -196,11 +206,9 @@ test.describe('A failed agent pauses the quarter', () => {
     await clearEvent(page);
     await page.locator('[data-rail-tab="brief"]').click();
     const brief = page.locator('[data-rail-panel="brief"]');
-    await expect(brief).toContainText('The analyst summary did not arrive', { timeout: 20000 });
+    await expect(brief.locator('.rail-brief__ruling')).toContainText('Partly succeeded');
     await expect(page.locator('body')).not.toContainText('[AI Error]');
-    mock.summaryOk = true;
-    await page.locator('.rail-brief__narrative-retry').click();
-    await expect(brief).toContainText('The quarter closed quietly', { timeout: 10000 });
+    expect(mock.calls['gm/turn-summary'] ?? 0).toBe(0);
   });
 });
 

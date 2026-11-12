@@ -58,6 +58,9 @@ export const ENDPOINT_TIER: Record<string, AgentTier> = {
   'agents/negotiate': 'operational',
   'agents/respond': 'operational',
   'agents/comms': 'operational',
+  'agents/intent': 'operational',
+  'gm/chief-of-staff': 'operational',
+  'gm/rule-quarter-quiet': 'operational',
   'gm/advice': 'operational',
   'gm/ask': 'operational',
   'gm/explain': 'operational',
@@ -68,6 +71,7 @@ export const ENDPOINT_TIER: Record<string, AgentTier> = {
   'agents/launch-decision': 'strategic',
   'agents/crisis-response': 'strategic',
   'gm/adjudicate': 'strategic',
+  'gm/rule-quarter': 'strategic',
   'gm/retrospective': 'strategic',
 };
 

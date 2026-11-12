@@ -116,28 +116,27 @@ describe('brief model', () => {
   });
 });
 
-describe('prepared posture from the interpreter', () => {
+describe('prepared posture from the chief of staff', () => {
   beforeEach(() => {
     resetRailState();
   });
 
-  it('is kept when the result carries a posture, and committed once when the quarter advances', async () => {
-    const { app, gamemaster, hooks } = await import('../../src/ui/app/appState.js');
+  const answerWith = (output: unknown) => vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ output }) })));
+
+  it('is kept when the reply carries a posture, and committed once when the quarter advances', async () => {
+    const { app, hooks } = await import('../../src/ui/app/appState.js');
     const directives = await import('../../src/ui/app/directives.js');
     hooks.render = vi.fn();
     app.state = createInitialState();
     app.playerFactionId = 'us_lab_a';
     app.isAdvancing = false;
-    vi.spyOn(gamemaster, 'interpretDirectiveActions').mockResolvedValue({
-      orders: [{ actionId: 'research_safety', openness: 'open' }],
-      source: 'llm',
-      note: 'Plan',
-      posture: { capability: 40, safety: 45, products: 15 },
-    } as never);
+    app.lockedDirectives = [];
+    answerWith({ plan: 'Shift ten points to safety.', expectation: 'It costs nothing up front; research on capability slows a little.', posture: { capability: 40, safety: 45, products: 15 } });
 
     directives.submitDirective('Do a safety sprint and shift ten points to safety.');
     await vi.waitFor(() => expect(app.directiveInterpretationPending).toBe(false));
     expect(app.directiveInterpretationSource).toBe('llm');
+    expect(app.cosReplies[0]?.plan).toBe('Shift ten points to safety.');
     expect(rail.preparedPosture).toEqual({ capability: 40, safety: 45, products: 15 });
     expect(app.state.factions.us_lab_a.posture).toMatchObject({ capability: 55, safety: 30, products: 15 });
 
@@ -148,27 +147,31 @@ describe('prepared posture from the interpreter', () => {
     expect(app.state.factions.us_lab_a.posture).toMatchObject({ capability: 40, safety: 45, products: 15 });
     expect(rail.preparedPosture).toBeNull();
     app.isAdvancing = false;
+    vi.unstubAllGlobals();
   });
 
-  it('a posture-only result is a prepared plan, and a failure never contains a raw error marker', async () => {
-    const { app, gamemaster, hooks } = await import('../../src/ui/app/appState.js');
+  it('a reply with a question is a prepared plan, and a failure never contains a raw error marker', async () => {
+    const { app, hooks } = await import('../../src/ui/app/appState.js');
     const directives = await import('../../src/ui/app/directives.js');
     hooks.render = vi.fn();
     app.state = createInitialState();
     app.lockedDirectives = [];
-    const spy = vi.spyOn(gamemaster, 'interpretDirectiveActions');
-    spy.mockResolvedValue({ orders: [], source: 'llm', note: 'Plan', posture: { safety: 55 } } as never);
-    directives.submitDirective('Move more compute to safety.');
+    app.cosReplies = [];
+    answerWith({ plan: 'Start talks with the Gulf.', expectation: 'Expect to spend some capital and some trust.', question: 'Do you want this kept quiet?' });
+    directives.submitDirective('Start talks with the Gulf about hosting compute.');
     await vi.waitFor(() => expect(app.directiveInterpretationPending).toBe(false));
     expect(app.directiveInterpretationSource).toBe('llm');
-    expect(app.preparedDirective).toBe('Move more compute to safety.');
+    expect(app.preparedDirective).toBe('Start talks with the Gulf about hosting compute.');
+    expect(app.cosReplies[0]?.question).toContain('quiet');
 
     app.lockedDirectives = [];
-    spy.mockResolvedValue({ orders: [], source: 'error', note: '[AI Error] Unable to interpret directive. Check LLM connection and retry.' });
+    app.cosReplies = [];
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) })));
     directives.submitDirective('Do something.');
     await vi.waitFor(() => expect(app.directiveInterpretationPending).toBe(false));
     expect(app.directiveInterpretationSource).toBe('error');
     expect(app.directiveInterpretationNote).not.toContain('[AI Error]');
-    expect(app.directiveInterpretationNote).toBe(directives.INTERPRETER_FAILED);
+    expect(app.directiveInterpretationNote).toBe(directives.CHIEF_OF_STAFF_NOTE);
+    vi.unstubAllGlobals();
   });
 });

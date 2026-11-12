@@ -22,7 +22,7 @@ import { ACTION_REVIEW_AI_ERROR, app, gamemaster, hooks, lastInboundTurnByFactio
 import { renderGamemasterPanelUI, updateGamemasterNarrative } from './gamemasterPanel.js';
 import { areAllied, formAlliance, renderEventPanel, renderWorldMapPanel } from './panels.js';
 import { updateGamemasterModalState } from './modals.js';
-import { takePreparedOffers, clearDirectiveQueue, findInvalidTargetedOrder, prepareDirectivePlan, readPlayerOrders, renderOrdersSection, submitDirective, summarizeOrdersForDirectiveNote } from './directives.js';
+import { takePreparedLaunch, takePreparedOffers, clearDirectiveQueue, findInvalidTargetedOrder, prepareDirectivePlan, readPlayerOrders, renderOrdersSection, submitDirective, summarizeOrdersForDirectiveNote } from './directives.js';
 import { setTurnAdvanceLoading, withRequestTimeout } from './asyncUi.js';
 import { TurnSnapshot, buildDeterministicActionReviewItems, buildTurnActionReviewDrafts, buildTurnMechanicsExplanation, buildTurnNarrativeEntries, buildTurnNetDeltas, captureTurnSnapshot, narrateActionReviewItems } from './actionReview.js';
 import { confirmResearchBeforeAdvance } from '../research/advancePrompt.js';
@@ -33,6 +33,12 @@ import { AGREEMENT_LABELS } from '../../core/campaign.js';
 import { agentsEnabled, runAgentStep, type StepResult } from '../../ai/agentRetry.js';
 import { askAgentWait } from '../components/AgentWait.js';
 import { requestAnalystText } from './gamemasterPanel.js';
+import { collectFactionIntent, launchChoiceFor, NO_INTENT_TEXT, type FactionIntent } from '../../ai/intents.js';
+import { composePlayerIntent, requestQuarterRuling } from '../../ai/rulingFlow.js';
+import { AgentStepFailure } from '../../ai/agentRetry.js';
+import { clearDueFollowUps, resolveQuarterByRuling, type Intent, type QuarterRecord } from '../../core/adjudication/index.js';
+import { getActionIssue } from '../../core/actionRules.js';
+import { VERDICT_LABELS } from '../rail/briefModel.js';
 
 export const applyEventEffects = (effects: EventEffect[], factionId: string): void => {
   applyEventEffectsCore(effects, factionId, app.state);
@@ -105,6 +111,109 @@ export const triggerEvent = async (): Promise<void> => {
   renderEventPanel();
 };
 
+
+interface RulingQuarterParams {
+  nameOf: (factionId: string) => string;
+  guarded: <T>(factionId: string, attempt: () => Promise<T>) => Promise<StepResult<T>>;
+  negotiationRound: NegotiationExchange[];
+}
+
+/**
+ * A quarter resolved by ruling (agents on). Negotiation and alliance consent have happened. Here: every AI faction states an
+ * intent (in parallel; a launch decision comes first for a lab that can launch), offers are answered by the targets' agents,
+ * the gamemaster rules on all intents together (one call, repaired then clamped), and the engine resolves the quarter with
+ * that ruling. A failed call pauses with Retry; nothing is substituted by a script.
+ */
+const runRulingQuarter = async ({ nameOf, guarded, negotiationRound }: RulingQuarterParams): Promise<QuarterRecord | null> => {
+  setTurnAdvanceLoading(true, 'Factions are deciding what to do...');
+  setWorldMapStatus('Intents: agents deciding');
+  const playerId = app.playerFactionId;
+  const aiFactionIds = Object.keys(app.state.factions).filter((factionId) => factionId !== playerId);
+  const postureBefore = new Map(aiFactionIds.map((factionId) => [factionId, { ...app.state.factions[factionId].posture }]));
+  applyAiPostures(app.state, playerId);
+  const collected = await Promise.all(aiFactionIds.map(async (factionId) => {
+    const playerCommsContext = [buildFactionDecisionContext(factionId), buildNegotiationContext(negotiationRound, app.state, factionId)].filter(Boolean).join('\n') || undefined;
+    const result = await guarded(factionId, async () => {
+      const intent = await collectFactionIntent(app.state, factionId, { playerCommsContext });
+      if (!intent) throw new AgentStepFailure(`${nameOf(factionId)} gave no intent.`);
+      return intent;
+    });
+    if (result.status === 'ok') {
+      applyDecisionOutcome(app.state, factionId, result.value.outcome);
+      return { factionId, intent: result.value as FactionIntent | null };
+    }
+    app.state.factions[factionId].posture = postureBefore.get(factionId)!;
+    app.state.log.push(`${nameOf(factionId)} took no initiative this quarter: its agent did not reply and you chose to continue without them.`);
+    return { factionId, intent: null as FactionIntent | null };
+  }));
+
+  // Agreement offers: the agents' own and any written in the player's orders; each target's agent answers.
+  const offersByFaction: Record<string, AgreementOffer[]> = Object.fromEntries(collected.filter((c) => c.intent?.outcome.offers?.length).map((c) => [c.factionId, c.intent!.outcome.offers!]));
+  const playerOffers = takePreparedOffers();
+  if (playerOffers.length) offersByFaction[playerId] = playerOffers;
+  if (Object.keys(offersByFaction).length) {
+    setTurnAdvanceLoading(true, 'Agents answering agreement offers...');
+    setWorldMapStatus('Agreement offers under review');
+    const outcomes = await runAgentOffers(app.state, offersByFaction, playerId, async (agreement) => {
+      const result = await guarded(agreement.targetId, () => requestAgreementConsent(app.state, agreement, []));
+      if (result.status === 'ok') return result.value;
+      app.state.log.push(`[Diplomacy] ${nameOf(agreement.targetId)} gave no answer to ${nameOf(agreement.proposerId)}'s offer: its agent did not reply and you chose to continue without them.`);
+      return null;
+    });
+    for (const { agreement, status, reply } of outcomes) {
+      const label = AGREEMENT_LABELS[agreement.kind];
+      if (status === 'player') {
+        appendFactionChatMessage(agreement.proposerId, { role: 'assistant', content: `We are offering you ${label}. Written terms are below. Accept to put them in force, or decline.`, timestamp: Date.now() });
+        app.turnNarrativeFeed = [`${nameOf(agreement.proposerId)} offers you ${label}.`, ...app.turnNarrativeFeed].slice(0, 24);
+      } else if (status !== 'unanswered') {
+        app.state.log.push(`[Diplomacy] ${nameOf(agreement.targetId)} ${status === 'accepted' ? 'accepted' : 'declined'} ${nameOf(agreement.proposerId)}'s offer of ${label}: ${reply}`);
+        app.turnNarrativeFeed = [`${label}: ${nameOf(agreement.targetId)} ${status} ${nameOf(agreement.proposerId)}'s offer.`, ...app.turnNarrativeFeed].slice(0, 24);
+        app.latestNegotiations = [...app.latestNegotiations, { turn: app.state.turn, fromFactionId: agreement.targetId, toFactionId: agreement.proposerId, intent: status === 'accepted' ? 'alliance_formed' : 'alliance_declined', message: reply ?? '' }];
+      }
+    }
+    renderWorldMapPanel();
+  }
+
+  // Every faction's intent, the player's verbatim.
+  const playerText = composePlayerIntent(app.lockedDirectives) || NO_INTENT_TEXT;
+  const intents: Intent[] = [
+    { factionId: playerId, text: playerText, turn: app.state.turn },
+    ...collected.map((c): Intent => ({ factionId: c.factionId, text: c.intent?.text ?? NO_INTENT_TEXT, turn: app.state.turn })),
+  ];
+  // Launch moves stay with each faction's own launch decision: the race itself is physics the gamemaster cannot rule on.
+  const choices: Record<string, ActionChoice[]> = Object.fromEntries(collected.map((c) => [c.factionId, launchChoiceFor(c.intent)]));
+  if (takePreparedLaunch() && !getActionIssue(app.state, playerId, { actionId: 'deploy_agi', openness: 'open' }, app.state.turn + 1)) choices[playerId] = [{ actionId: 'deploy_agi', openness: 'open' }];
+
+  setTurnAdvanceLoading(true, 'The gamemaster is ruling on the quarter...');
+  setWorldMapStatus('Gamemaster ruling');
+  const ruled = await runAgentStep({
+    attempt: async () => {
+      const result = await requestQuarterRuling(app.state, intents);
+      if (!result) throw new AgentStepFailure('The gamemaster gave no ruling.');
+      return result;
+    },
+    onWait: ({ reason }) => {
+      setWorldMapStatus('Waiting for the gamemaster');
+      return askAgentWait('the gamemaster', reason);
+    },
+  });
+  const empty = { rulings: [], worldEffects: [], situationChanges: [] };
+  if (ruled.status !== 'ok') app.state.log.push('The gamemaster did not rule on this quarter and you chose to continue without it: only the ordinary business of the quarter happened.');
+
+  setTurnAdvanceLoading(true, 'Resolving outcomes...');
+  setWorldMapStatus('Resolving quarter');
+  const record = resolveQuarterByRuling(app.state, ruled.status === 'ok' ? ruled.value.ruling : empty, app.rng, { playerFactionId: playerId, intents, choices, diplomacy: { agentsDecide: true } });
+  if (record && ruled.status === 'ok') {
+    // What the repair loop already bounded joins what the engine bounded as it applied the ruling.
+    for (const note of ruled.value.clamped) {
+      const owner = record.records.find((r) => note.startsWith(`Ruling for ${nameOf(r.factionId)}`));
+      if (owner) owner.clamped.push(note.replace(/^Ruling for [^:]+: /, '')); else record.worldClamped.push(note);
+    }
+  }
+  clearDueFollowUps(app.state);
+  return record;
+};
+
 export const advance = async (): Promise<void> => {
   if (app.state.gameOver) return;
   if (app.pendingEvent) {
@@ -114,7 +223,8 @@ export const advance = async (): Promise<void> => {
   if (app.isAdvancing || app.directiveInterpretationPending) return;
   if (app.directiveDraft.trim()) { submitDirective(app.directiveDraft); return; }
   const queued = app.lockedDirectives.join(' | ').trim();
-  if (queued && app.preparedDirective !== queued) { await prepareDirectivePlan(); return; }
+  // With agents on, a chief of staff that did not answer does not hold the quarter: the orders go to the gamemaster as written.
+  if (queued && app.preparedDirective !== queued && !(agentsEnabled() && app.directiveInterpretationSource === 'error')) { await prepareDirectivePlan(); return; }
   if (!(await confirmResearchBeforeAdvance())) return;
   app.isAdvancing = true;
   hooks.render(app.state);
@@ -291,80 +401,87 @@ export const advance = async (): Promise<void> => {
     }
     choices[app.playerFactionId] = playerOrdersThisTurn;
 
-    setTurnAdvanceLoading(true, 'Collecting faction decisions...');
-    setWorldMapStatus('Action phase — agents deciding');
-    const aiFactionIds = Object.keys(app.state.factions).filter((factionId) => factionId !== app.playerFactionId);
-    // Posture: the scripted default is what a faction's agent sees as `defaultThisQuarter` and keeps when it
-    // replies without a posture. A faction that is skipped keeps last quarter's posture unchanged.
-    const postureBefore = new Map(aiFactionIds.map((factionId) => [factionId, { ...app.state.factions[factionId].posture }]));
-    applyAiPostures(app.state, app.playerFactionId);
-    const aiChoices = await Promise.all(
-      aiFactionIds.map(async (factionId) => {
-        const playerCommsContext = [
-          buildFactionDecisionContext(factionId),
-          buildNegotiationContext(negotiationRound, app.state, factionId),
-        ].filter(Boolean).join('\n') || undefined;
-        const decide = async (): Promise<{ actions: ActionChoice[]; outcome: DecisionOutcome }> => {
-          // The agent may also choose its compute posture and its research, and decides launches itself.
-          const outcome: DecisionOutcome = {};
-          const actions = await decideActions(app.state, factionId, app.rng, { playerCommsContext, outcome, strict });
-          return { actions, outcome };
-        };
-        if (!strict) {
-          const { actions, outcome } = await decide();
-          applyDecisionOutcome(app.state, factionId, outcome);
-          return { factionId, actions, offers: [] as AgreementOffer[] };
-        }
-        const result = await guarded(factionId, decide);
-        if (result.status === 'ok') {
-          applyDecisionOutcome(app.state, factionId, result.value.outcome);
-          return { factionId, actions: result.value.actions, offers: result.value.outcome.offers ?? [] };
-        }
-        // Continue without them: no action, no posture change, no research started this quarter.
-        app.state.factions[factionId].posture = postureBefore.get(factionId)!;
-        app.state.log.push(`${nameOf(factionId)} took no action this quarter: its agent did not reply and you chose to continue without them.`);
-        return { factionId, actions: [] as ActionChoice[], offers: [] as AgreementOffer[] };
-      }),
-    );
-    for (const aiChoice of aiChoices) {
-      choices[aiChoice.factionId] = aiChoice.actions;
-    }
-
-    // Agreement offers come from the agents' decide replies; each target's own agent answers (a player target keeps it
-    // pending in Talk). With agents on, the engine's scripted proposals and answers are off (see resolveTurn below).
+    let rulingRecord: QuarterRecord | null = null;
     if (strict) {
-      const offersByFaction: Record<string, AgreementOffer[]> = Object.fromEntries(aiChoices.filter((c) => c.offers.length).map((c) => [c.factionId, c.offers]));
-      // Offers in the player's own orders ("Offer X a deployment pause") go through the same path: the target's agent answers.
-      const playerOffers = takePreparedOffers();
-      if (playerOffers.length) offersByFaction[app.playerFactionId] = playerOffers;
-      if (Object.keys(offersByFaction).length) {
-        setTurnAdvanceLoading(true, 'Agents answering agreement offers...');
-        setWorldMapStatus('Agreement offers under review');
-        const outcomes = await runAgentOffers(app.state, offersByFaction, app.playerFactionId, async (agreement) => {
-          const result = await guarded(agreement.targetId, () => requestAgreementConsent(app.state, agreement, []));
-          if (result.status === 'ok') return result.value;
-          app.state.log.push(`[Diplomacy] ${nameOf(agreement.targetId)} gave no answer to ${nameOf(agreement.proposerId)}'s offer: its agent did not reply and you chose to continue without them.`);
-          return null;
-        });
-        for (const { agreement, status, reply } of outcomes) {
-          const label = AGREEMENT_LABELS[agreement.kind];
-          if (status === 'player') {
-            appendFactionChatMessage(agreement.proposerId, { role: 'assistant', content: `We are offering you ${label}. Written terms are below. Accept to put them in force, or decline.`, timestamp: Date.now() });
-            app.turnNarrativeFeed = [`${nameOf(agreement.proposerId)} offers you ${label}.`, ...app.turnNarrativeFeed].slice(0, 24);
-          } else if (status !== 'unanswered') {
-            app.state.log.push(`[Diplomacy] ${nameOf(agreement.targetId)} ${status === 'accepted' ? 'accepted' : 'declined'} ${nameOf(agreement.proposerId)}'s offer of ${label}: ${reply}`);
-            app.turnNarrativeFeed = [`${label}: ${nameOf(agreement.targetId)} ${status} ${nameOf(agreement.proposerId)}'s offer.`, ...app.turnNarrativeFeed].slice(0, 24);
-            app.latestNegotiations = [...app.latestNegotiations, { turn: app.state.turn, fromFactionId: agreement.targetId, toFactionId: agreement.proposerId, intent: status === 'accepted' ? 'alliance_formed' : 'alliance_declined', message: reply ?? '' }];
+      rulingRecord = await runRulingQuarter({ nameOf, guarded, negotiationRound });
+      setWorldMapStatus(null);
+    } else {
+      setTurnAdvanceLoading(true, 'Collecting faction decisions...');
+      setWorldMapStatus('Action phase — agents deciding');
+      const aiFactionIds = Object.keys(app.state.factions).filter((factionId) => factionId !== app.playerFactionId);
+      // Posture: the scripted default is what a faction's agent sees as `defaultThisQuarter` and keeps when it
+      // replies without a posture. A faction that is skipped keeps last quarter's posture unchanged.
+      const postureBefore = new Map(aiFactionIds.map((factionId) => [factionId, { ...app.state.factions[factionId].posture }]));
+      applyAiPostures(app.state, app.playerFactionId);
+      const aiChoices = await Promise.all(
+        aiFactionIds.map(async (factionId) => {
+          const playerCommsContext = [
+            buildFactionDecisionContext(factionId),
+            buildNegotiationContext(negotiationRound, app.state, factionId),
+          ].filter(Boolean).join('\n') || undefined;
+          const decide = async (): Promise<{ actions: ActionChoice[]; outcome: DecisionOutcome }> => {
+            // The agent may also choose its compute posture and its research, and decides launches itself.
+            const outcome: DecisionOutcome = {};
+            const actions = await decideActions(app.state, factionId, app.rng, { playerCommsContext, outcome, strict });
+            return { actions, outcome };
+          };
+          if (!strict) {
+            const { actions, outcome } = await decide();
+            applyDecisionOutcome(app.state, factionId, outcome);
+            return { factionId, actions, offers: [] as AgreementOffer[] };
           }
-        }
-        renderWorldMapPanel();
+          const result = await guarded(factionId, decide);
+          if (result.status === 'ok') {
+            applyDecisionOutcome(app.state, factionId, result.value.outcome);
+            return { factionId, actions: result.value.actions, offers: result.value.outcome.offers ?? [] };
+          }
+          // Continue without them: no action, no posture change, no research started this quarter.
+          app.state.factions[factionId].posture = postureBefore.get(factionId)!;
+          app.state.log.push(`${nameOf(factionId)} took no action this quarter: its agent did not reply and you chose to continue without them.`);
+          return { factionId, actions: [] as ActionChoice[], offers: [] as AgreementOffer[] };
+        }),
+      );
+      for (const aiChoice of aiChoices) {
+        choices[aiChoice.factionId] = aiChoice.actions;
       }
-    }
 
-    setTurnAdvanceLoading(true, 'Resolving outcomes...');
-    setWorldMapStatus('Resolving quarter');
-    resolveTurn(app.state, choices, app.rng, app.playerFactionId, { agentsDecide: strict });
-    setWorldMapStatus(null);
+      // Agreement offers come from the agents' decide replies; each target's own agent answers (a player target keeps it
+      // pending in Talk). With agents on, the engine's scripted proposals and answers are off (see resolveTurn below).
+      if (strict) {
+        const offersByFaction: Record<string, AgreementOffer[]> = Object.fromEntries(aiChoices.filter((c) => c.offers.length).map((c) => [c.factionId, c.offers]));
+        // Offers in the player's own orders ("Offer X a deployment pause") go through the same path: the target's agent answers.
+        const playerOffers = takePreparedOffers();
+        if (playerOffers.length) offersByFaction[app.playerFactionId] = playerOffers;
+        if (Object.keys(offersByFaction).length) {
+          setTurnAdvanceLoading(true, 'Agents answering agreement offers...');
+          setWorldMapStatus('Agreement offers under review');
+          const outcomes = await runAgentOffers(app.state, offersByFaction, app.playerFactionId, async (agreement) => {
+            const result = await guarded(agreement.targetId, () => requestAgreementConsent(app.state, agreement, []));
+            if (result.status === 'ok') return result.value;
+            app.state.log.push(`[Diplomacy] ${nameOf(agreement.targetId)} gave no answer to ${nameOf(agreement.proposerId)}'s offer: its agent did not reply and you chose to continue without them.`);
+            return null;
+          });
+          for (const { agreement, status, reply } of outcomes) {
+            const label = AGREEMENT_LABELS[agreement.kind];
+            if (status === 'player') {
+              appendFactionChatMessage(agreement.proposerId, { role: 'assistant', content: `We are offering you ${label}. Written terms are below. Accept to put them in force, or decline.`, timestamp: Date.now() });
+              app.turnNarrativeFeed = [`${nameOf(agreement.proposerId)} offers you ${label}.`, ...app.turnNarrativeFeed].slice(0, 24);
+            } else if (status !== 'unanswered') {
+              app.state.log.push(`[Diplomacy] ${nameOf(agreement.targetId)} ${status === 'accepted' ? 'accepted' : 'declined'} ${nameOf(agreement.proposerId)}'s offer of ${label}: ${reply}`);
+              app.turnNarrativeFeed = [`${label}: ${nameOf(agreement.targetId)} ${status} ${nameOf(agreement.proposerId)}'s offer.`, ...app.turnNarrativeFeed].slice(0, 24);
+              app.latestNegotiations = [...app.latestNegotiations, { turn: app.state.turn, fromFactionId: agreement.targetId, toFactionId: agreement.proposerId, intent: status === 'accepted' ? 'alliance_formed' : 'alliance_declined', message: reply ?? '' }];
+            }
+          }
+          renderWorldMapPanel();
+        }
+      }
+
+      setTurnAdvanceLoading(true, 'Resolving outcomes...');
+      setWorldMapStatus('Resolving quarter');
+      resolveTurn(app.state, choices, app.rng, app.playerFactionId, { agentsDecide: strict });
+      setWorldMapStatus(null);
+
+    }
     const turnLog = getVisibleLog(app.state, app.playerFactionId, app.state.log.slice(turnLogStart));
 
     // Record turn advance to gamemaster history
@@ -373,107 +490,121 @@ export const advance = async (): Promise<void> => {
       type: 'turn_advanced',
     });
 
-    const mechanicsExplanation = buildTurnMechanicsExplanation(
-      beforeSnapshot,
-      app.state,
-      app.playerFactionId,
-      playerOrdersThisTurn,
-      playerDirectiveThisTurn,
-      choices,
-      turnLog,
-    );
-    const afterSnapshot = captureTurnSnapshot(app.state, app.playerFactionId);
-    let playerNetDeltas: ActionReviewRequest['netDeltas'] | undefined;
-    if (beforeSnapshot && afterSnapshot) {
-      const entries = buildTurnNarrativeEntries(
-        app.state.turn,
+    const resolvedState = structuredClone(app.state);
+    const resolvedFactionId = app.playerFactionId;
+    if (strict) {
+      // A ruled quarter: the ruling replaces the per-action review and the analyst's turn summary. The Brief reads state.rulings.
+      app.latestActionReviewItems = [];
+      app.pendingActionReviewItems = [];
+      app.actionReviewGenerationKey += 1;
+      app.gamemasterNarrative = '';
+      const own = rulingRecord?.records.find((r) => r.factionId === app.playerFactionId);
+      const lines = [
+        ...(own ? [`${VERDICT_LABELS[own.verdict]}: ${own.narrative}`] : []),
+        ...(rulingRecord?.worldNarrative ? [rulingRecord.worldNarrative] : []),
+      ];
+      app.turnNarrativeFeed = [...lines, ...app.turnNarrativeFeed].slice(0, 24);
+    } else {
+      const mechanicsExplanation = buildTurnMechanicsExplanation(
         beforeSnapshot,
-        afterSnapshot,
+        app.state,
+        app.playerFactionId,
         playerOrdersThisTurn,
         playerDirectiveThisTurn,
         choices,
-        app.state,
-        app.playerFactionId,
         turnLog,
       );
-      playerNetDeltas = buildTurnNetDeltas(beforeSnapshot, afterSnapshot);
-      app.turnNarrativeFeed = [directivePlanSummary, ...entries, ...app.turnNarrativeFeed].slice(0, 24);
-    } else {
-      app.turnNarrativeFeed = [directivePlanSummary, `Turn ${app.state.turn}: ${mechanicsExplanation}`, ...app.turnNarrativeFeed].slice(0, 24);
-    }
+      const afterSnapshot = captureTurnSnapshot(app.state, app.playerFactionId);
+      let playerNetDeltas: ActionReviewRequest['netDeltas'] | undefined;
+      if (beforeSnapshot && afterSnapshot) {
+        const entries = buildTurnNarrativeEntries(
+          app.state.turn,
+          beforeSnapshot,
+          afterSnapshot,
+          playerOrdersThisTurn,
+          playerDirectiveThisTurn,
+          choices,
+          app.state,
+          app.playerFactionId,
+          turnLog,
+        );
+        playerNetDeltas = buildTurnNetDeltas(beforeSnapshot, afterSnapshot);
+        app.turnNarrativeFeed = [directivePlanSummary, ...entries, ...app.turnNarrativeFeed].slice(0, 24);
+      } else {
+        app.turnNarrativeFeed = [directivePlanSummary, `Turn ${app.state.turn}: ${mechanicsExplanation}`, ...app.turnNarrativeFeed].slice(0, 24);
+      }
 
-    const actionReviewDrafts = buildTurnActionReviewDrafts(choices, app.state, app.state.turn);
-    const deterministicReviewItems = buildDeterministicActionReviewItems(
-      actionReviewDrafts,
-      playerDirectiveThisTurn,
-      playerNetDeltas,
-    );
-    app.latestActionReviewItems = deterministicReviewItems;
-    app.pendingActionReviewItems = [...deterministicReviewItems];
-    if (deterministicReviewItems.length > 0) {
-      const publicCount = deterministicReviewItems.filter((item) => item.visibility === 'public').length;
-      const privateCount = deterministicReviewItems.length - publicCount;
-      app.turnNarrativeFeed = [
-        `Action review ready: ${deterministicReviewItems.length} entries (${publicCount} public, ${privateCount} private).`,
-        ...app.turnNarrativeFeed,
-      ].slice(0, 24);
-      hooks.render(app.state);
-    }
-    const reviewGenerationKey = ++app.actionReviewGenerationKey;
-    const resolvedState = structuredClone(app.state);
-    const resolvedFactionId = app.playerFactionId;
-    void (async () => {
-      // Only the player's own actions are narrated by an agent. Rival actions keep their factual
-      // review text: narrating every action meant a dozen agent calls per quarter, each spawning a
-      // process, which slowed the whole turn and timed out under load.
-      const playerDraftIndexes = actionReviewDrafts
-        .map((draft, index) => (draft.isPlayer ? index : -1))
-        .filter((index) => index >= 0);
-      const narrated = await narrateActionReviewItems(
-        playerDraftIndexes.map((index) => actionReviewDrafts[index]),
-        resolvedState,
-        beforeSnapshotsByFaction,
-        turnLog,
+      const actionReviewDrafts = buildTurnActionReviewDrafts(choices, app.state, app.state.turn);
+      const deterministicReviewItems = buildDeterministicActionReviewItems(
+        actionReviewDrafts,
         playerDirectiveThisTurn,
         playerNetDeltas,
       );
-      if (reviewGenerationKey !== app.actionReviewGenerationKey) return;
-      const narratedByIndex = new Map(playerDraftIndexes.map((index, position) => [index, narrated[position]]));
-      const merged = actionReviewDrafts.map((draft, index) => {
-        const item = narratedByIndex.get(index);
-        const deterministic = deterministicReviewItems[index];
-        if (item && item.source !== 'error') return item;
-        if (deterministic) return deterministic;
-        return item ?? { ...draft, source: 'error' as const, evaluation: ACTION_REVIEW_AI_ERROR };
-      });
-      app.latestActionReviewItems = merged;
-      const keepPendingQueue = app.pendingActionReviewItems.length > 0;
-      app.pendingActionReviewItems = keepPendingQueue ? [...merged] : [];
-      app.turnNarrativeFeed = ['Analyst finished action-by-action review.', ...app.turnNarrativeFeed].slice(0, 24);
-      hooks.render(app.state);
-    })();
+      app.latestActionReviewItems = deterministicReviewItems;
+      app.pendingActionReviewItems = [...deterministicReviewItems];
+      if (deterministicReviewItems.length > 0) {
+        const publicCount = deterministicReviewItems.filter((item) => item.visibility === 'public').length;
+        const privateCount = deterministicReviewItems.length - publicCount;
+        app.turnNarrativeFeed = [
+          `Action review ready: ${deterministicReviewItems.length} entries (${publicCount} public, ${privateCount} private).`,
+          ...app.turnNarrativeFeed,
+        ].slice(0, 24);
+        hooks.render(app.state);
+      }
+      const reviewGenerationKey = ++app.actionReviewGenerationKey;
+      void (async () => {
+        // Only the player's own actions are narrated by an agent. Rival actions keep their factual
+        // review text: narrating every action meant a dozen agent calls per quarter, each spawning a
+        // process, which slowed the whole turn and timed out under load.
+        const playerDraftIndexes = actionReviewDrafts
+          .map((draft, index) => (draft.isPlayer ? index : -1))
+          .filter((index) => index >= 0);
+        const narrated = await narrateActionReviewItems(
+          playerDraftIndexes.map((index) => actionReviewDrafts[index]),
+          resolvedState,
+          beforeSnapshotsByFaction,
+          turnLog,
+          playerDirectiveThisTurn,
+          playerNetDeltas,
+        );
+        if (reviewGenerationKey !== app.actionReviewGenerationKey) return;
+        const narratedByIndex = new Map(playerDraftIndexes.map((index, position) => [index, narrated[position]]));
+        const merged = actionReviewDrafts.map((draft, index) => {
+          const item = narratedByIndex.get(index);
+          const deterministic = deterministicReviewItems[index];
+          if (item && item.source !== 'error') return item;
+          if (deterministic) return deterministic;
+          return item ?? { ...draft, source: 'error' as const, evaluation: ACTION_REVIEW_AI_ERROR };
+        });
+        app.latestActionReviewItems = merged;
+        const keepPendingQueue = app.pendingActionReviewItems.length > 0;
+        app.pendingActionReviewItems = keepPendingQueue ? [...merged] : [];
+        app.turnNarrativeFeed = ['Analyst finished action-by-action review.', ...app.turnNarrativeFeed].slice(0, 24);
+        hooks.render(app.state);
+      })();
 
-    // Analyst response is LLM-first; deterministic mechanics is fallback only.
-    const playerActions = playerOrdersThisTurn.map((order) => {
-      const action = getAction(order.actionId);
-      return `${action.name} (${order.openness})`;
-    });
-    if (playerDirectiveThisTurn) {
-      playerActions.push(`Directive: ${playerDirectiveThisTurn}`);
+      // Analyst response is LLM-first; deterministic mechanics is fallback only.
+      const playerActions = playerOrdersThisTurn.map((order) => {
+        const action = getAction(order.actionId);
+        return `${action.name} (${order.openness})`;
+      });
+      if (playerDirectiveThisTurn) {
+        playerActions.push(`Directive: ${playerDirectiveThisTurn}`);
+      }
+      void requestAnalystText(
+        'summary',
+        () => gamemaster.narrateTurnSummary(resolvedState, resolvedFactionId, turnLog, playerActions),
+        (analystText) => {
+          app.gamemasterNarrative = analystText;
+          app.turnNarrativeFeed = [`Analyst: ${analystText}`, ...app.turnNarrativeFeed].slice(0, 24);
+          app.gamemasterChatHistory = [
+            ...app.gamemasterChatHistory,
+            { role: 'assistant' as const, content: analystText, timestamp: Date.now() },
+          ];
+        },
+        { isStale: () => reviewGenerationKey !== app.actionReviewGenerationKey },
+      );
     }
-    void requestAnalystText(
-      'summary',
-      () => gamemaster.narrateTurnSummary(resolvedState, resolvedFactionId, turnLog, playerActions),
-      (analystText) => {
-        app.gamemasterNarrative = analystText;
-        app.turnNarrativeFeed = [`Analyst: ${analystText}`, ...app.turnNarrativeFeed].slice(0, 24);
-        app.gamemasterChatHistory = [
-          ...app.gamemasterChatHistory,
-          { role: 'assistant' as const, content: analystText, timestamp: Date.now() },
-        ];
-      },
-      { isStale: () => reviewGenerationKey !== app.actionReviewGenerationKey },
-    );
 
     // Play victory/defeat sounds and record statistics
     if (app.state.gameOver) {

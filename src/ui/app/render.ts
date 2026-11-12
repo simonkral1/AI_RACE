@@ -229,7 +229,6 @@ export const renderCommandCenter = (): void => {
   const rawNarrative = app.gamemasterNarrative;
   const narrative = app.gamemasterLoading ? '' : briefNarrativeText(rawNarrative);
 
-  const orders = readPlayerOrders();
   const failedOrders = app.directiveInterpretationSource === 'error' && app.lockedDirectives.length > 0 && !app.directiveInterpretationPending;
   const preparedPosture = player && rail.preparedPosture ? limitedPosture(player, rail.preparedPosture) : null;
 
@@ -258,7 +257,7 @@ export const renderCommandCenter = (): void => {
         pending: app.directiveInterpretationPending,
         note: app.directiveInterpretationNote,
         source: app.directiveInterpretationSource,
-        orders,
+        replies: [...app.cosReplies],
         preparedPosture,
         suggestions: orderSuggestions(state, playerId),
       },
