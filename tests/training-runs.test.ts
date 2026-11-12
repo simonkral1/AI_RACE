@@ -56,8 +56,8 @@ describe('run requirements', () => {
     expect(getRunRequirements(crash, 'cap_ai_researcher')).toMatchObject({ threshold: 70, duration: 2 });
 
     const verified = createInitialState().factions.us_lab_b;
-    verified.unlockedTechs.add('cap_verified_build'); // final run: one quarter longer
-    expect(getRunRequirements(verified, 'cap_agi_breakthrough')!.duration).toBe(4);
+    verified.unlockedTechs.add('cap_verified_build'); // final run: 50% more capital, same length
+    expect(getRunRequirements(verified, 'cap_agi_breakthrough')).toMatchObject({ duration: 3, capital: 45 });
 
     const reasoning = createInitialState().factions.us_lab_b;
     reasoning.unlockedTechs.add('cap_reasoning'); // 10 less compute for every run
@@ -208,19 +208,19 @@ describe('the final run', () => {
   };
 
   it('moves Verified build\'s +10 assurance from the purchase to the run completion', () => {
-    const { state, id } = finalSetup('cap_verified_build'); // duration 3 + 1 = 4
+    const { state, id } = finalSetup('cap_verified_build'); // duration 3, capital 45
     const lab = state.factions[id];
     lab.safetyScore = 80;
     const gain = (): number => lab.safetyScore;
     quarter(state, 1);
-    expect(getTrainingRun(state, id)).toMatchObject({ techId: 'cap_agi_breakthrough', endTurn: 5 });
+    expect(getTrainingRun(state, id)).toMatchObject({ techId: 'cap_agi_breakthrough', endTurn: 4 });
     const duringRun = gain();
-    quarter(state, 2); quarter(state, 3); quarter(state, 4);
+    quarter(state, 2); quarter(state, 3);
     expect(lab.unlockedTechs.has('cap_agi_breakthrough')).toBe(false);
     expect(lab.canDeployAgi).toBe(false);
     expect(gain() - duringRun).toBeLessThan(10); // validation only: no +10 yet
     const beforeCompletion = gain();
-    quarter(state, 5);
+    quarter(state, 4);
     expect(lab.unlockedTechs.has('cap_agi_breakthrough')).toBe(true);
     expect(lab.canDeployAgi).toBe(true);
     // Generation 4 decays assurance, but the +10 is applied first, so the result is well above decay alone (plus validation).

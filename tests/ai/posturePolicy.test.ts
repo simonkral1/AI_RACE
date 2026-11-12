@@ -12,7 +12,7 @@ describe('choosePosture', () => {
   it('starts at persona defaults', () => {
     const state = createInitialState();
     state.factions.us_lab_b.resources.capital = 50; // neither short of capital nor rich enough to trim products
-    expect(choosePosture(state, 'us_lab_b')).toEqual({ capability: 60, safety: 15, products: 25 });
+    expect(choosePosture(state, 'us_lab_b')).toEqual({ capability: 55, safety: 20, products: 25 });
     state.globalSafety = 80;
     expect(choosePosture(state, 'us_gov')).toEqual({ capability: 20, safety: 45, products: 35 });
     state.globalSafety = 30; // an unsafe world pushes governments toward oversight
@@ -77,7 +77,7 @@ describe('sim: passive no longer keeps pace', () => {
 
   it('passive keeps the default posture all game', async () => {
     const record = await runGame({ seed: 3, policies: { us_lab_a: POLICIES.passive } });
-    expect(record.state!.factions.us_lab_a.posture).toEqual({ capability: 50, safety: 35, products: 15 });
+    expect(record.state!.factions.us_lab_a.posture).toEqual({ capability: 55, safety: 30, products: 15 });
     void mulberry32;
   });
 });

@@ -139,10 +139,10 @@ describe('prepared posture from the interpreter', () => {
     await vi.waitFor(() => expect(app.directiveInterpretationPending).toBe(false));
     expect(app.directiveInterpretationSource).toBe('llm');
     expect(rail.preparedPosture).toEqual({ capability: 40, safety: 45, products: 15 });
-    expect(app.state.factions.us_lab_a.posture).toMatchObject({ capability: 50, safety: 35, products: 15 });
+    expect(app.state.factions.us_lab_a.posture).toMatchObject({ capability: 55, safety: 30, products: 15 });
 
     directives.commitPreparedPosture(); // not advancing: nothing happens
-    expect(app.state.factions.us_lab_a.posture.safety).toBe(35);
+    expect(app.state.factions.us_lab_a.posture.safety).toBe(30);
     app.isAdvancing = true;
     directives.commitPreparedPosture();
     expect(app.state.factions.us_lab_a.posture).toMatchObject({ capability: 40, safety: 45, products: 15 });

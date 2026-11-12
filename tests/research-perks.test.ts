@@ -37,9 +37,9 @@ describe('research output perks', () => {
     const state = createInitialState();
     const base = getResearchOutput(state, 'us_lab_a').total;
     own(state, 'us_lab_a', 'cap_agents');
-    expect(getResearchOutput(state, 'us_lab_a').total).toBeCloseTo(base * 1.2);
+    expect(getResearchOutput(state, 'us_lab_a').total).toBeCloseTo(base * 1.1);
     own(state, 'us_lab_a', 'cap_closed_loop');
-    expect(getResearchOutput(state, 'us_lab_a').total).toBeCloseTo(base * 1.2 * 1.4);
+    expect(getResearchOutput(state, 'us_lab_a').total).toBeCloseTo(base * 1.1 * 1.22);
   });
 
   it('Scale makes free compute count 15% more for research', () => {
@@ -180,10 +180,10 @@ describe('risk perks', () => {
     return state.factions[id];
   };
 
-  it('Crash program adds 0.06 to the launch risk', () => {
+  it('Crash program adds 0.16 to the launch risk', () => {
     const base = createInitialState(); lab(base);
     const crash = createInitialState(); lab(crash); own(crash, 'us_lab_a', 'cap_crash_program');
-    expect(getLaunchRisk(crash, 'us_lab_a').point - getLaunchRisk(base, 'us_lab_a').point).toBeCloseTo(0.06);
+    expect(getLaunchRisk(crash, 'us_lab_a').point - getLaunchRisk(base, 'us_lab_a').point).toBeCloseTo(0.16);
   });
 
   it('Control moves part of the catastrophe chance into contained failure without changing the chance of failing', () => {

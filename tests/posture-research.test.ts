@@ -19,8 +19,8 @@ const sum = (p: { capability: number; safety: number; products: number }): numbe
 describe('posture', () => {
   it('starts every faction at its spec default, integers summing to 100', () => {
     const state = createInitialState();
-    expect(state.factions.us_lab_a.posture).toEqual({ capability: 50, safety: 35, products: 15 });
-    expect(state.factions.us_lab_b.posture).toEqual({ capability: 60, safety: 15, products: 25 });
+    expect(state.factions.us_lab_a.posture).toEqual({ capability: 55, safety: 30, products: 15 });
+    expect(state.factions.us_lab_b.posture).toEqual({ capability: 55, safety: 20, products: 25 });
     expect(state.factions.cn_lab.posture).toEqual({ capability: 65, safety: 20, products: 15 });
     expect(state.factions.us_gov.posture).toEqual({ capability: 20, safety: 45, products: 35 });
     expect(state.factions.cn_gov.posture).toEqual({ capability: 40, safety: 25, products: 35 });
@@ -40,7 +40,7 @@ describe('posture', () => {
     const result = setPosture(state, 'us_lab_a', { capability: 40, safety: 45, products: 15 });
     expect(result.posture).toEqual({ capability: 40, safety: 45, products: 15 });
     expect(result.clamped).toBe(false);
-    expect(result.headroom).toBe(20);
+    expect(result.headroom).toBe(15);
   });
 
   it('clamps a swing larger than 30 points, measured against the quarter-start posture', () => {
@@ -78,7 +78,7 @@ describe('posture', () => {
     const old = JSON.parse(JSON.stringify(serializeState(state)));
     for (const f of Object.values(old.factions) as any[]) { delete f.posture; delete f.postureBase; delete f.researchPools; delete f.researchTargets; f.research = { capabilities: 50, safety: 50, ops: 50, hardPower: 50, policy: 50 }; }
     const migrated = deserializeState(old);
-    expect(migrated.factions.us_lab_b.posture).toEqual({ capability: 60, safety: 15, products: 25 });
+    expect(migrated.factions.us_lab_b.posture).toEqual({ capability: 55, safety: 20, products: 25 });
     expect(getResearchPool(migrated.factions.us_lab_b, 'capability') + getResearchPool(migrated.factions.us_lab_b, 'safety')).toBeCloseTo(50);
     // Old goals pointed into the removed tree: nothing is chosen for anyone.
     expect(migrated.factions.us_lab_b.researchProjects).toEqual({});
@@ -151,8 +151,8 @@ describe('research tracks', () => {
     const R = (8 + getFreeCompute(state, f.id) * 0.9);
     const out = getResearchOutput(state, f.id);
     expect(out.total).toBeCloseTo(R);
-    expect(out.capability).toBeCloseTo(R * 0.5);
-    expect(out.safety).toBeCloseTo(R * 0.35);
+    expect(out.capability).toBeCloseTo(R * 0.55);
+    expect(out.safety).toBeCloseTo(R * 0.3);
     ensureCampaignState(state).factions[f.id].crisis = { type: 'x', turns: 1 };
     expect(getResearchOutput(state, f.id).total).toBeCloseTo(R * 0.8);
   });
@@ -200,11 +200,11 @@ describe('validation', () => {
     const low = getValidationGain(lab, 20);
     lab.safetyScore = 90;
     const high = getValidationGain(lab, 20);
-    expect(low).toBeCloseTo(20 * 0.6 * 0.6);
+    expect(low).toBeCloseTo(20 * 0.35 * 0.6);
     expect(high).toBeLessThan(low);
     lab.safetyScore = 40;
     makeGenerationComplete(state, lab.id, 40);
-    expect(getValidationGain(lab, 20)).toBeCloseTo(20 * 0.6 * 0.6 / (1 + 0.4 * 4));
+    expect(getValidationGain(lab, 20)).toBeCloseTo(20 * 0.35 * 0.6 / (1 + 0.4 * 4));
     expect(getValidationGain(state.factions.us_gov, 20)).toBe(0);
   });
 

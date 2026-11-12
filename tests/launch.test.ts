@@ -211,20 +211,20 @@ describe('AI launch policy', () => {
     expect(source).not.toMatch(/\bpoint\b/);
   });
 
-  it('OpenBrain compares the top of the band to 6%, Nexus the midpoint to 20%, DeepCent the midpoint to 12%', () => {
+  it('OpenBrain compares the band midpoint to 12%, Nexus the midpoint to 22%, DeepCent the midpoint to 22%', () => {
     const ob = decideLaunch(withBand('us_lab_a', 100, ALL_PERKS), 'us_lab_a');
-    expect(ob.tolerance).toBe(0.06);
-    expect(ob.value).toBeCloseTo(ob.band!.high);
+    expect(ob.tolerance).toBe(0.12);
+    expect(ob.value).toBeCloseTo((ob.band!.low + ob.band!.high) / 2);
     expect(ob.launch).toBe(true);
 
     const nexus = decideLaunch(withBand('us_lab_b', 80, ALL_PERKS), 'us_lab_b');
-    expect(nexus.tolerance).toBe(0.20);
+    expect(nexus.tolerance).toBe(0.22);
     expect(nexus.value).toBeCloseTo((nexus.band!.low + nexus.band!.high) / 2);
     expect(nexus.launch).toBe(true); // point 0.14
 
-    const deepcent = decideLaunch(withBand('cn_lab', 80, ALL_PERKS), 'cn_lab');
-    expect(deepcent.tolerance).toBe(0.12);
-    expect(deepcent.launch).toBe(false); // midpoint 0.14 is over 12%
+    const deepcent = decideLaunch(withBand('cn_lab', 70, ALL_PERKS), 'cn_lab');
+    expect(deepcent.tolerance).toBe(0.22);
+    expect(deepcent.launch).toBe(false); // point 0.26 is over 22%
   });
 
   it('waits and does safety work when the band is above tolerance', () => {
@@ -236,11 +236,11 @@ describe('AI launch policy', () => {
   });
 
   it('raises tolerance by 0.10 while a rival has an announced window', () => {
-    const state = withBand('cn_lab', 74, ALL_PERKS); // point 0.02 + 16 * 0.012 = 0.212
+    const state = withBand('cn_lab', 66, ALL_PERKS); // point 0.02 + 24 * 0.012 = 0.308
     expect(decideLaunch(state, 'cn_lab').launch).toBe(false);
     openLaunchWindow(state, 'us_lab_b');
     const pressed = decideLaunch(state, 'cn_lab');
-    expect(pressed.tolerance).toBeCloseTo(0.22);
+    expect(pressed.tolerance).toBeCloseTo(0.32);
     expect(pressed.launch).toBe(true);
   });
 
