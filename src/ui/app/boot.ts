@@ -23,6 +23,7 @@ import { initEventModal, updateGamemasterModalState } from './modals.js';
 import { bindGearMenu, handleKeyboardShortcuts } from './shortcuts.js';
 import { initTheme, installDebugHooks } from './debugHooks.js';
 import { bindCommandCenterAdvance } from './render.js';
+import { initAudioWiring } from '../audio/wiring.js';
 
 export const reset = (): void => {
   app.seed += 7;
@@ -338,6 +339,7 @@ export const bootApp = (): void => {
   installDebugHooks();
   initTheme();
   bindGearMenu();
+  initAudioWiring();
   installTutorialReplay();
   initEventModal();
   bindPlayerFactionHandler();

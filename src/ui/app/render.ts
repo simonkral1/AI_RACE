@@ -23,6 +23,7 @@ import { renderLaunchWindowCard } from '../components/LaunchWindow.js';
 import { buildWindowBoard } from '../launch/windowModel.js';
 import { syncLaunchUi } from '../launch/sync.js';
 import { renderBannerSlot, renderBeatSlot } from '../launch/mount.js';
+import { syncAudioWithGame } from '../audio/wiring.js';
 import { installLaunchTestHooks } from '../launch/testHooks.js';
 
 
@@ -78,6 +79,7 @@ export const render = (state: GameState): void => {
     renderEndgameOverlay(state);
     renderBannerSlot(state, openLaunchWindow);
     renderBeatSlot(state);
+    syncAudioWithGame();
 
     // Update tech tree modal if open
     if (app.techTreeModalInstance?.isOpen()) {
