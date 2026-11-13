@@ -5,9 +5,6 @@
   "main": "index.js",
   "scripts": {
     "dev": "vite",
-    "dev:cli": "tsx src/cli.ts",
-    "sim": "tsx src/cli.ts --sim",
-    "balance": "tsx src/sim/balance.ts",
     "agent-server": "tsx server/agentServer.ts",
     "agent-server:dev": "tsx watch --clear-screen=false server/agentServer.ts",
     "check": "tsc --noEmit && vitest run --reporter=dot",
@@ -16,16 +13,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "test:all": "npm test && npm run test:e2e",
-    "qa:playtest": "node scripts/playtest_assert.mjs",
-    "loop:dev": "bash scripts/autonomous_dev_loop.sh",
-    "loop:dev:continuous": "bash scripts/autonomous_dev_loop.sh --cycles 0 --sleep 10",
-    "loop:start": "bash scripts/start_autonomous_loop.sh",
-    "loop:stop": "bash scripts/stop_autonomous_loop.sh",
-    "loop:status": "bash scripts/autonomous_loop_status.sh",
-    "loop:overnight": "bash scripts/overnight_loop.sh",
-    "loop:claude": "bash scripts/claude_dev_loop.sh",
-    "prompt:codex-web": "bash scripts/copy_codex_web_prompt.sh"
+    "test:all": "npm test && npm run test:e2e"
   },
   "keywords": [],
   "author": "",

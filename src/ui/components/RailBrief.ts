@@ -5,7 +5,7 @@
 import '../styles/rail.css';
 import { div, el, span, button } from './base.js';
 import { renderInlineMarkdown } from '../utils/markdownLite.js';
-import { avatar, iconSpan, sectionTitle } from '../rail/dom.js';
+import { avatar, sectionTitle } from '../rail/dom.js';
 import { rail } from '../rail/railState.js';
 import type { BriefDecision, BriefModel } from '../rail/briefModel.js';
 
@@ -18,14 +18,12 @@ export interface RailBriefOptions {
   narrativeFailed: boolean;
   /** Visible log lines of the latest quarter, newest last. */
   log: string[];
-  reviewCount: number;
   /** The "Launch window" card (package U6) while any window is open. */
   windowCard?: HTMLElement | null;
 }
 
 export interface RailBriefCallbacks {
   onGo: (go: BriefDecision['go']) => void;
-  onOpenReview: () => void;
   /** Ask the analyst for the summary again after it did not arrive. */
   onRetryNarrative?: () => void;
 }
@@ -92,10 +90,10 @@ const renderNarrative = (options: RailBriefOptions, callbacks: RailBriefCallback
   return card;
 };
 
-const effectChips = (effects: string[], failed: boolean): HTMLElement => {
+const effectChips = (effects: string[]): HTMLElement => {
   const row = div({ className: 'rail-effects' });
   for (const effect of effects) {
-    const tone = failed ? ' rail-effect--failed' : /^\+/.test(effect) ? ' rail-effect--up' : /^[-\u2212]/.test(effect) ? ' rail-effect--down' : '';
+    const tone = /^\+/.test(effect) ? ' rail-effect--up' : /^[-\u2212]/.test(effect) ? ' rail-effect--down' : '';
     row.appendChild(span({ className: `rail-effect${tone}`, text: effect }));
   }
   return row;
@@ -122,7 +120,7 @@ const renderRuling = (options: RailBriefOptions): HTMLElement => {
     }
     section.appendChild(list);
   }
-  if (ruling.effects.length) section.appendChild(effectChips(ruling.effects, false));
+  if (ruling.effects.length) section.appendChild(effectChips(ruling.effects));
   if (ruling.boundedNote) section.appendChild(div({ className: 'rail-note rail-brief__bounded', text: ruling.boundedNote }));
   return section;
 };
@@ -149,22 +147,7 @@ const renderMoves = (options: RailBriefOptions): HTMLElement => {
   if (options.model.ruling) return renderRuling(options);
   const section = div({ className: 'rail-brief__section rail-brief__moves' });
   section.appendChild(sectionTitle('What you did'));
-  const { moves } = options.model;
-  if (!moves.length) {
-    section.appendChild(div({ className: 'rail-empty', text: options.model.resolved ? 'You gave no orders. Research and your economy carried on.' : 'Nothing has resolved yet. Your first quarter starts when you advance.' }));
-    return section;
-  }
-  for (const move of moves) {
-    const row = div({ className: `rail-brief__item${move.failed ? ' is-failed' : ''}` });
-    const head = div({ className: 'rail-brief__item-head' });
-    head.append(
-      span({ className: 'rail-brief__item-title', text: move.targetName ? `${move.title} to ${move.targetName}` : move.title }),
-      span({ className: `rail-tag rail-tag--${move.openness === 'secret' ? 'secret' : 'open'}`, text: move.openness === 'secret' ? 'Secret' : 'Open' }),
-    );
-    row.appendChild(head);
-    if (move.effects.length) row.appendChild(effectChips(move.effects, move.failed));
-    section.appendChild(row);
-  }
+  section.appendChild(div({ className: 'rail-empty', text: options.model.resolved ? 'You gave no orders. Research and your economy carried on.' : 'Nothing has resolved yet. Your first quarter starts when you advance.' }));
   return section;
 };
 
@@ -224,12 +207,6 @@ export const renderBriefTab = (options: RailBriefOptions, callbacks: RailBriefCa
   const scroll = div({ className: 'rail-tab__scroll', dataset: { scrollKey: 'brief', stick: 'top' } });
   const head = div({ className: 'rail-brief__head' });
   head.appendChild(el('h2', { className: 'rail-brief__title', text: options.model.resolved ? `Last quarter, ${options.model.resolved}` : 'Opening brief' }));
-  if (options.reviewCount > 0) {
-    const review = button({ className: 'rail-link command-center__action-btn--review' }) as HTMLButtonElement;
-    review.append(iconSpan('clipboard'), document.createTextNode(` Detailed review (${options.reviewCount})`));
-    review.addEventListener('click', callbacks.onOpenReview);
-    head.appendChild(review);
-  }
   scroll.append(
     head,
     ...(options.windowCard ? [options.windowCard] : []),

@@ -218,7 +218,6 @@ describe('the Brief after a ruled quarter', () => {
     expect(brief.ruling!.checks[0]).toMatchObject({ chancePct: 70 });
     expect(typeof brief.ruling!.checks[0].succeeded).toBe('boolean');
     expect(brief.ruling!.effects).toContain('-4 capital');
-    expect(brief.moves).toEqual([]);
     expect(brief.worldNarrative).toBe('Markets watch the labs closely.');
   });
 

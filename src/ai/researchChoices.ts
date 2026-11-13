@@ -2,7 +2,7 @@
  * Research choices made by faction agents. The decide prompt lists, for each idle track, the bets the faction
  * could start; the reply may carry `research: { capability?: betId, safety?: betId }`. Replies are validated
  * with `whyCannotStart` and applied through `chooseResearch`. A track the agent leaves out stays idle this
- * quarter. The scripted `researchPolicy` is not involved here (it serves the simulator and ?no_llm=1).
+ * quarter.
  */
 import { getResearchForecast } from '../core/forecast.js';
 import { getPublicResearch } from '../core/intelligence.js';

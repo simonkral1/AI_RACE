@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './fixtures';
 
 async function openMap(page: Page, width = 1440, height = 900): Promise<void> {
   await page.setViewportSize({ width, height });
@@ -62,7 +62,8 @@ test.describe('Map interaction', () => {
     await core(page, 'cn_lab').click();
     await page.locator('[data-agreement-kind="joint_evaluation"]').click();
     await expect(page.locator('[data-rail-panel="talk"]')).toBeVisible();
-    await expect(page.locator('.rail-offer--outgoing')).toContainText('Joint safety evaluation');
+    // The mocked agent answers at once, so the offer card may already show the reply; the agreement record is what matters.
+    await expect(page.locator('.rail-offer').first()).toContainText('Joint safety evaluation');
     const payload = await page.evaluate(() => JSON.parse((window as any).render_game_to_text?.() || '{}'));
     expect(payload.campaign.agreements).toHaveLength(1);
     expect(payload.campaign.agreements[0]).toMatchObject({ kind: 'joint_evaluation', proposerId: 'us_lab_a', targetId: 'cn_lab' });

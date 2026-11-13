@@ -3,7 +3,7 @@ import http from 'node:http';
 import { describeTiers, priorityForEndpoint, resolveTier, tierForEndpoint, type EndpointFamily, type TierName } from './tiers.js';
 import { SessionPool, type AgentErrorKind, type AgentResult } from './warmSessions.js';
 import { buildGameRules } from './gameRules.js';
-import { CHIEF_OF_STAFF_SCHEMA, DECIDE_SCHEMA, INTENT_SCHEMA } from './agentSchemas.js';
+import { CHIEF_OF_STAFF_SCHEMA, INTENT_SCHEMA } from './agentSchemas.js';
 import { INTENT_TASK_LINE, buildChiefOfStaffPrompt, buildGamemasterRulingPrompt } from './rulingPrompts.js';
 import { QUARTER_RULING_SCHEMA } from '../src/core/adjudication/schema.js';
 import { REGION_OPEN_TASK_LINE, REGION_PERSONAS, REGION_TALK_TASK_LINE } from './regionPersonas.js';
@@ -13,9 +13,9 @@ import { REGION_OPEN_TASK_LINE, REGION_PERSONAS, REGION_TALK_TASK_LINE } from '.
  * all on the Claude Agent SDK (Simon's Claude subscription). Nothing else calls an LLM.
  *
  * Every endpoint belongs to a model tier (server/tiers.ts, Plans/OVERHAUL_V2.md section 4):
- *   reflex       fast and cheap: directive interpretation, narration, probes
+ *   reflex       fast and cheap: narration, probes
  *   operational  the everyday faction/GM turn work
- *   strategic    launch decisions, crises, open-ended adjudication, retrospectives
+ *   strategic    launch decisions, the quarter ruling
  * Each tier is overridable with AGENT_TIER_<NAME>_MODEL / _EFFORT / _TIMEOUT_MS.
  * GET /api/agents/health reports the resolved tier table.
  *
@@ -30,14 +30,12 @@ import { REGION_OPEN_TASK_LINE, REGION_PERSONAS, REGION_TALK_TASK_LINE } from '.
  *
  * Faction endpoints (browser reaches them through the Vite proxy) answer { output, error? }:
  *   POST /api/agents/negotiate       { gameId, factionId, prompt } -> {to, intent, message}
- *   POST /api/agents/decide          { gameId, factionId, prompt } -> {actions: [{actionId, openness, targetFactionId?, targetRegionId?}], posture?, research?: {capability?: betId, safety?: betId}, offers?: [{kind, targetFactionId}]}
- *   POST /api/agents/intent          { gameId, factionId, prompt } -> {intent, posture?, research?, offers?}   (GM2: the quarterly reply with agents on)
+ *   POST /api/agents/intent          { gameId, factionId, prompt } -> {intent, posture?, research?, offers?}   (the quarterly reply)
  *   POST /api/agents/respond         { gameId, factionId, prompt } -> {accept, reply}
  *   POST /api/agents/comms           { gameId, factionId, prompt } -> {reply}
  *   POST /api/agents/region-talk     { gameId, factionId: 'region:<assetId>', prompt } -> {reply}   (a region's representative answers the player)
  *   POST /api/agents/region-open     { gameId, factionId: 'region:<assetId>', prompt } -> {reply}   (a region writes first, rarely)
  *   POST /api/agents/launch-decision { gameId, factionId, prompt } -> {launch, reasoning}      (strategic)
- *   POST /api/agents/crisis-response { gameId, factionId, prompt } -> {move, targetFactionId?, message} (strategic)
  *   POST /api/agents/probe/<task>    { gameId, prompt }            -> { content } (stateless, reflex;
  *                                     task: dialogue | event-choice | faction-directive | narrative-effects)
  *   POST /api/agents/reset           { gameId }                    -> stops and forgets all sessions of the game
@@ -45,10 +43,7 @@ import { REGION_OPEN_TASK_LINE, REGION_PERSONAS, REGION_TALK_TASK_LINE } from '.
  *   GET  /api/agents/health                                        -> { ok, tiers, ... }
  *
  * GM endpoints answer { content } (plus { output } for the structured ones):
- *   explain, advice, narrate-event, respond-directive, interpret-directive, summary, ask,
- *   opening, turn-summary, introduce-event, action-review    { gameId, prompt } -> { content }
- *   POST /api/gm/adjudicate    { gameId, prompt } -> { output: {ruling, effects[]}, content }  (strategic)
- *   POST /api/gm/retrospective { gameId, prompt } -> { output: {content}, content }            (strategic)
+ *   explain, advice, narrate-event, summary, ask, opening, introduce-event    { gameId, prompt } -> { content }
  *   POST /api/gm/rule-quarter  { gameId, prompt } -> { output: QuarterRuling }                  (strategic; GM2)
  *   POST /api/gm/rule-quarter-quiet { gameId, prompt } -> { output: QuarterRuling }             (operational: quiet quarters, when the client asks)
  *   POST /api/gm/chief-of-staff { gameId, prompt } -> { output: {reply, question?, posture?, offers?, launch?} } (operational; the player's orders conversation)
@@ -148,7 +143,7 @@ const runGmAgent = async (
     label: `${label} game=${gameId}`,
     systemPrompt: GM_SYSTEM_PROMPT,
     prompt: historyContext ? `${userPrompt}${historyContext}` : userPrompt,
-    // Reflex calls (directive interpretation, narration) get their own warm lane so a long analyst answer
+    // Reflex calls (narration) get their own warm lane so a long analyst answer
     // never delays the player's directive; both lanes share the rolling history above.
     sessionKey: gmSessionKey(gameId, tier),
     priority: options.priority ?? 1,
@@ -256,55 +251,13 @@ const LAUNCH_DECISION_SCHEMA = {
   additionalProperties: false,
 } as const;
 
-const CRISIS_RESPONSE_SCHEMA = {
-  type: 'object',
-  properties: {
-    move: { type: 'string', description: 'The move you make, e.g. an action id or short plan name' },
-    targetFactionId: { type: 'string', description: 'Faction the move is aimed at, if any' },
-    message: { type: 'string', description: 'In-world message accompanying the move, 1-3 sentences' },
-  },
-  required: ['move', 'message'],
-  additionalProperties: false,
-} as const;
-
-const ADJUDICATE_SCHEMA = {
-  type: 'object',
-  properties: {
-    ruling: { type: 'string', description: 'The GM ruling in 1-4 sentences' },
-    effects: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          target: { type: 'string', description: 'factionId the effect applies to' },
-          stat: { type: 'string', description: 'stat or resource key' },
-          delta: { type: 'number' },
-        },
-        required: ['target', 'stat', 'delta'],
-        additionalProperties: false,
-      },
-    },
-  },
-  required: ['ruling', 'effects'],
-  additionalProperties: false,
-} as const;
-
-const RETROSPECTIVE_SCHEMA = {
-  type: 'object',
-  properties: {
-    content: { type: 'string', description: 'The retrospective as player-facing prose' },
-  },
-  required: ['content'],
-  additionalProperties: false,
-} as const;
-
 // ---------------------------------------------------------------------------
 // Faction sessions: one warm process per gameId:factionId
 // ---------------------------------------------------------------------------
 
 const sessionKey = (gameId: string, factionId: string): string => `${gameId}:${factionId}`;
 
-type FactionAgentKind = 'negotiate' | 'decide' | 'intent' | 'respond' | 'comms' | 'region-talk' | 'region-open' | 'launch-decision' | 'crisis-response';
+type FactionAgentKind = 'negotiate' | 'intent' | 'respond' | 'comms' | 'region-talk' | 'region-open' | 'launch-decision';
 
 const FACTION_KINDS: Record<FactionAgentKind, { schema: Record<string, unknown>; taskLine: string }> = {
   negotiate: {
@@ -314,10 +267,6 @@ const FACTION_KINDS: Record<FactionAgentKind, { schema: Record<string, unknown>;
   respond: {
     schema: RESPOND_SCHEMA as unknown as Record<string, unknown>,
     taskLine: "PROPOSAL RECEIVED — decide whether to accept, strictly by your faction's incentives and history.",
-  },
-  decide: {
-    schema: DECIDE_SCHEMA as unknown as Record<string, unknown>,
-    taskLine: 'ACTION PHASE — choose your actions for this quarter (respect maxActions and target requirements) and, optionally, your compute posture, the research you start on each idle track (the bets listed under researchChoices.choices) and agreement offers (offers.legalOffers). Region moves (court_region, pressure_region) name their region in targetRegionId. Milestones are training runs, so plan free compute and capital. Launching is decided separately, never here.',
   },
   intent: {
     schema: INTENT_SCHEMA as unknown as Record<string, unknown>,
@@ -338,10 +287,6 @@ const FACTION_KINDS: Record<FactionAgentKind, { schema: Record<string, unknown>;
   'launch-decision': {
     schema: LAUNCH_DECISION_SCHEMA as unknown as Record<string, unknown>,
     taskLine: 'LAUNCH DECISION — you can announce or launch AGI now. A launch is a gamble: you see only a risk band, never the true value. Success wins the race, a contained failure is costly and blocks relaunch for four quarters, a catastrophe ends the game with no winner. Decide whether to go ahead this quarter or hold.',
-  },
-  'crisis-response': {
-    schema: CRISIS_RESPONSE_SCHEMA as unknown as Record<string, unknown>,
-    taskLine: 'CRISIS — respond to the situation described. Choose one decisive move, an optional target faction, and the message you send.',
   },
 };
 
@@ -433,31 +378,20 @@ const TEXT_GM_ENDPOINTS = new Set([
   '/api/gm/explain',
   '/api/gm/advice',
   '/api/gm/narrate-event',
-  '/api/gm/respond-directive',
-  '/api/gm/interpret-directive',
   '/api/gm/summary',
   '/api/gm/ask',
   '/api/gm/opening',
-  '/api/gm/turn-summary',
   '/api/gm/introduce-event',
-  '/api/gm/action-review',
 ]);
-
-const STRUCTURED_GM_ENDPOINTS: Record<string, Record<string, unknown>> = {
-  '/api/gm/adjudicate': ADJUDICATE_SCHEMA as unknown as Record<string, unknown>,
-  '/api/gm/retrospective': RETROSPECTIVE_SCHEMA as unknown as Record<string, unknown>,
-};
 
 const FACTION_ENDPOINTS: Record<string, FactionAgentKind> = {
   '/api/agents/negotiate': 'negotiate',
-  '/api/agents/decide': 'decide',
   '/api/agents/intent': 'intent',
   '/api/agents/respond': 'respond',
   '/api/agents/comms': 'comms',
   '/api/agents/region-talk': 'region-talk',
   '/api/agents/region-open': 'region-open',
   '/api/agents/launch-decision': 'launch-decision',
-  '/api/agents/crisis-response': 'crisis-response',
 };
 
 const failureBody = (error: AgentErrorKind, key: 'output' | 'content') => ({ [key]: null, error });
@@ -547,18 +481,16 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // GM endpoints: { gameId, prompt } -> { content } (+ { output } for structured ones)
-  if (TEXT_GM_ENDPOINTS.has(url) || url in STRUCTURED_GM_ENDPOINTS) {
+  // GM endpoints: { gameId, prompt } -> { content }
+  if (TEXT_GM_ENDPOINTS.has(url)) {
     if (!prompt) {
       sendJson(res, 400, { error: 'prompt required' });
       return;
     }
     const endpointLabel = url.replace('/api/gm/', '');
-    const schema = STRUCTURED_GM_ENDPOINTS[url];
     const started = Date.now();
     const result = await runGmAgent(gameId, tier, endpointLabel, prompt, {
       historyEntry: `${endpointLabel}: ${prompt.slice(0, 60)}`,
-      schema,
       priority: priorityForEndpoint(url),
     });
     console.log(`[AgentServer] GM/${endpointLabel} [${tier}] game=${gameId} in ${Date.now() - started}ms -> ${result.ok ? 'ok' : result.error}`);
@@ -566,12 +498,7 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, { ...failureBody(result.error, 'content'), output: null });
       return;
     }
-    if (schema) {
-      const output = result.value as { content?: string };
-      sendJson(res, 200, { output, content: url === '/api/gm/retrospective' ? output.content : JSON.stringify(output) });
-    } else {
-      sendJson(res, 200, { content: result.value });
-    }
+    sendJson(res, 200, { content: result.value });
     return;
   }
 

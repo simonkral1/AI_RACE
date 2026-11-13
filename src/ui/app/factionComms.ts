@@ -11,10 +11,8 @@ import {
   ensureCampaignState,
   proposeAgreement,
   respondToAgreement,
-  shouldAcceptAgreement,
 } from '../../core/campaign.js';
 import { requestAgreementConsent } from '../../ai/offerConsent.js';
-import { agentsEnabled } from '../../ai/agentRetry.js';
 import { labsWithOpenWindow } from '../../core/actionRules.js';
 import { autosave } from '../saveManager.js';
 import { getFactionChatReply } from '../../ai/factionComms.js';
@@ -32,7 +30,6 @@ import { buildRegionContacts, regionOpeners, retryRegionMessage, sendRegionMessa
 export type FactionChatTarget = { id: string; name: string; type: 'lab' | 'government' };
 
 /** `?no_llm=1` only: how long the scripted rule takes to answer an offer, so the exchange still reads as a conversation. */
-const OFFER_REPLY_DELAY_MS = 1400;
 
 /** Agent answers to offers that are still in flight; advancing the quarter waits for them. */
 const pendingOfferReplies = new Set<Promise<void>>();
@@ -309,31 +306,7 @@ const offerInConversation = (contactId: string, kind: AgreementKind): void => {
     appendFactionChatMessage(contactId, { role: 'assistant', content: `Written terms are below. Accept to put them in force, or decline.`, timestamp: Date.now() });
     return;
   }
-  if (agentsEnabled()) {
-    trackOfferReply(offer.id, contactId);
-    return;
-  }
-  // ?no_llm=1 (test tooling): the scripted rule answers after a short delay.
-  rail.thinkingOffers.add(offer.id);
-  rail.typing.add(contactId);
-  const turnAtOffer = app.state.turn;
-  setTimeout(() => {
-    rail.thinkingOffers.delete(offer.id);
-    rail.typing.delete(contactId);
-    if (app.state.turn !== turnAtOffer || !ensureCampaignState(app.state).agreements.some((a) => a.id === offer.id && a.status === 'offered')) {
-      rerender();
-      return;
-    }
-    const accepted = shouldAcceptAgreement(app.state, offer);
-    respondToAgreement(app.state, offer.id, contactId, accepted);
-    appendFactionChatMessage(contactId, {
-      role: 'assistant',
-      content: accepted ? `Agreed. The terms are in force from this quarter.` : `We cannot agree to that right now. Our position may change if the situation does.`,
-      timestamp: Date.now(),
-    });
-    save();
-    hooks.render(app.state);
-  }, OFFER_REPLY_DELAY_MS);
+  trackOfferReply(offer.id, contactId);
 };
 
 /** The faction's agent decides the written terms; the agreement forms only on accept. A failure is shown inline with Retry. */

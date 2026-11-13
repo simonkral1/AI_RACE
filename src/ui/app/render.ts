@@ -11,10 +11,9 @@ import { buildContacts, buildTalkView, markThreadSeen, openTalk, renderCommsPane
 import { renderGamemasterPanelUI } from './gamemasterPanel.js';
 import { renderEndgameOverlay } from './endgame.js';
 import { app, commandCenterContainer, hooks } from './appState.js';
-import { normalizeOrders } from './orders.js';
-import { commitPreparedPosture, editLockedDirective, focusDirective, prepareDirectivePlan, readPlayerOrders, removeLockedDirective, submitDirective } from './directives.js';
+import { commitPreparedPosture, editLockedDirective, focusDirective, prepareDirectivePlan, removeLockedDirective, submitDirective } from './directives.js';
 import { advance } from './turnFlow.js';
-import { openActionReviewFlow, openTechTreeModal } from './modals.js';
+import { openTechTreeModal } from './modals.js';
 import { rail, type RailTab } from '../rail/railState.js';
 import { orderSuggestions } from '../rail/suggestions.js';
 import { briefNarrativeText, buildBrief, type BriefDecision } from '../rail/briefModel.js';
@@ -134,12 +133,6 @@ const goFromBrief =(go: BriefDecision['go']): void => {
   }
 };
 
-const openActionReview = (): void => {
-  const source = app.pendingActionReviewItems.length ? app.pendingActionReviewItems : app.latestActionReviewItems;
-  if (!source.length) return;
-  void openActionReviewFlow(source, app.pendingActionReviewItems.length > 0);
-};
-
 const persist = (): void => autosave(app.state, { playerFactionId: app.playerFactionId, eventHistory: app.eventHistory });
 
 const standingCallbacks = (): CampaignPanelCallbacks => ({
@@ -207,14 +200,13 @@ export const renderCommandCenter = (): void => {
   const state = app.state;
   const playerId = app.playerFactionId;
   const player = state.factions[playerId];
-  app.playerOrders = normalizeOrders(app.playerOrders);
 
   // A quarter just resolved: open the Brief. A smaller turn means a new campaign; a larger one with nothing
   // resolved in this session (a resumed save) is not a resolution, so the player stays where they are.
   if (rail.lastTurn === null || state.turn < rail.lastTurn) rail.lastTurn = state.turn;
   else if (state.turn > rail.lastTurn) {
     rail.lastTurn = state.turn;
-    if (app.isAdvancing || app.latestActionReviewItems.length > 0) rail.tab = 'brief';
+    if (app.isAdvancing) rail.tab = 'brief';
   }
   commitPreparedPosture();
 
@@ -225,7 +217,7 @@ export const renderCommandCenter = (): void => {
   const talk = talkBadge(contacts);
 
   const pendingChoices = readPendingResearchChoices(state, playerId);
-  const brief = buildBrief(state, playerId, app.latestActionReviewItems, pendingChoices);
+  const brief = buildBrief(state, playerId, pendingChoices);
   const rawNarrative = app.gamemasterNarrative;
   const narrative = app.gamemasterLoading ? '' : briefNarrativeText(rawNarrative);
 
@@ -268,7 +260,6 @@ export const renderCommandCenter = (): void => {
         narrativeLoading: app.gamemasterLoading,
         narrativeFailed: !app.gamemasterLoading && !narrative && app.analystFailed,
         log: getVisibleLog(state, playerId),
-        reviewCount: app.latestActionReviewItems.length,
         windowCard: renderLaunchWindowCard(buildWindowBoard(state, playerId), {
           onOrder: prefillOrders,
           onWithdraw: () => standingCallbacks().onWithdrawDeployment?.(),
@@ -301,7 +292,7 @@ export const renderCommandCenter = (): void => {
         onRetry: retryTalk,
         onRespond: respondToOffer,
       },
-      brief: { onGo: goFromBrief, onOpenReview: openActionReview, onRetryNarrative: () => { for (const retry of [...app.analystRetries.values()]) retry(); } },
+      brief: { onGo: goFromBrief, onRetryNarrative: () => { for (const retry of [...app.analystRetries.values()]) retry(); } },
       standing: standingCallbacks(),
     },
   );

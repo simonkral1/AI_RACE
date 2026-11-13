@@ -1,4 +1,3 @@
-import { type ActionReviewItem, ActionReviewModal } from '../components/ActionReviewModal.js';
 import { BranchId } from '../../core/types.js';
 import { EventModal } from '../components/EventModal.js';
 import { TECH_TREE } from '../../data/techTree.js';
@@ -36,32 +35,6 @@ export const initEventModal = (): void => {
       if (!app.pendingEvent) return;
       hooks.resolveEventChoice(choiceId);
     },
-  });
-};
-
-export const initActionReviewModal = (): void => {
-  if (app.actionReviewModalInstance) return;
-  app.actionReviewModalInstance = new ActionReviewModal();
-};
-
-export const openActionReviewFlow = async (
-  items: ActionReviewItem[],
-  consumePending: boolean,
-): Promise<void> => {
-  if (!items.length) return;
-  initActionReviewModal();
-
-  await new Promise<void>((resolve) => {
-    app.actionReviewModalInstance?.open({
-      items,
-      onComplete: () => {
-        if (consumePending) {
-          app.pendingActionReviewItems = [];
-        }
-        hooks.render(app.state);
-        resolve();
-      },
-    });
   });
 };
 

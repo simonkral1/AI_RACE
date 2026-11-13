@@ -40,12 +40,6 @@ export {
   type TurningPoint,
 } from './EndgameAnalysis.js';
 
-// Strategy question component
-export {
-  renderStrategyQuestion,
-  getQuestionForTurn,
-  type StrategyQuestionOptions,
-} from './StrategyQuestion.js';
 
 // Faction display
 export {
@@ -57,30 +51,8 @@ export {
   type FactionListOptions,
 } from './FactionCard.js';
 
-// Faction detail screens
-export {
-  renderFactionDetailScreen,
-  showFactionDetail,
-  type FactionDetailCallbacks,
-  type FactionDetailOptions,
-} from './FactionDetailScreen.js';
 
-export {
-  renderFactionRelationships,
-  showFactionRelationships,
-  calculateRelationships,
-  type FactionRelationship,
-  type RelationshipType,
-  type RelationshipsCallbacks,
-  type RelationshipsOptions,
-} from './FactionRelationships.js';
 
-export {
-  renderFactionComparison,
-  showFactionComparison,
-  type ComparisonCallbacks,
-  type ComparisonOptions,
-} from './FactionComparison.js';
 export {
   renderMiniRadarChart,
   renderFogOfWarRadarChart,
@@ -91,23 +63,7 @@ export {
   type RadarChartOptions,
 } from './RadarChart.js';
 
-// Global dashboard
-export { renderSafetyGauge, type SafetyGaugeOptions } from './SafetyGauge.js';
-export { renderTurnTimeline, type TurnTimelineOptions } from './TurnTimeline.js';
-export {
-  renderGlobalDashboard,
-  type GlobalDashboardOptions,
-  type DashboardState,
-} from './GlobalDashboard.js';
 
-// Compact Actions Panel (new simplified right panel)
-export {
-  renderCompactActionsPanel,
-  updateCompactActionsPanel,
-  COMPACT_ACTIONS_PANEL_STYLES,
-  type CompactActionsPanelOptions,
-  type CompactActionsPanelCallbacks,
-} from './CompactActionsPanel.js';
 
 // Research board and decision prompt
 export { ResearchBoard, type ResearchBoardCallbacks } from './ResearchBoard.js';

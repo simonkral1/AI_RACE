@@ -11,9 +11,7 @@ import { BALANCE } from '../src/core/constants.js';
 import { bandMidpoint, getLaunchRiskBand } from '../src/core/risk.js';
 import { checkVictoryConditions, calculateVictoryProgress } from '../src/core/victoryConditions.js';
 import { deserializeState, serializeState } from '../src/core/persistence.js';
-import { chooseWindowMove } from '../src/ai/launchPolicy.js';
 import { neutralRegions } from './helpers/regions.js';
-import { decideActionsHeuristic } from '../src/ai/decideActions.js';
 import { recordIntelligence } from '../src/core/campaign.js';
 import { makeGenerationComplete, openLaunchWindow } from './helpers/launch.js';
 import type { ActionChoice, GameState } from '../src/core/types.js';
@@ -459,64 +457,6 @@ describe('scripted government play', () => {
     return s;
   };
 
-  it('files an injunction only against a clearly dangerous band (midpoint above 0.25)', () => {
-    const danger = windowState(20);
-    expect(bandMidpoint(getLaunchRiskBand(danger, 'us_lab_a'))).toBeGreaterThan(BALANCE.government.injunction.aiMinMidpoint);
-    expect(chooseWindowMove(danger, 'us_gov')?.actionId).toBe('injunction');
-    const modest = windowState(80);
-    modest.globalSafety = 100;
-    expect(bandMidpoint(getLaunchRiskBand(modest, 'us_lab_a'))).toBeLessThanOrEqual(BALANCE.government.injunction.aiMinMidpoint);
-    expect(chooseWindowMove(modest, 'us_gov')).toBeNull();
-  });
-
-  it('files one injunction per target window, not one per quarter', () => {
-    const s = windowState(20);
-    s.factions.us_gov.resources.influence = 100;
-    resolveTurn(s, { us_gov: [chooseWindowMove(s, 'us_gov')!] }, () => 0.5);
-    expect(s.campaign!.injunctions).toHaveLength(1);
-    for (let q = 0; q < 3; q += 1) {
-      s.factions.us_gov.resources.influence = 100;
-      recordIntelligence(s, 'us_gov', 'us_lab_a', 'inspection');
-      const move = chooseWindowMove(s, 'us_gov');
-      expect(move).toBeNull();
-      const plan = decideActionsHeuristic(s, 'us_gov', () => 0.5);
-      expect(plan.some((c) => c.actionId === 'injunction')).toBe(false);
-      resolveTurn(s, { us_gov: plan }, () => 0.5);
-      if (s.gameOver) break;
-    }
-    expect(s.campaign!.injunctions.length).toBe(1);
-  });
-
-  it('never targets the licensed lab it would co-win with when that lab is under 0.10', () => {
-    const s = windowState(100);
-    s.globalSafety = 100;
-    narrowBand(s);
-    respondToAgreement(s, proposeAgreement(s, 'us_gov', 'us_lab_a', 'license')!.id, 'us_lab_a', true);
-    expect(chooseWindowMove(s, 'us_gov')).toBeNull();
-  });
-
-  it('uses export controls in character: against a foreign lab keeping pace with US labs, not one it licenses', () => {
-    const s = createInitialState();
-    s.turn = 4;
-    for (const id of ['us_lab_a', 'us_lab_b']) s.factions[id].capabilityScore = 40;
-    s.factions.cn_lab.capabilityScore = 45;
-    for (const id of LABS) recordIntelligence(s, 'us_gov', id, 'inspection');
-    expect(decideActionsHeuristic(s, 'us_gov', () => 0.5).some((c) => c.actionId === 'export_controls' && c.targetFactionId === 'cn_lab')).toBe(true);
-    s.factions.cn_lab.safetyScore = 80;
-    changeBilateralTrust(s, 'us_gov', 'cn_lab', 20);
-    respondToAgreement(s, proposeAgreement(s, 'us_gov', 'cn_lab', 'license')!.id, 'cn_lab', true);
-    expect(decideActionsHeuristic(s, 'us_gov', () => 0.5).some((c) => c.actionId === 'export_controls')).toBe(false);
-  });
-
-  it('uses mobilisation in character: the PRC Executive mobilises DeepCent only when it is not leading', () => {
-    const s = createInitialState();
-    s.turn = 4;
-    s.factions.cn_lab.capabilityScore = 20;
-    s.factions.us_lab_a.capabilityScore = 40;
-    expect(decideActionsHeuristic(s, 'cn_gov', () => 0.9).some((c) => c.actionId === 'state_mobilization')).toBe(true);
-    s.factions.cn_lab.capabilityScore = 60;
-    expect(decideActionsHeuristic(s, 'cn_gov', () => 0.9).some((c) => c.actionId === 'state_mobilization')).toBe(false);
-  });
 });
 
 describe('active licenses in the engine', () => {

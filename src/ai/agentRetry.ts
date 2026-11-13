@@ -7,7 +7,7 @@
  * Nothing here substitutes scripted behaviour: a skipped step returns `skipped` and the caller decides what
  * "without them" means (for a faction's decision: no action this quarter).
  */
-import { AgentInvalidReplyError, AgentUnavailableError, isAgentLlmDisabled } from './agentStatus.js';
+import { AgentInvalidReplyError, AgentUnavailableError } from './agentStatus.js';
 
 export type WaitChoice = 'retry' | 'skip';
 
@@ -33,9 +33,6 @@ export class AgentStepFailure extends Error {
     this.name = 'AgentStepFailure';
   }
 }
-
-/** True when agents are the only source of AI behaviour (everything except `?no_llm=1`). */
-export const agentsEnabled = (): boolean => !isAgentLlmDisabled();
 
 export const failureReason = (error: unknown): string => {
   if (error instanceof AgentUnavailableError || error instanceof AgentInvalidReplyError || error instanceof AgentStepFailure) return error.message;

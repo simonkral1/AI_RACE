@@ -12,7 +12,7 @@ const playerId = (ctx: StepContext): string => ctx.state()?.playerFactionId ?? '
 const identity = (ctx: StepContext) => getFactionIdentity(playerId(ctx));
 const isGovernment = (ctx: StepContext): boolean => identity(ctx).kind === 'government';
 
-/** A one-sentence order that the interpreter can turn into real moves, per faction. */
+/** A one-sentence order in plain words, per faction. */
 export const EXAMPLE_ORDERS: Record<string, string> = {
   us_lab_a: 'Run safety research and publish our results.',
   us_lab_b: 'Launch a revenue product and build more compute.',
@@ -154,13 +154,13 @@ export const TOUR_STEPS: readonly TutorialStep[] = [
     title: 'Orders',
     anchors: ['[data-tutorial="orders"]', '.command-center__directive-input', '.command-center__directive'],
     body: (ctx) => [
-      'Tell your staff what you want in plain language, and an agent turns it into real moves with costs and effects.',
-      `The box holds an example for ${identity(ctx).name}, so press Prepare.`,
+      'You write orders in your own words, and the gamemaster decides what happens when you advance.',
+      `The box holds an example for ${identity(ctx).name}: send it, or write your own.`,
     ],
     enter: (ctx) => ctx.game.prefillDirective(exampleOrderFor(playerId(ctx))),
     task: {
       hint: (ctx) =>
-        ctx.state()?.directiveInterpretation?.pending ? 'The interpreter is reading your order.' : 'Press Prepare.',
+        ctx.state()?.directiveInterpretation?.pending ? 'Your chief of staff is reading your order.' : 'Send your order.',
       begin(ctx) {
         const state = ctx.state();
         ctx.data.locked = state?.lockedDirectives?.length ?? 0;
@@ -174,23 +174,23 @@ export const TOUR_STEPS: readonly TutorialStep[] = [
         return locked > (ctx.data.locked as number) || (note !== ctx.data.note && !/^Interpreting/i.test(note));
       },
       assist: {
-        label: 'Prepare it for me',
+        label: 'Send it for me',
         run: (ctx) => ctx.game.prepareDirective(exampleOrderFor(playerId(ctx))),
       },
     },
   },
   {
     id: 'prepared',
-    title: 'Prepared moves',
+    title: 'Your order',
     anchors: PREPARED_MOVES,
     body: (ctx) =>
       ctx.state()?.directiveInterpretation?.source === 'error'
         ? [
-            'The interpreter could not turn that order into moves, and it says why here.',
-            'Revise the wording and prepare again. Nothing happens until you advance the quarter.',
+            'Your chief of staff could not use that order, and says why here.',
+            'Reword it and send it again. Nothing happens until you advance the quarter.',
           ]
         : [
-            'Each prepared move shows what it costs and what it does. If the interpreter misread you, revise the wording and prepare again.',
+            'Your chief of staff may answer your order here. If they misread you, reword it and send it again.',
             'Nothing happens until you advance the quarter.',
           ],
   },
@@ -211,9 +211,9 @@ export const TOUR_STEPS: readonly TutorialStep[] = [
       ctx.data.cleared = ctx.game.discardUnpreparedExample(exampleOrderFor(playerId(ctx)));
     },
     body: (ctx) => [
-      'Advancing ends the quarter. Your moves resolve, rival agents decide and events can fire.',
+      'Advancing ends the quarter. The gamemaster decides what your orders achieve, rival agents decide and events can fire.',
       ctx.data.cleared
-        ? 'Your example order was cleared because it was not prepared, so this quarter runs without it.'
+        ? 'Your example order was cleared because you did not send it, so this quarter runs without it.'
         : 'With live agents this takes a few seconds, and the game keeps running behind this card.',
     ],
     task: {

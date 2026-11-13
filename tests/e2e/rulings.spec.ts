@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './fixtures';
 import { mockRulingAgents } from './rulingMocks';
 
 /**
@@ -101,7 +101,6 @@ test.describe('A quarter by ruling', () => {
     expect(state.lastRuling.checks).toHaveLength(1);
     expect(state.lastRuling.checks[0]).toMatchObject({ chance: 0.65 });
     expect(state.situations.map((s: any) => s.title)).toEqual(['Gulf hosting talks']);
-    expect(state.playerOrders).toEqual([]);
 
     await page.locator('[data-rail-tab="brief"]').click();
     const brief = page.locator('[data-rail-panel="brief"]');

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './fixtures';
 
 const URL = '/?autostart=1&no_llm=1&tutorial=0';
 

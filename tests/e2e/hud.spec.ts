@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 async function open(page: any, width = 1440, height = 900): Promise<void> {
   await page.setViewportSize({ width, height });

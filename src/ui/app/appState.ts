@@ -1,5 +1,4 @@
-import { ActionChoice, GameState, TechNode } from '../../core/types.js';
-import { type ActionReviewItem, ActionReviewModal } from '../components/ActionReviewModal.js';
+import { GameState, TechNode } from '../../core/types.js';
 import { type ChatMessage } from '../GamemasterPanel.js';
 import { type DialogueLine } from '../../ai/dialogueAI.js';
 import { type EventDefinition } from '../../data/events.js';
@@ -38,8 +37,6 @@ export const gamemaster: Gamemaster = createGamemaster({ agentsOnly: true });
 export const factionChatHistory = new Map<string, FactionChatMessage[]>();
 export const lastInboundTurnByFaction = new Map<string, number>();
 export const ANALYST_TIMEOUT_MS = 60_000;
-export const ACTION_REVIEW_TIMEOUT_MS = 50_000;
-export const ACTION_REVIEW_AI_ERROR = 'The analyst could not review this action. The facts above are still accurate.';
 
 export interface AppState {
   /** Resource-bar baseline: last quarter's values, for quarter-over-quarter deltas. UI only. */
@@ -52,7 +49,6 @@ export interface AppState {
   state: GameState;
   playerFactionId: string;
   focusFactionId: string;
-  activeOrderIndex: number;
   activeBranch: 'all' | TechNode['branch'];
   selectedTechId: string | null;
   pendingEvent: EventDefinition | null;
@@ -62,12 +58,11 @@ export interface AppState {
   eventHistory: string[];
   commsFeed: DialogueLine[];
   campaignStarted: boolean;
-  playerOrders: ActionChoice[];
   narrativeDirective: string;
   directiveDraft: string;
   lockedDirectives: string[];
   directiveInterpretationNote: string;
-  directiveInterpretationSource: 'llm' | 'fallback' | 'error';
+  directiveInterpretationSource: 'llm' | 'error';
   directiveInterpretationPending: boolean;
   directiveInterpretationRequestKey: number;
   preparedDirective: string;
@@ -90,14 +85,10 @@ export interface AppState {
   factionChatModalOverlay: HTMLElement | null;
   techTreeModalInstance: ResearchBoard | null;
   introSequenceInstance: IntroSequence | null;
-  actionReviewModalInstance: ActionReviewModal | null;
   factionChatLoading: boolean;
   selectedChatFactionId: string;
   factionCommsUnreadCount: number;
   turnNarrativeFeed: string[];
-  latestActionReviewItems: ActionReviewItem[];
-  pendingActionReviewItems: ActionReviewItem[];
-  actionReviewGenerationKey: number;
   turnAdvanceLoadingOverlay: HTMLElement | null;
   turnAdvanceLoadingDetail: HTMLElement | null;
   turnAdvanceLoadingShownAt: number;
@@ -116,7 +107,6 @@ export const app: AppState = {
   state: createInitialState(),
   playerFactionId: 'us_lab_a',
   focusFactionId: 'us_lab_a',
-  activeOrderIndex: 0,
   activeBranch: 'all',
   selectedTechId: null,
   pendingEvent: null,
@@ -126,12 +116,11 @@ export const app: AppState = {
   eventHistory: [],
   commsFeed: [],
   campaignStarted: autoStart,
-  playerOrders: [],
   narrativeDirective: '',
   directiveDraft: '',
   lockedDirectives: [],
   directiveInterpretationNote: 'Submit a directive to update your quarter plan.',
-  directiveInterpretationSource: 'fallback',
+  directiveInterpretationSource: 'llm',
   directiveInterpretationPending: false,
   directiveInterpretationRequestKey: 0,
   preparedDirective: '',
@@ -147,14 +136,10 @@ export const app: AppState = {
   factionChatModalOverlay: null,
   techTreeModalInstance: null,
   introSequenceInstance: null,
-  actionReviewModalInstance: null,
   factionChatLoading: false,
   selectedChatFactionId: 'us_lab_b',
   factionCommsUnreadCount: 0,
   turnNarrativeFeed: [],
-  latestActionReviewItems: [],
-  pendingActionReviewItems: [],
-  actionReviewGenerationKey: 0,
   turnAdvanceLoadingOverlay: null,
   turnAdvanceLoadingDetail: null,
   turnAdvanceLoadingShownAt: 0,

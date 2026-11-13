@@ -6,13 +6,12 @@ import { installTutorialReplay, maybeStartTutorial } from '../tutorial.js';
 import { loadFromLocalStorage } from '../../core/persistence.js';
 import { mulberry32 } from '../../core/utils.js';
 import { checkAgentServer, getAgentGameId, newAgentGame, warmAgents } from '../../ai/agentClient.js';
-import { agentsEnabled } from '../../ai/agentRetry.js';
 import '../styles/agents.css';
 import { clearAgentWaits } from '../components/AgentWait.js';
 import { recordGameStart } from '../statistics.js';
 import { resetWorldMapView } from '../components/WorldMapCanvas.js';
 import { grantPlayerStartingResearch, normalizeResearchForAllFactions } from './playerSetup.js';
-import { clearDirectiveQueue, renderPlayerControls, resetPlayerOrdersForFaction, setActiveOrderRow, updateLockedDirectiveNote } from './directives.js';
+import { clearDirectiveQueue, renderPlayerControls, resetPlayerOrdersForFaction, updateLockedDirectiveNote } from './directives.js';
 import { app, autoStart, endgameOverlay, factionChatHistory, gamemaster, hooks, lastInboundTurnByFaction, ordersContainer, startOverlay } from './appState.js';
 import { hideEndgameOverlay } from './endgame.js';
 import { ensureSelectedChatFaction, updateFactionChatModalState } from './factionComms.js';
@@ -67,10 +66,6 @@ export const reset = (): void => {
   lastInboundTurnByFaction.clear();
   resetRailState();
   app.turnNarrativeFeed = [];
-  app.latestActionReviewItems = [];
-  app.pendingActionReviewItems = [];
-  app.actionReviewGenerationKey += 1;
-  app.actionReviewModalInstance?.close(false);
   setTurnAdvanceLoading(false);
   app.gamemasterChatHistory = [];
   app.gamemasterNarrative = '';
@@ -81,7 +76,6 @@ export const reset = (): void => {
   app.gamemasterPanelElement = null;
   gamemaster.clearHistory();
   app.activeBranch = 'capabilities';
-  app.activeOrderIndex = 0;
   renderPlayerControls();
   renderStartOverlay();
   hooks.render(app.state);
@@ -117,10 +111,10 @@ const removeConnectNotice = (): void => {
  * Connection check before a campaign starts (new or resumed). Every faction other than yours is a Claude agent
  * on the agent server, so a game cannot be played without it. Returns true when it is reachable. Otherwise the
  * start screen says so and offers Retry, which runs `onReady` once the server answers. Skipped under
- * `?no_llm=1` and `?autostart=1` (test tooling).
+ * `?autostart=1` (test tooling).
  */
 export const ensureAgentsReachable = async (onReady: () => void): Promise<boolean> => {
-  if (!agentsEnabled() || autoStart) return true;
+  if (autoStart) return true;
   const result = await checkAgentServer();
   if (result.ok) {
     removeConnectNotice();
@@ -170,7 +164,6 @@ export const startCampaign = async (): Promise<void> => {
   app.introSequenceInstance?.close();
   startOverlay?.classList.add('is-hidden');
   hideEndgameOverlay();
-  setActiveOrderRow(0);
   renderPlayerControls();
   hooks.render(app.state);
 
@@ -240,7 +233,6 @@ export const resumeCampaign = async (): Promise<void> => {
   app.directiveInterpretationRequestKey += 1;
   app.directiveInterpretationPending = false;
   resetPlayerOrdersForFaction();
-  setActiveOrderRow(0);
   renderPlayerControls();
   hooks.render(app.state);
 

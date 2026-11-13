@@ -1,26 +1,15 @@
 /**
- * Brief model: last quarter in three parts. Pure function of game state and the action review items the
- * turn flow leaves behind, so the Brief component only draws and the logic can be tested.
+ * Brief model: last quarter in three parts. Pure function of game state, so the Brief component only
+ * draws and the logic can be tested.
  */
 import type { GameState, ResearchTrack } from '../../core/types.js';
 import { AGREEMENT_LABELS, ensureCampaignState } from '../../core/campaign.js';
 import { formatBand, getObservedLaunchRisk } from '../../core/risk.js';
 import { getResearchForecast } from '../../core/forecast.js';
 import { labsWithOpenWindow } from '../../core/actionRules.js';
-import type { ActionReviewItem } from '../components/ActionReviewModal.js';
 import { quarterLabel } from './railState.js';
 import { getRulingHistory, situationsVisibleTo, type RulingRecord, type Verdict } from '../../core/adjudication/index.js';
 import { describeSimpleEffect } from '../../ai/rulingPrompts.js';
-
-export interface BriefMove {
-  title: string;
-  openness: 'open' | 'secret';
-  targetName?: string;
-  /** Actual effects from the engine, e.g. "+4 capital". */
-  effects: string[];
-  /** The order did not execute; `effects` then holds the reason. */
-  failed: boolean;
-}
 
 export interface BriefRivalGroup {
   factionId: string;
@@ -84,30 +73,9 @@ export interface BriefModel {
   worldNarrative: string | null;
   /** Open situations the player can see. */
   situations: BriefSituation[];
-  moves: BriefMove[];
   rivals: BriefRivalGroup[];
   decisions: BriefDecision[];
 }
-
-const stripAgentError = (text: string): string => text.replace(/^\[AI Error\]\s*/i, '');
-
-/** First useful sentence of a review's evaluation: the factual line, not the analyst's commentary. */
-export const factualLine = (item: ActionReviewItem): string => {
-  const first = item.evaluation
-    .split('\n')
-    .map((line) => line.trim())
-    .find((line) => line.length > 0) ?? '';
-  const cleaned = stripAgentError(first.replace(/^This turn:\s*/i, ''));
-  if (!cleaned || item.source === 'error') return `${item.actorName} ${item.visibility === 'public' ? 'publicly ran' : 'ran'} ${item.actionName}.`;
-  return cleaned;
-};
-
-/** The group header already names the faction, so a line starts at the verb: "Publicly executed Safety Sprint." */
-const withoutActor = (line: string, name: string): string => {
-  if (!line.startsWith(`${name} `)) return line;
-  const rest = line.slice(name.length + 1);
-  return rest.charAt(0).toUpperCase() + rest.slice(1);
-};
 
 const humanKey = (key: string): string => key.replace(/([A-Z])/g, ' $1').toLowerCase();
 
@@ -144,40 +112,19 @@ const toBriefRuling = (record: RulingRecord, ownName: string): BriefRuling => ({
 export const buildBrief = (
   state: GameState,
   playerId: string,
-  items: ActionReviewItem[],
   pendingChoices: ResearchTrack[] = [],
 ): BriefModel => {
   const player = state.factions[playerId];
   const campaign = ensureCampaignState(state);
-  const mine = items.filter((item) => item.actorName === player?.name);
-  const theirs = items.filter((item) => item.actorName !== player?.name);
   const quarter = lastRulingRecord(state);
   const ownRecord = quarter?.records.find((r) => r.factionId === playerId);
   const ruling = ownRecord && player ? toBriefRuling(ownRecord, player.name) : null;
 
-  const moves: BriefMove[] = mine.map((item) => {
-    const failed = item.effects.some((effect) => effect.startsWith('Not executed'));
-    return {
-      title: item.actionName.split(' → ')[0],
-      openness: item.openness,
-      targetName: item.targetName,
-      effects: item.effects.filter((effect) => !/channel/i.test(effect)).slice(0, 5),
-      failed,
-    };
-  });
-
   const groups = new Map<string, BriefRivalGroup>();
-  // A ruled quarter shows rivals' public narratives only: what the world learned, never what it could not see.
+  // Rivals' public narratives only: what the world learned, never what it could not see.
   for (const r of quarter?.records ?? []) {
     if (r.factionId === playerId || !r.publicNarrative?.trim()) continue;
     groups.set(r.factionId, { factionId: r.factionId, name: state.factions[r.factionId]?.name ?? r.factionId, lines: [r.publicNarrative.trim()] });
-  }
-  for (const item of quarter ? [] : theirs) {
-    const faction = Object.values(state.factions).find((f) => f.name === item.actorName);
-    if (!faction) continue;
-    const group = groups.get(faction.id) ?? { factionId: faction.id, name: faction.name, lines: [] };
-    group.lines.push(withoutActor(factualLine(item), faction.name));
-    groups.set(faction.id, group);
   }
 
   const decisions: BriefDecision[] = [];
@@ -262,7 +209,6 @@ export const buildBrief = (
       eachQuarter: x.perQuarter.map((e) => describeSimpleEffect(state, e)),
       ends: endsText(state, x.endsTurn),
     })),
-    moves: quarter ? [] : moves,
     rivals: [...groups.values()],
     decisions,
   };

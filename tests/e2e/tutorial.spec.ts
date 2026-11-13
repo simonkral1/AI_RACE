@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './fixtures';
 
 const KEY = 'agi_race_tutorial_v2';
 const card = (page: Page) => page.locator('.tut__card');

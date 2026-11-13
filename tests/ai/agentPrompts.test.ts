@@ -37,42 +37,6 @@ describe('rules text agents are told', () => {
   });
 });
 
-describe('decide prompt', () => {
-  it('carries posture, research, the launch band and window moves, and no thresholds or true risk', () => {
-    const state = createInitialState();
-    makeGenerationComplete(state, 'us_lab_a', 50);
-    const prompt = buildDecisionPrompt(state, 'us_lab_a', allowedFor(state, 'us_lab_a'));
-    const payload = JSON.parse(prompt.slice(prompt.indexOf('{')));
-    expect(payload.safetyThresholds).toBeUndefined();
-    expect(prompt).not.toContain('safety thresholds');
-    expect(payload.posture.pointsYouMayStillMove).toBeLessThanOrEqual(BALANCE.posture.inertia);
-    expect(payload.research.capability).toBeDefined();
-    expect(payload.launchRisk.launchRiskBand).toMatch(/^\d+–\d+%$/);
-    expect(payload.deploymentWindow.legalWindowMoves).toEqual([]);
-    expect(payload.outputFormat).toContain('"posture"');
-    // launching is its own question
-    expect(payload.actionReference.some((a: { id: string }) => a.id === 'deploy_agi')).toBe(false);
-    expect(payload.actionReference.some((a: { id: string }) => ['share_safety', 'injunction', 'sabotage'].includes(a.id))).toBe(false);
-    // the hidden true value must not leak: only the band is present
-    const point = getLaunchRisk(state, 'us_lab_a').point;
-    expect(prompt).not.toContain(`"point"`);
-    expect(prompt).not.toContain(String(point));
-  });
-
-  it('lists legal window moves with targets while a rival window is open', () => {
-    const state = createInitialState();
-    makeGenerationComplete(state, 'us_lab_b', 40);
-    openLaunchWindow(state, 'us_lab_b');
-    state.factions.us_gov.resources.influence = 80;
-    ensureCampaignState(state).factions.us_lab_b.deployment!.launchTurn = state.turn + 2;
-    const prompt = buildDecisionPrompt(state, 'us_gov', allowedFor(state, 'us_gov'));
-    const payload = JSON.parse(prompt.slice(prompt.indexOf('{')));
-    expect(payload.deploymentWindow.openWindows[0].labId).toBe('us_lab_b');
-    expect(payload.deploymentWindow.legalWindowMoves).toContainEqual({ actionId: 'injunction', targetFactionId: 'us_lab_b' });
-    expect(payload.governance.licenseTerms.breachedIfLaunchBandMidpointAbove).toBe('15%');
-    expect(payload.governance.control.quartersNeeded).toBe(BALANCE.government.controlQuarters);
-  });
-});
 
 describe('posture reply validation', () => {
   it('accepts a missing posture and three integers summing to 100', () => {

@@ -7,7 +7,6 @@
 import type { GameState, Posture } from '../core/types.js';
 import { gmChiefOfStaff } from './gmClient.js';
 import { requestWithRepair, type RepairValidation } from './agentRepair.js';
-import { isAgentLlmDisabled } from './agentStatus.js';
 import { AgentStepFailure } from './agentRetry.js';
 import { validatePostureReply } from './llmDecision.js';
 import { validateOffersReply, type AgreementOffer } from './agentOffers.js';
@@ -47,11 +46,10 @@ export const validateCosReply = (raw: unknown, state: GameState, playerId: strin
 };
 
 /**
- * Ask the chief of staff about the orders written so far. Returns null only under `?no_llm=1`; throws
+ * Ask the chief of staff about the orders written so far. Throws
  * `AgentStepFailure` when no usable reply came back after one repair round-trip.
  */
 export const askChiefOfStaff = async (state: GameState, playerId: string, messages: string[]): Promise<CosReply | null> => {
-  if (isAgentLlmDisabled()) return null;
   const prompt = buildChiefOfStaffRequest(state, playerId, messages);
   const reply = await requestWithRepair<unknown, CosReply>(
     (repairPrompt) => gmChiefOfStaff(repairPrompt ?? prompt),

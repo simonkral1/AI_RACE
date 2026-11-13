@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 async function skipIntroIfPresent(page: any) {
   const skip = page.locator('.intro-btn--skip');
@@ -206,43 +206,6 @@ test.describe('AGI Race Game Flow', () => {
     await expect(page.locator('.rail-orders__thread')).toBeVisible();
     await expect(page.locator('.rail-orders__thread')).not.toContainText('Current Interpreted Actions');
     await expect(page.locator('.command-center__directive-locker')).toHaveCount(0);
-  });
-
-  test('locks the directive and surfaces interpretation failure before commitment', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
-    const directive = 'Build compute infrastructure this quarter.';
-    await page.locator('.command-center__directive-input').fill(directive);
-    await page.locator('.command-center__directive-submit').click();
-    await expect.poll(async () => page.evaluate(() => {
-      const payload = JSON.parse((window as any).render_game_to_text?.() || '{}');
-      return payload.directiveInterpretation?.source;
-    })).toBe('error');
-    const payload = await page.evaluate(() => JSON.parse((window as any).render_game_to_text?.() || '{}'));
-    expect(payload.lockedDirectives).toContain(directive);
-    // The failure is explained in plain words, shown with Retry, and never as a raw error marker.
-    expect(payload.directiveInterpretation.note.length).toBeGreaterThan(20);
-    expect(payload.directiveInterpretation.note).not.toContain('[AI Error]');
-    await expect(page.locator('.rail-orders__failed')).toBeVisible();
-    await expect(page.locator('.rail-orders__retry')).toBeVisible();
-    expect(payload.turn).toBe(0);
-  });
-
-  test('natural-language directive preserves existing orders when interpretation fails on advance', async ({ page }) => {
-    await page.goto('/?autostart=1&no_llm=1&research_prompt=0');
-    await page.waitForTimeout(300);
-
-    const beforeOrders = await page.evaluate(() => JSON.parse((window as any).render_game_to_text?.() || '{}').playerOrders);
-    await page.locator('.command-center__directive-input').fill('Conduct espionage against Nexus Labs in secret.');
-    await page.locator('.command-center__directive-submit').click();
-    await page.locator('.command-center__advance-btn').click();
-    await page.waitForFunction(() => {
-      const payload = JSON.parse((window as any).render_game_to_text?.() || '{}');
-      return payload.directiveInterpretation?.source === 'error'
-        && !payload.directiveInterpretation.pending;
-    });
-
-    const payload = await page.evaluate(() => JSON.parse((window as any).render_game_to_text?.() || '{}'));
-    expect(payload.playerOrders).toEqual(beforeOrders);
   });
 
   test('dropdown action selector is removed from command center', async ({ page }) => {

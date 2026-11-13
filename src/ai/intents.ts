@@ -6,7 +6,7 @@
 import type { ActionChoice, GameState } from '../core/types.js';
 import { agentIntent } from './agentClient.js';
 import { requestWithRepair, type RepairValidation } from './agentRepair.js';
-import { getAgentStatus, isAgentLlmDisabled } from './agentStatus.js';
+import { getAgentStatus } from './agentStatus.js';
 import { AgentStepFailure } from './agentRetry.js';
 import { askLaunchDecision, validatePostureReply, type DecisionOutcome } from './llmDecision.js';
 import { validateOffersReply } from './agentOffers.js';
@@ -51,7 +51,7 @@ export const validateIntentReply = (raw: unknown, state: GameState, factionId: s
 /**
  * Ask one AI faction for its quarter: the launch question first (strategic tier, only when it can announce or launch),
  * then the intent. Throws `AgentStepFailure` when the agent did not deliver a usable intent (after the one repair
- * round-trip) so the turn flow can pause with Retry. Returns null only under `?no_llm=1`.
+ * round-trip) so the turn flow can pause with Retry..
  */
 export const collectFactionIntent = async (
   state: GameState,
@@ -85,7 +85,6 @@ export const collectFactionIntent = async (
     }
   }
   if (!intent) {
-    if (isAgentLlmDisabled()) return null;
     throw new AgentStepFailure(`${state.factions[factionId]?.name ?? factionId} did not deliver a usable intent (${getAgentStatus().operational.lastFailureReason ?? 'no reply'}).`);
   }
   if (launch) intent.outcome.launch = launch;

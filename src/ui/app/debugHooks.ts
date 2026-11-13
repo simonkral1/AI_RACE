@@ -3,7 +3,6 @@ import { getObservedFaction } from '../../core/intelligence.js';
 import { getResearchPool } from '../../core/research.js';
 import { getEconomyForecast, getResearchForecast } from '../../core/forecast.js';
 import { round1 } from '../../core/utils.js';
-import { readPlayerOrders } from './directives.js';
 import { composePlayerIntent } from '../../ai/rulingFlow.js';
 import { lastRulingRecord } from '../rail/briefModel.js';
 import { situationsVisibleTo } from '../../core/adjudication/index.js';
@@ -69,6 +68,8 @@ export const renderGameToText = (): string => {
     selectedTechId: app.selectedTechId,
     globalSafety: round1(app.state.globalSafety),
     intent: composePlayerIntent([...app.lockedDirectives, app.directiveDraft]) || null,
+    // The chief of staff's state for the orders as they stand (the tutorial's orders step reads it).
+    directiveInterpretation: { note: app.directiveInterpretationNote, source: app.directiveInterpretationSource, pending: app.directiveInterpretationPending },
     lastRuling: (() => {
       const record = lastRulingRecord(app.state)?.records.find((r) => r.factionId === app.playerFactionId);
       return record ? { intent: record.intent, summary: record.intentSummary, verdict: record.verdict, narrative: record.narrative, checks: record.checks, applied: record.applied, clamped: record.clamped } : null;
@@ -77,23 +78,7 @@ export const renderGameToText = (): string => {
     narrativeDirective: app.narrativeDirective || null,
     lockedDirectives: [...app.lockedDirectives],
     directiveDraft: app.directiveDraft || null,
-    directiveInterpretation: {
-      note: app.directiveInterpretationNote,
-      source: app.directiveInterpretationSource,
-      pending: app.directiveInterpretationPending,
-    },
-    playerActionResults: app.state.actionResults?.filter(r => r.factionId === app.playerFactionId) ?? [],
-    playerOrders: readPlayerOrders().map((order) => ({
-      actionId: order.actionId,
-      openness: order.openness,
-      targetFactionId: order.targetFactionId ?? null,
-    })),
     pendingEvent: app.pendingEvent ? { id: app.pendingEvent.id, title: app.pendingEvent.title } : null,
-    actionReview: {
-      pendingCount: app.pendingActionReviewItems.length,
-      lastCount: app.latestActionReviewItems.length,
-      open: app.actionReviewModalInstance?.isOpen() ?? false,
-    },
     railTab: rail.tab,
     commsCount: app.commsFeed.length,
     factionChat: {

@@ -23,56 +23,6 @@ describe('agent clients', () => {
     vi.restoreAllMocks();
   });
 
-  it('keeps null-on-failure for established callers but records the failure per tier', async () => {
-    globalThis.fetch = vi.fn().mockRejectedValue(new Error('connect ECONNREFUSED')) as typeof fetch;
-    expect(await agentDecide('us_lab_a', 'p')).toBeNull();
-    expect(await gmAsk('q')).toBeNull();
-    const status = getAgentStatus();
-    expect(status.operational.lastFailureKind).toBe('unavailable');
-    expect(status.operational.lastFailureReason).toMatch(/ECONNREFUSED/);
-    expect(status.operational.lastSuccessAt).toBeNull();
-  });
-
-  it('records success and returns the output', async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(json({ output: { actions: [] } })) as typeof fetch;
-    expect(await agentDecide('us_lab_a', 'p')).toEqual({ actions: [] });
-    expect(getAgentStatus().operational.lastSuccessAt).not.toBeNull();
-  });
-
-  it('treats a server-reported timeout as unavailable and HTTP errors as unavailable', async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(json({ output: null, error: 'timeout' })) as typeof fetch;
-    await expect(agentLaunchDecision('us_lab_a', 'p')).rejects.toBeInstanceOf(AgentUnavailableError);
-    globalThis.fetch = vi.fn().mockResolvedValue(json({ error: 'x' }, 500)) as typeof fetch;
-    await expect(agentCrisisResponse('us_lab_a', 'p')).rejects.toBeInstanceOf(AgentUnavailableError);
-    expect(getAgentStatus().strategic.lastFailureKind).toBe('unavailable');
-  });
-
-  it('distinguishes an invalid reply from an unavailable agent', async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(json({ output: { launch: 'yes' } })) as typeof fetch;
-    await expect(agentLaunchDecision('us_lab_a', 'p')).rejects.toBeInstanceOf(AgentInvalidReplyError);
-    globalThis.fetch = vi.fn().mockResolvedValue(json({ output: null, error: 'invalid_reply' })) as typeof fetch;
-    await expect(agentCrisisResponse('us_lab_a', 'p')).rejects.toBeInstanceOf(AgentInvalidReplyError);
-    expect(getAgentStatus().strategic.lastFailureKind).toBe('invalid');
-  });
-
-  it('returns typed strategic results', async () => {
-    globalThis.fetch = vi.fn()
-      .mockResolvedValueOnce(json({ output: { launch: true, reasoning: ' safe enough ' } }))
-      .mockResolvedValueOnce(json({ output: { move: 'warn', targetFactionId: 'cn_lab', message: 'Back off.' } })) as typeof fetch;
-    expect(await agentLaunchDecision('us_lab_a', 'p')).toEqual({ launch: true, reasoning: 'safe enough' });
-    expect(await agentCrisisResponse('us_gov', 'p')).toEqual({ move: 'warn', targetFactionId: 'cn_lab', message: 'Back off.' });
-  });
-
-  it('types the strategic GM endpoints', async () => {
-    globalThis.fetch = vi.fn()
-      .mockResolvedValueOnce(json({ output: { ruling: 'Granted.', effects: [{ target: 'cn_lab', stat: 'trust', delta: -3 }] } }))
-      .mockResolvedValueOnce(json({ output: { content: 'The long view.' }, content: 'The long view.' }))
-      .mockResolvedValueOnce(json({ output: { ruling: '', effects: [] } })) as typeof fetch;
-    expect(await gmAdjudicate('p')).toEqual({ ruling: 'Granted.', effects: [{ target: 'cn_lab', stat: 'trust', delta: -3 }] });
-    expect(await gmRetrospective('p')).toBe('The long view.');
-    await expect(gmAdjudicate('p')).rejects.toBeInstanceOf(AgentInvalidReplyError);
-  });
-
   it('posts probes to named reflex endpoints', async () => {
     const fetchMock = vi.fn().mockResolvedValue(json({ content: ' hello ' }));
     globalThis.fetch = fetchMock as typeof fetch;

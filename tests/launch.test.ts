@@ -6,8 +6,6 @@ import { changeBilateralTrust, ensureCampaignState, recordIntelligence } from '.
 import { getActionIssue } from '../src/core/actionRules.js';
 import { getLaunchRisk, getObservedLaunchRisk } from '../src/core/risk.js';
 import { BALANCE, OPENNESS_MULTIPLIERS } from '../src/core/constants.js';
-import { chooseWindowMove, decideLaunch } from '../src/ai/launchPolicy.js';
-import { decideActionsHeuristic } from '../src/ai/decideActions.js';
 import type { ActionChoice, GameState } from '../src/core/types.js';
 import { makeGenerationComplete, openLaunchWindow } from './helpers/launch.js';
 
@@ -193,82 +191,3 @@ describe('deployment-window moves (R5)', () => {
   });
 });
 
-describe('AI launch policy', () => {
-  const withBand = (id: string, assurance: number, perks: string[], global = 100) => {
-    const state = createInitialState();
-    state.globalSafety = global;
-    makeGenerationComplete(state, id, assurance);
-    for (const tech of perks) state.factions[id].unlockedTechs.add(tech);
-    ensureCampaignState(state).factions[id].riskBias = 0;
-    return state;
-  };
-  // Enough band-narrowing bets to reach the 0.03 half-width floor.
-  const ALL_PERKS = ['safe_interp_1', 'safe_interp_2', 'safe_interp_3', 'cap_supervised_automation', 'cap_verified_build'];
-
-  it('never reads the hidden point value', () => {
-    const source = readFileSync(new URL('../src/ai/launchPolicy.ts', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
-    expect(source).not.toMatch(/getLaunchRisk\b(?!Band)/);
-    expect(source).not.toMatch(/\bpoint\b/);
-  });
-
-  it('OpenBrain compares the band midpoint to 12%, Nexus the midpoint to 22%, DeepCent the midpoint to 22%', () => {
-    const ob = decideLaunch(withBand('us_lab_a', 100, ALL_PERKS), 'us_lab_a');
-    expect(ob.tolerance).toBe(0.12);
-    expect(ob.value).toBeCloseTo((ob.band!.low + ob.band!.high) / 2);
-    expect(ob.launch).toBe(true);
-
-    const nexus = decideLaunch(withBand('us_lab_b', 80, ALL_PERKS), 'us_lab_b');
-    expect(nexus.tolerance).toBe(0.22);
-    expect(nexus.value).toBeCloseTo((nexus.band!.low + nexus.band!.high) / 2);
-    expect(nexus.launch).toBe(true); // point 0.14
-
-    const deepcent = decideLaunch(withBand('cn_lab', 70, ALL_PERKS), 'cn_lab');
-    expect(deepcent.tolerance).toBe(0.22);
-    expect(deepcent.launch).toBe(false); // point 0.26 is over 22%
-  });
-
-  it('waits and does safety work when the band is above tolerance', () => {
-    const state = withBand('us_lab_a', 70, ALL_PERKS);
-    expect(decideLaunch(state, 'us_lab_a').launch).toBe(false);
-    const choices = decideActionsHeuristic(state, 'us_lab_a', () => 0.5);
-    expect(choices.some((c) => c.actionId === 'deploy_agi')).toBe(false);
-    expect(choices[0].actionId).toBe('research_safety');
-  });
-
-  it('raises tolerance by 0.10 while a rival has an announced window', () => {
-    const state = withBand('cn_lab', 66, ALL_PERKS); // point 0.02 + 24 * 0.012 = 0.308
-    expect(decideLaunch(state, 'cn_lab').launch).toBe(false);
-    openLaunchWindow(state, 'us_lab_b');
-    const pressed = decideLaunch(state, 'cn_lab');
-    expect(pressed.tolerance).toBeCloseTo(0.32);
-    expect(pressed.launch).toBe(true);
-  });
-
-  it('does not launch without the AGI capability', () => {
-    const state = createInitialState();
-    expect(decideLaunch(state, 'us_lab_a').launch).toBe(false);
-  });
-
-  it('a scripted government seeks an injunction only against a risky launch it can see', () => {
-    const state = createInitialState();
-    state.globalSafety = 100;
-    state.factions.us_gov.resources.influence = 80;
-    makeGenerationComplete(state, 'us_lab_a', 60);
-    openLaunchWindow(state, 'us_lab_a');
-    expect(chooseWindowMove(state, 'us_gov')).toBeNull(); // no intel: no band to act on
-    recordIntelligence(state, 'us_gov', 'us_lab_a', 'inspection');
-    expect(chooseWindowMove(state, 'us_gov')).toMatchObject({ actionId: 'injunction', targetFactionId: 'us_lab_a' });
-    state.factions.us_lab_a.safetyScore = 100;
-    expect(chooseWindowMove(state, 'us_gov')).toBeNull();
-  });
-
-  it('a safety-focused lab shares safety work with a risky launcher; an aggressive lab sabotages', () => {
-    const state = createInitialState();
-    state.globalSafety = 100;
-    makeGenerationComplete(state, 'us_lab_b', 50);
-    openLaunchWindow(state, 'us_lab_b');
-    recordIntelligence(state, 'us_lab_a', 'us_lab_b', 'inspection');
-    expect(chooseWindowMove(state, 'us_lab_a')).toMatchObject({ actionId: 'share_safety', targetFactionId: 'us_lab_b' });
-    expect(chooseWindowMove(state, 'cn_lab')).toMatchObject({ actionId: 'sabotage', targetFactionId: 'us_lab_b' });
-  });
-});

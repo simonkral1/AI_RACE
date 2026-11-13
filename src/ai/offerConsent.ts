@@ -5,7 +5,7 @@
  * situation and the conversation so far. The reply is `{ accept, reply }`: the caller forms the agreement only on
  * accept and shows `reply` (a sentence or two in the faction's voice) in the thread. A missing or unusable reply
  * throws `AgentStepFailure`; the caller shows the failure inline with Retry. The scripted rule
- * (`shouldAcceptAgreement`) is not consulted here; it remains for `?no_llm=1` and the simulator.
+ * (`shouldAcceptAgreement`) is not consulted here.
  *
  * Nothing here reads the hidden launch risk: a lab sees only its own band, others' bands as the observer would.
  */

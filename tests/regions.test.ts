@@ -16,9 +16,6 @@ import { EXPANDED_EVENTS } from '../src/data/eventsExpanded.js';
 import { selectCampaignEvent, resolveCampaignEvent } from '../src/core/campaignEvents.js';
 import { applyEventEffects } from '../src/core/eventEffects.js';
 import { formatSingleEffect } from '../src/core/effectFormatter.js';
-import { decideActionsHeuristic } from '../src/ai/decideActions.js';
-import { summarizeBatch } from '../src/sim/metrics.js';
-import { runGame } from '../src/sim/runGame.js';
 import type { ActionChoice, GameState } from '../src/core/types.js';
 import { neutralRegions } from './helpers/regions.js';
 
@@ -383,19 +380,6 @@ describe('scripted use', () => {
     for (let t = 3; t < 12; t += 1) { s.turn = t; expect(chooseRegionMove(s, 'us_gov')).toBeNull(); expect(chooseRegionMove(s, 'us_lab_a')).toBeNull(); }
   });
 
-  it('shows up in a scripted faction\'s plan', () => {
-    const s = createInitialState();
-    for (const f of Object.values(s.factions)) { f.resources.capital = 80; f.resources.influence = 80; }
-    const seen = new Set<string>();
-    for (let t = 2; t < 30; t += 1) {
-      s.turn = t;
-      for (const id of ['us_gov', 'cn_gov', 'us_lab_a', 'cn_lab']) {
-        for (const c of decideActionsHeuristic(s, id, () => 0.5)) if (c.actionId.endsWith('_region')) seen.add(`${id}:${c.actionId}`);
-      }
-    }
-    expect([...seen].some((x) => x.endsWith('pressure_region'))).toBe(true);
-    expect([...seen].some((x) => x.endsWith('court_region'))).toBe(true);
-  });
 });
 
 describe('region events', () => {
@@ -520,13 +504,4 @@ describe('persistence and metrics', () => {
     expect(restored.turn).toBe(s.turn + 1);
   });
 
-  it('counts region control at the end of a game and in batch metrics', async () => {
-    const record = await runGame({ seed: 2, turns: 6, keepState: false });
-    expect(Object.keys(record.finalRegions!).sort()).toEqual([...REGION_ASSET_IDS].sort());
-    const other = { ...record, finalRegions: { ...record.finalRegions!, india_market: -60, taiwan_fabs: 70, gulf_compute: 3 } };
-    const m = summarizeBatch([other, other]);
-    expect(m.regionControl.india_market).toMatchObject({ prc: 2, us: 0, neutral: 0, meanAlignment: -60 });
-    expect(m.regionControl.taiwan_fabs).toMatchObject({ us: 2 });
-    expect(m.regionControl.gulf_compute).toMatchObject({ neutral: 2 });
-  });
 });

@@ -68,35 +68,16 @@ describe('rail suggestions', () => {
 });
 
 describe('brief model', () => {
-  it('groups your moves and each rival separately, with the factual line only', () => {
-    const state = createInitialState();
-    state.turn = 1;
-    const items = [
-      reviewItem({}),
-      reviewItem({ actorName: 'Nexus Labs', actionName: 'Safety Sprint', effects: ['Publicly reported action'], evaluation: 'This turn: Nexus Labs publicly executed Safety Sprint.\nWhy it matters: x\nNext turn: y' }),
-      reviewItem({ actorName: 'Nexus Labs', actionName: 'Publish Research', effects: [], evaluation: 'This turn: Nexus Labs publicly executed Publish Research.' }),
-      reviewItem({ id: 'f', actionName: 'Espionage → DeepCent', targetName: 'DeepCent', openness: 'secret', visibility: 'private', effects: ['Not executed: Insufficient capital: requires 8.'] }),
-    ];
-    const brief = buildBrief(state, 'us_lab_a', items);
-    expect(brief.resolved).toBe('2026 Q1');
-    expect(brief.moves).toHaveLength(2);
-    expect(brief.moves[1]).toMatchObject({ failed: true, openness: 'secret', title: 'Espionage' });
-    expect(brief.rivals).toHaveLength(1);
-    expect(brief.rivals[0].name).toBe('Nexus Labs');
-    expect(brief.rivals[0].lines).toEqual(['Publicly executed Safety Sprint.', 'Publicly executed Publish Research.']);
-    expect(factualLine(items[0])).toBe('OpenBrain publicly executed Lease Compute.');
-  });
-
   it('lists what needs a decision: offers, safety trouble, launch windows, idle research', () => {
     const state = createInitialState();
     const campaign = ensureCampaignState(state);
-    expect(buildBrief(state, 'us_lab_a', []).decisions.filter((d) => d.kind !== 'research')).toEqual([]);
+    expect(buildBrief(state, 'us_lab_a').decisions.filter((d) => d.kind !== 'research')).toEqual([]);
 
     const offer = proposeAgreement(state, 'us_lab_b', 'us_lab_a', 'joint_evaluation');
     expect(offer).not.toBeNull();
     campaign.factions.us_lab_a.safety = { debt: 30, stage: 'warning', since: 0, lastIncidentTurn: -10 };
     openLaunchWindow(state, 'cn_lab');
-    const decisions = buildBrief(state, 'us_lab_a', [], ['safety']).decisions;
+    const decisions = buildBrief(state, 'us_lab_a', ['safety']).decisions;
     expect(decisions.map((d) => d.kind)).toEqual(['offer', 'safety', 'window', 'research']);
     expect(decisions[0].go).toMatchObject({ to: 'talk', contactId: 'us_lab_b' });
     expect(decisions[1].go.to).toBe('orders');

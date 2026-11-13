@@ -46,15 +46,12 @@ export class AgentInvalidReplyError extends Error {
 
 /** Mirror of server/tiers.ts ENDPOINT_TIERS, keyed by the path suffix after /api/. */
 export const ENDPOINT_TIER: Record<string, AgentTier> = {
-  'gm/interpret-directive': 'reflex',
-  'gm/action-review': 'reflex',
   'gm/narrate-event': 'reflex',
   'gm/introduce-event': 'reflex',
   'agents/probe/dialogue': 'reflex',
   'agents/probe/event-choice': 'reflex',
   'agents/probe/faction-directive': 'reflex',
   'agents/probe/narrative-effects': 'reflex',
-  'agents/decide': 'operational',
   'agents/negotiate': 'operational',
   'agents/respond': 'operational',
   'agents/comms': 'operational',
@@ -66,15 +63,10 @@ export const ENDPOINT_TIER: Record<string, AgentTier> = {
   'gm/advice': 'operational',
   'gm/ask': 'operational',
   'gm/explain': 'operational',
-  'gm/turn-summary': 'operational',
   'gm/opening': 'operational',
   'gm/summary': 'operational',
-  'gm/respond-directive': 'operational',
   'agents/launch-decision': 'strategic',
-  'agents/crisis-response': 'strategic',
-  'gm/adjudicate': 'strategic',
   'gm/rule-quarter': 'strategic',
-  'gm/retrospective': 'strategic',
 };
 
 /** Client timeouts sit just above the server's per-tier timeouts (server/tiers.ts). */
@@ -127,15 +119,6 @@ export const getAgentStatus = (): Record<AgentTier, AgentTierStatus> => ({
 
 export const resetAgentStatus = (): void => {
   for (const tier of Object.keys(status) as AgentTier[]) status[tier] = emptyStatus();
-};
-
-export const isAgentLlmDisabled = (): boolean => {
-  if (typeof window === 'undefined' || typeof window.document === 'undefined') return false;
-  try {
-    return new URLSearchParams(window.location.search).get('no_llm') === '1';
-  } catch {
-    return false;
-  }
 };
 
 type FailureBody = { error?: unknown };

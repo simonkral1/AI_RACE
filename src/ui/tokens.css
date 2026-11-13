@@ -279,9 +279,6 @@ body.theme-light {
 .event-modal,
 .tech-tree-modal,
 .intro-card,
-.faction-detail-modal,
-.comparison-modal,
-.relationships-modal,
 .save-manager,
 .statistics-panel,
 .gm-modal-card,
@@ -338,10 +335,7 @@ body.theme-light {
 /* Scrim behind modals */
 .overlay,
 .event-modal-overlay,
-.tech-tree-modal-overlay,
-.faction-detail-overlay,
-.comparison-overlay,
-.relationships-overlay {
+.tech-tree-modal-overlay {
   background: rgba(5, 9, 15, 0.55);
   backdrop-filter: blur(6px);
 }

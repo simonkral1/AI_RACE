@@ -23,7 +23,7 @@ export const buildRepairPrompt = (message: string): string =>
  *
  * `call(repairPrompt?)` performs one round-trip. Called without an argument it sends the original request;
  * called with a repair prompt it must send that prompt to the same session (the clients keep the session
- * per game, so reusing the endpoint is enough). A `null` reply (agent unavailable, or no_llm) ends the
+ * per game, so reusing the endpoint is enough). A `null` reply (agent unavailable) ends the
  * flow immediately: repairing only makes sense when the agent answered.
  *
  * Returns the validated value, or null when there was no usable reply after at most one repair.

@@ -9,7 +9,6 @@ const TICK_MS = 250;
 /** While any of these is open the player is dealing with the game, so the tour steps aside. */
 const BLOCKING = [
   '.event-modal-overlay.is-visible',
-  '.action-review-overlay.is-visible',
   '#startOverlay:not(.is-hidden)',
   '#endgameOverlay:not(.is-hidden)',
 ].join(',');

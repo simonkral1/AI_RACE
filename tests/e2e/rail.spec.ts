@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 type RailTab = 'orders' | 'talk' | 'brief' | 'standing';
 
@@ -110,7 +110,6 @@ test.describe('Command rail', () => {
     await expect(reply).toContainText('A quiet look at their work is a coin toss');
     await expect(reply).not.toContainText('Likely cost and risk');
     expect((await gameText(page)).intent).toMatch(/Quietly find out what[\s\S]*Keep it private/);
-    expect((await gameText(page)).playerOrders).toEqual([]);
   });
 
   test('Orders: the reply shows a typing indicator while the chief of staff works', async ({ page }) => {

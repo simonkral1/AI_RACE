@@ -7,14 +7,11 @@
 import type { GameState } from '../../core/types.js';
 import { type AgreementKind, activeAgreements, canRegulate, ensureCampaignState, homeGovernment } from '../../core/campaign.js';
 import { contestedAssets, regionLabel } from '../../core/regions.js';
-import { getActionIssue, labsWithOpenWindow } from '../../core/actionRules.js';
+import { labsWithOpenWindow } from '../../core/actionRules.js';
 import type { Suggestion } from './types.js';
 import { ADVISOR_ID } from './railState.js';
 
 const chip = (id: string, label: string, text: string): Suggestion => ({ id, label, text });
-
-const legal = (state: GameState, playerId: string, actionId: string, targetFactionId?: string): boolean =>
-  !getActionIssue(state, playerId, { actionId, openness: 'open', targetFactionId }, state.turn + 1);
 
 /** True when no offer or agreement of this kind already links the two factions. */
 const agreementOpen = (state: GameState, a: string, b: string, kind: AgreementKind): boolean =>
@@ -38,15 +35,15 @@ export const orderSuggestions = (state: GameState, playerId: string, max = 4): S
   // A rival's open launch window is the most urgent thing there is.
   for (const labId of openWindowLabs(state, playerId)) {
     const lab = state.factions[labId];
-    if (player.type === 'lab' && legal(state, playerId, 'share_safety', labId)) {
+    if (player.type === 'lab') {
       out.push(chip(`share-${labId}`, `Share safety work with ${lab.name}`, `Share our safety work with ${lab.name} before they launch.`));
     }
-    if (player.type === 'government' && legal(state, playerId, 'injunction', labId)) {
+    if (player.type === 'government') {
       out.push(chip(`injunction-${labId}`, `Delay ${lab.name}`, `Issue an injunction to delay ${lab.name}'s launch.`));
     }
   }
 
-  if (campaign && campaign.safety.stage !== 'stable' && legal(state, playerId, 'investigate_safety')) {
+  if (campaign && campaign.safety.stage !== 'stable') {
     out.push(chip('investigate', 'Investigate the safety warning', 'Investigate the safety warning and fix what is causing it.'));
   }
 
@@ -57,7 +54,7 @@ export const orderSuggestions = (state: GameState, playerId: string, max = 4): S
   const regionName = region ? regionLabel(region.id) : null;
   const place = regionName && /^(Gulf|EU|Netherlands)$/.test(regionName) ? `the ${regionName}` : regionName;
   if (player.type === 'lab') {
-    if (player.canDeployAgi && legal(state, playerId, 'deploy_agi')) {
+    if (player.canDeployAgi) {
       out.push(chip('deploy', 'Announce a launch window', 'Announce an AGI deployment window.'));
     }
     if (leader) out.push(chip(`intel-${leader.id}`, `Find out what ${leader.name} is building`, `Quietly find out what ${leader.name} is working on and how close they are to their next model.`));

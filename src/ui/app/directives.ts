@@ -1,12 +1,7 @@
-import { ACTIONS } from '../../data/actions.js';
-import { ActionChoice, ActionDefinition } from '../../core/types.js';
-import { type DirectiveActionTarget } from '../../ai/gamemaster.js';
-import { getAction } from '../../core/engine.js';
 import { renderFreeformActions } from '../FreeformActions.js';
 import { app, commandCenterContainer, gamemaster, hooks, ordersContainer } from './appState.js';
 import { CHIEF_OF_STAFF_FAILED, askChiefOfStaff } from '../../ai/chiefOfStaff.js';
 import { failureReason } from '../../ai/agentRetry.js';
-import { normalizeOrders } from './orders.js';
 import { handleGamemasterMessage } from './gamemasterPanel.js';
 import { rail } from '../rail/railState.js';
 import { POSTURE_KEYS, setPosture } from '../../core/posture.js';
@@ -16,51 +11,12 @@ import type { AgreementOffer } from '../../ai/agentOffers.js';
 /** What the player reads when the chief of staff does not answer. Never a raw error marker. */
 export const CHIEF_OF_STAFF_NOTE = CHIEF_OF_STAFF_FAILED;
 
-export const TARGETED_ACTION_IDS = new Set(['espionage', 'subsidize', 'regulate', 'executive_order', 'strategic_initiative', 'form_alliance']);
-
-export const getPlayerAllowedActions = (): ActionDefinition[] => {
-  const faction = app.state.factions[app.playerFactionId];
-  if (!faction) return [];
-  return ACTIONS.filter((action) => (
-    action.allowedFor.includes(faction.type)
-    && (!action.factionSpecific || action.factionSpecific === faction.id)
-  ));
-};
-
-export const getPlayerActionTargets = (): DirectiveActionTarget[] =>
-  Object.values(app.state.factions)
-    .filter((faction) => faction.id !== app.playerFactionId)
-    .map((faction) => ({ id: faction.id, name: faction.name, type: faction.type }));
-
-export const summarizeOrdersForDirectiveNote = (
-  orders: ActionChoice[],
-  targets: DirectiveActionTarget[] = getPlayerActionTargets(),
-): string => {
-  const targetNames = new Map(targets.map((target) => [target.id, target.name]));
-  return orders
-    .map((order) => {
-      const actionName = (() => {
-        try {
-          return getAction(order.actionId).name;
-        } catch {
-          return order.actionId;
-        }
-      })();
-      const openness = order.openness === 'secret' ? 'private' : 'open';
-      const target = order.targetFactionId
-        ? ` targeting ${targetNames.get(order.targetFactionId) ?? order.targetFactionId}`
-        : '';
-      return `${actionName} (${openness})${target}`;
-    })
-    .join(' | ');
-};
-
 export const syncNarrativeDirective = (): void => {
   app.narrativeDirective = app.lockedDirectives.join(' | ').trim();
 };
 
 export const updateLockedDirectiveNote = (): void => {
-  app.directiveInterpretationSource = 'fallback';
+  app.directiveInterpretationSource = 'llm';
   if (!app.lockedDirectives.length) {
     app.directiveInterpretationNote = 'Write your orders below. Advancing without any continues ongoing projects and the economy only.';
     return;
@@ -70,9 +26,7 @@ export const updateLockedDirectiveNote = (): void => {
 };
 
 export const resetPlayerOrdersForFaction = (): void => {
-  app.playerOrders = [];
   app.cosReplies = [];
-  app.activeOrderIndex = 0;
   updateLockedDirectiveNote();
 };
 
@@ -106,9 +60,6 @@ export const clearDirectiveQueue = (): void => {
   syncNarrativeDirective();
   updateLockedDirectiveNote();
 };
-
-export const findInvalidTargetedOrder = (orders: ActionChoice[]): ActionChoice | null =>
-  orders.find((order) => TARGETED_ACTION_IDS.has(order.actionId) && !order.targetFactionId) ?? null;
 
 /**
  * Ask the chief of staff about the orders written so far. The reply is an adviser's read in plain speech and at most
@@ -246,11 +197,6 @@ export const renderPlayerControls = (): void => {
   renderOrdersSection();
 };
 
-export const setActiveOrderRow = (index: number) => {
-  app.activeOrderIndex = Math.max(0, Math.min(app.playerOrders.length - 1, index));
-  renderOrdersSection();
-};
-
 export const focusDirective = (): void => {
   // The composer lives on the Orders tab: bring the player there first.
   if (rail.tab !== 'orders') {
@@ -260,11 +206,4 @@ export const focusDirective = (): void => {
   const input = commandCenterContainer?.querySelector<HTMLTextAreaElement>('.command-center__directive-input');
   input?.focus({ preventScroll: true });
   input?.setSelectionRange(input.value.length, input.value.length);
-};
-
-// Only a successfully prepared, current directive may produce player actions.
-export const readPlayerOrders = (): ActionChoice[] => {
-  app.playerOrders = normalizeOrders(app.playerOrders);
-  const queued = app.lockedDirectives.join(' | ').trim();
-  return queued && app.preparedDirective === queued ? [...app.playerOrders] : [];
 };

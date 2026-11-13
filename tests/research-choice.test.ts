@@ -2,8 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BALANCE } from '../src/core/constants.js';
 import { createInitialState } from '../src/core/state.js';
 import { resolveTurn } from '../src/core/engine.js';
-import { chooseAiResearch } from '../src/ai/researchPolicy.js';
-import { decideActionsHeuristic } from '../src/ai/decideActions.js';
 import {
   cancelProject, chooseResearch, getCurrentProject, getStartableBets, pendingResearchChoices, whyCannotStart,
 } from '../src/core/researchChoice.js';
@@ -14,7 +12,6 @@ import { getObservedFaction, getPublicResearch } from '../src/core/intelligence.
 import { deserializeState, serializeState } from '../src/core/persistence.js';
 import { ensureCampaignState, proposeAgreement, respondToAgreement } from '../src/core/campaign.js';
 import { aggregatePerks } from '../src/core/researchBets.js';
-import { POLICIES } from '../src/sim/policies.js';
 import { mulberry32 } from '../src/core/utils.js';
 import type { GameState } from '../src/core/types.js';
 
@@ -295,150 +292,3 @@ describe('persistence', () => {
   });
 });
 
-describe('scripted research choices', () => {
-  // Personas are tested without the seeded second-choice deviation, which has its own test below.
-  const deviation = BALANCE.bets.ai.deviation;
-  beforeEach(() => { BALANCE.bets.ai.deviation = 0; });
-  afterEach(() => { BALANCE.bets.ai.deviation = deviation; });
-  const OPS = ['ops_datacenter_engineering', 'ops_security_1', 'ops_security_2', 'ops_efficient_inference', 'ops_offensive_cyber'];
-  /** Let a faction pick for itself, with unlimited pools, until it stops choosing; returns the order picked. */
-  const play = (state: GameState, id: string, seed: number, rounds = 40): string[] => {
-    const rng = mulberry32(seed);
-    const picked: string[] = [];
-    for (let i = 0; i < rounds; i += 1) {
-      rich(state, id);
-      const started = chooseAiResearch(state, id, rng);
-      const running = state.campaign?.factions[id]?.trainingRun != null;
-      if (started.length === 0 && pendingResearchChoices(state, id).length === 0 && !running) break;
-      picked.push(...started);
-      resolveTurn(state, {}, rng);
-      if (state.gameOver) break;
-    }
-    return picked;
-  };
-  const forkPicks = (picked: string[]): string[] => picked.filter((id) => ['cap_scale', 'cap_agents', 'cap_reasoning', 'cap_closed_loop', 'cap_supervised_automation', 'cap_open_collaboration', 'cap_crash_program', 'cap_verified_build', 'cap_staged_release', 'gov_light_touch', 'gov_hard_enforcement'].includes(id));
-
-  it('OpenBrain takes Reasoning, Supervised automation and Verified build, and goes deep on Alignment and Interpretability', () => {
-    for (const seed of [1, 2, 3, 4, 5]) {
-      const state = createInitialState();
-      const picked = play(state, 'us_lab_a', seed);
-      expect(forkPicks(picked), `seed ${seed}`).toEqual(['cap_reasoning', 'cap_supervised_automation', 'cap_verified_build']);
-      for (const id of ['safe_align_3', 'safe_interp_3']) expect(picked, `seed ${seed}`).toContain(id);
-      expect(state.factions.us_lab_a.canDeployAgi).toBe(true);
-    }
-  });
-
-  it('Nexus takes Agents, Closed loop, Crash program and Efficient inference, and stays thin on safety', () => {
-    const state = createInitialState();
-    const picked = play(state, 'us_lab_b', 3);
-    expect(forkPicks(picked)).toEqual(['cap_agents', 'cap_closed_loop', 'cap_crash_program']);
-    expect(picked).toContain('ops_efficient_inference');
-    const levels = (ids: string[]): number => ids.filter((id) => /^safe_(interp|align|control|evals)_/.test(id)).length;
-    const openBrain = play(createInitialState(), 'us_lab_a', 3);
-    expect(levels(openBrain)).toBe(12);
-    expect(levels(picked)).toBeLessThan(levels(openBrain) - 3);
-    expect(picked).not.toContain('safe_interp_3');
-    expect(picked).not.toContain('safe_align_3');
-    expect(picked).not.toContain('pol_open_weights');
-  });
-
-  it('DeepCent takes Scale, Datacenter engineering and Security, and Closed loop unless it holds an agreement', () => {
-    const state = createInitialState();
-    const picked = play(state, 'cn_lab', 4);
-    expect(forkPicks(picked)[0]).toBe('cap_scale');
-    expect(picked).toEqual(expect.arrayContaining(['ops_datacenter_engineering', 'ops_security_1', 'ops_security_2']));
-
-    // Without an agreement, Closed loop.
-    const alone = createInitialState();
-    for (const id of ['cap_foundation_model', 'cap_scale', 'cap_reliable_agent', ...OPS]) alone.factions.cn_lab.unlockedTechs.add(id);
-    expect(chooseAiResearch(alone, 'cn_lab', mulberry32(1))).toContain('cap_closed_loop');
-
-    // With an active agreement, Open collaboration is the better automation bet.
-    const partnered = createInitialState();
-    partnered.factions.cn_lab.unlockedTechs.add('safe_evals_1');
-    const offer = proposeAgreement(partnered, 'cn_gov', 'cn_lab', 'joint_evaluation')!;
-    respondToAgreement(partnered, offer.id, 'cn_lab', true);
-    for (const id of ['cap_foundation_model', 'cap_scale', 'cap_reliable_agent', ...OPS]) partnered.factions.cn_lab.unlockedTechs.add(id);
-    expect(chooseAiResearch(partnered, 'cn_lab', mulberry32(1))).toContain('cap_open_collaboration');
-  });
-
-  it('governments follow their defaults', () => {
-    const us = createInitialState();
-    const usPicked = play(us, 'us_gov', 1);
-    expect(forkPicks(usPicked)).toEqual(['gov_light_touch']);
-    expect(usPicked).toEqual(expect.arrayContaining(['gov_oversight_3', 'gov_global_safety_backstop']));
-    const cn = createInitialState();
-    const cnPicked = play(cn, 'cn_gov', 1);
-    expect(forkPicks(cnPicked)).toEqual(['gov_hard_enforcement']);
-    expect(cnPicked).toEqual(expect.arrayContaining(['gov_program_3']));
-  });
-
-  it('sometimes takes its second choice of a fork, by a seeded roll that is the same all game', () => {
-    BALANCE.bets.ai.deviation = 1;
-    const state = createInitialState();
-    const picked = play(state, 'us_lab_a', 3);
-    expect(forkPicks(picked)).not.toEqual(['cap_reasoning', 'cap_supervised_automation', 'cap_verified_build']);
-    expect(forkPicks(picked)).toHaveLength(3);
-    BALANCE.bets.ai.deviation = 0.2;
-    // Over many seeds the persona's first choice still dominates.
-    let first = 0;
-    for (let seed = 1; seed <= 30; seed += 1) {
-      if (forkPicks(play(createInitialState(), 'us_lab_b', seed))[0] === 'cap_agents') first += 1;
-    }
-    expect(first).toBeGreaterThan(15);
-    expect(first).toBeLessThan(30);
-  });
-
-  it('varies between games by seed but is consistent within one', () => {
-    const orders = new Set<string>();
-    for (let seed = 1; seed <= 12; seed += 1) {
-      const state = createInitialState();
-      const first = play(state, 'us_lab_b', seed).join(',');
-      orders.add(first);
-      const again = createInitialState();
-      expect(play(again, 'us_lab_b', seed).join(',')).toBe(first);
-    }
-    expect(orders.size).toBeGreaterThan(1);
-  });
-
-  it('decideActionsHeuristic starts projects for a scripted faction, and the passive policy picks nothing', async () => {
-    const state = createInitialState();
-    decideActionsHeuristic(state, 'us_lab_a', mulberry32(1));
-    expect(getCurrentProject(state, 'us_lab_a', 'capability')?.betId).toBe('cap_foundation_model');
-
-    const passive = createInitialState();
-    for (const id of Object.keys(passive.factions)) await POLICIES.passive(passive, id, mulberry32(1));
-    for (const f of Object.values(passive.factions)) expect(f.researchProjects ?? {}, f.id).toEqual({});
-
-    const rush = createInitialState();
-    await POLICIES.rush(rush, 'us_lab_a', mulberry32(1));
-    expect(getCurrentProject(rush, 'us_lab_a', 'capability')?.betId).toBe('cap_foundation_model');
-    const random = createInitialState();
-    await POLICIES.randomLegal(random, 'us_lab_a', mulberry32(1));
-    expect(getCurrentProject(random, 'us_lab_a', 'capability')).not.toBeNull();
-  });
-
-  it('the harness styles pick differently: rush skips safety bets, safetyFirst takes them', async () => {
-    const take = async (policy: 'rush' | 'safetyFirst' | 'balanced'): Promise<string[]> => {
-      const state = createInitialState();
-      const picked: string[] = [];
-      const rng = mulberry32(2);
-      for (let i = 0; i < 12; i += 1) {
-        rich(state, 'us_lab_a');
-        await POLICIES[policy](state, 'us_lab_a', rng);
-        for (const track of ['capability', 'safety'] as const) {
-          const p = getCurrentProject(state, 'us_lab_a', track);
-          if (p) picked.push(p.betId);
-        }
-        resolveTurn(state, {}, rng);
-      }
-      return [...new Set(picked)];
-    };
-    const rush = await take('rush');
-    const safe = await take('safetyFirst');
-    expect(rush.some((id) => id.startsWith('safe_'))).toBe(false);
-    expect(safe.some((id) => id.startsWith('safe_'))).toBe(true);
-    expect(rush).toContain('cap_agents');
-    expect(safe).toContain('cap_reasoning');
-  });
-});

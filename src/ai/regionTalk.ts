@@ -12,7 +12,7 @@
  * recent rulings and the situations everyone can see. Never: hidden launch risk or `riskBias`, anyone's opsec or
  * exposure, a ruling's private narrative, another party's private messages.
  */
-import { AgentInvalidReplyError, isAgentLlmDisabled } from './agentStatus.js';
+import { AgentInvalidReplyError } from './agentStatus.js';
 import { agentRegion } from './agentClient.js';
 import { blocName, contestedAssets, leanOfAlignment, regionLabel, resolveRegionId } from '../core/regions.js';
 import { getGeneration } from '../core/risk.js';
@@ -86,7 +86,7 @@ export const recentRegionMoves = (state: GameState, playerId: string, label: str
       if (applied.kind === 'region' && applied.text.startsWith(`${label} `)) out.push({ who: 'no single party', when: quarterLabel(quarter.turn - 1), what: applied.text, turn: quarter.turn });
     }
   }
-  // The scripted moves of the simulator and `?no_llm=1` log a public line each time a faction courts or pressures a region.
+  // Court and pressure moves log a public line each time a faction courts or pressures a region.
   for (const line of state.log.slice(-60)) {
     if (new RegExp(`(courted|pressured) ${label}\\b`).test(line)) out.push({ who: line.split(' courted ')[0].split(' pressured ')[0], when: 'recently', what: line, turn: 0 });
   }
@@ -201,7 +201,6 @@ const pickReply = (value: unknown): string | null => {
 
 /** The agent's words, or a thrown error. Never a stand-in. */
 const ask = async (kind: 'talk' | 'open', contactId: string, prompt: string): Promise<string> => {
-  if (isAgentLlmDisabled()) throw new Error('Regions answer only when the agent server is on.');
   const reply = pickReply(await agentRegion(kind, contactId, prompt));
   if (!reply) throw new AgentInvalidReplyError(kind === 'talk' ? 'agents/region-talk' : 'agents/region-open', 'operational', 'no reply text');
   return reply;

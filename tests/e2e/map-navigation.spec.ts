@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 const VIEWPORTS = [
   { name: 'desktop-1440', width: 1440, height: 1000 },
@@ -103,7 +103,6 @@ test.describe('Strategic map navigation', () => {
 
     await expect(page.locator('.command-center__directive-input')).toHaveValue(/PRC Executive/);
     const payload = await page.evaluate(() => JSON.parse((window as any).render_game_to_text?.() || '{}'));
-    expect(payload.playerOrders).toEqual([]);
     expect(payload.turn).toBe(0);
   });
 

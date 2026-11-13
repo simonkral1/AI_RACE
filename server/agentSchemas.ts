@@ -3,23 +3,9 @@
 export const DECIDE_SCHEMA = {
   type: 'object',
   properties: {
-    actions: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          actionId: { type: 'string' },
-          openness: { type: 'string', enum: ['open', 'secret'] },
-          targetFactionId: { type: 'string' },
-          targetRegionId: { type: 'string', description: 'Only for court_region and pressure_region: a contested region asset id (taiwan_fabs, netherlands_litho, gulf_compute, eu_market, india_market) or its name' },
-        },
-        required: ['actionId', 'openness'],
-        additionalProperties: false,
-      },
-    },
     posture: {
       type: 'object',
-      description: 'Optional new compute posture: three integers summing to 100, at most 30 points moved from last quarter. Omit to keep the default plan.',
+      description: 'Optional new compute posture: three integers summing to 100, at most 30 points moved from last quarter. Omit to keep the posture as it is.',
       properties: {
         capability: { type: 'number' },
         safety: { type: 'number' },
@@ -51,7 +37,6 @@ export const DECIDE_SCHEMA = {
       },
     },
   },
-  required: ['actions'],
   additionalProperties: false,
 } as const;
 

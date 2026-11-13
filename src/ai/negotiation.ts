@@ -105,7 +105,7 @@ const buildNegotiationPrompt = (state: GameState, factionId: string): string => 
   return JSON.stringify(payload);
 };
 
-/** Deterministic message used when the LLM is unavailable (e.g. ?no_llm=1). */
+/** Deterministic message used when the agent gave no usable reply and the caller is not strict. */
 const fallbackExchange = (state: GameState, factionId: string): NegotiationExchange | null => {
   const faction = state.factions[factionId];
   if (!faction) return null;
@@ -172,7 +172,7 @@ const coerceExchange = (
 
 /**
  * One faction's diplomatic message. Strict (player build): a missing or unusable reply throws
- * `AgentStepFailure` so the turn flow can pause and offer Retry. Not strict (`?no_llm=1`, tests): the
+ * `AgentStepFailure` so the turn flow can pause and offer Retry. Not strict (tests): the
  * deterministic exchange keeps the phase moving.
  */
 export const negotiateForFaction = async (

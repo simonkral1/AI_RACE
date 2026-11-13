@@ -7,7 +7,7 @@ import type { GameState } from '../core/types.js';
 import { clampQuarterRuling, validateQuarterRuling, type Intent, type QuarterRuling, type Ruling } from '../core/adjudication/index.js';
 import { gmRuleQuarter } from './gmClient.js';
 import { requestWithRepair } from './agentRepair.js';
-import { AgentInvalidReplyError, AgentUnavailableError, isAgentLlmDisabled } from './agentStatus.js';
+import { AgentInvalidReplyError, AgentUnavailableError } from './agentStatus.js';
 import { AgentStepFailure } from './agentRetry.js';
 import { buildRulingPrompt, isQuietQuarter } from './rulingPrompts.js';
 import { quietQuartersUseOperational } from './rulingSettings.js';
@@ -40,10 +40,9 @@ const withEveryFaction = (state: GameState, ruling: QuarterRuling, intents: Inte
 /**
  * Ask for the ruling. Quiet quarters use the operational tier when the setting says so. The first reply is validated with
  * `validateQuarterRuling`; problems go back to the same session once; what is still out of bounds is clamped.
- * Returns null only under `?no_llm=1`. Throws `AgentStepFailure` when nothing usable came back.
+ * Throws `AgentStepFailure` when nothing usable came back.
  */
 export const requestQuarterRuling = async (state: GameState, intents: Intent[]): Promise<RulingResult | null> => {
-  if (isAgentLlmDisabled()) return null;
   const quiet = quietQuartersUseOperational() && isQuietQuarter(state);
   const prompt = buildRulingPrompt(state, intents);
   let last: unknown = null;

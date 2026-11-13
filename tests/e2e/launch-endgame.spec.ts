@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './fixtures';
 
 /** Deployment-window board, launch beat, event modal and endgame (package U6). State is driven by `?test_hooks=1`. */
 

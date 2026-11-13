@@ -3,7 +3,6 @@ import type { GameState } from '../core/types.js';
 import type { NarrativeDirective } from './narrativeAI.js';
 import { FACTION_TEMPLATES } from '../data/factions.js';
 import { agentProbe } from './agentClient.js';
-import { isAgentLlmDisabled } from './agentStatus.js';
 import { extractJsonSnippet } from './llmParsing.js';
 
 const DIALOGUE_TIMEOUT_MS = 10_000;
@@ -17,32 +16,6 @@ export type DialogueLine = {
 const getFactionStrategy = (factionId: string) => {
   const template = FACTION_TEMPLATES.find((item) => item.id === factionId);
   return template?.strategy;
-};
-
-const fallbackDialogue = (state: GameState, directives: NarrativeDirective[]): DialogueLine[] => {
-  const lines: DialogueLine[] = [];
-  for (const directive of directives) {
-    const faction = state.factions[directive.factionId];
-    if (!faction) continue;
-    lines.push({
-      factionId: directive.factionId,
-      speaker: faction.name,
-      text: directive.text,
-    });
-  }
-
-  if (!lines.length) {
-    const factions = Object.values(state.factions).slice(0, 2);
-    for (const faction of factions) {
-      lines.push({
-        factionId: faction.id,
-        speaker: faction.name,
-        text: 'Maintaining current course while monitoring rivals.',
-      });
-    }
-  }
-
-  return lines;
 };
 
 const extractJsonArray = (raw: string): DialogueLine[] | null => {
@@ -92,9 +65,8 @@ export const generateDialogue = async (
     DIALOGUE_TIMEOUT_MS,
   );
 
-  // Player build: no scripted lines stand in for the agent (the comms feed just stays quiet). ?no_llm=1 keeps them.
-  const substitute = (): DialogueLine[] => (isAgentLlmDisabled() ? fallbackDialogue(state, directives) : []);
-  if (!content) return substitute();
+  // No scripted lines stand in for the agent (the comms feed just stays quiet).
+  if (!content) return [];
   const parsed = extractJsonArray(content);
-  return parsed && parsed.length ? parsed : substitute();
+  return parsed && parsed.length ? parsed : [];
 };

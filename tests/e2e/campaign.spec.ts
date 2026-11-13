@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 type GameText = {
   turn: number;
@@ -39,11 +39,8 @@ test.describe('Campaign command center', () => {
     await expect(page.locator('textarea.command-center__directive-input')).toBeVisible();
     await expect(page.locator('[data-rail-panel="orders"] select')).toHaveCount(0);
     await expect(page.locator('.rail-move')).toHaveCount(0);
-    expect((await gameText(page)).playerOrders).toEqual([]);
     await page.locator('.command-center__advance-btn').click();
     await expect.poll(async () => (await gameText(page)).turn).toBe(1);
-    const outcomes = await page.evaluate(() => JSON.parse((window as any).render_game_to_text()).playerActionResults);
-    expect(outcomes).toEqual([]);
   });
 
   test('preserves an explicit research goal independently of a directive', async ({ page }) => {
@@ -106,7 +103,6 @@ test.describe('Campaign command center', () => {
     await expect.poll(async () => (await gameText(page)).turn, { timeout: 10000 }).toBe(1);
     const after = await gameText(page);
     expect(after.lastRuling?.intent).toContain('Build one owned compute facility');
-    expect(after.playerActionResults).toEqual([]);
   });
 
   test('keeps multiline writing intact when another control rerenders the rail', async ({ page }) => {

@@ -5,7 +5,6 @@
  * card with Retry, unread dot. There are no agreement-offer cards for regions, and nothing a region says changes the
  * game by itself.
  */
-import { agentsEnabled } from '../../ai/agentRetry.js';
 import {
   alignmentOf,
   appendRegionMessage,
@@ -102,7 +101,7 @@ export const resetRegionVoice = (): void => {
  * depends on it.
  */
 export const maybeRegionSpeaksFirst = (): void => {
-  if (!agentsEnabled() || app.state.gameOver || spokeInTurn === app.state.turn) return;
+  if (app.state.gameOver || spokeInTurn === app.state.turn) return;
   const voice = chooseRegionVoice(app.state, app.playerFactionId, refreshRegionMoves(app.state));
   if (!voice) return;
   const turn = app.state.turn;

@@ -35,8 +35,6 @@ export const TIER_TIMEOUT_MS: Record<TierName, { agents: number; gm: number }> =
 /** Endpoint path -> tier. Anything not listed here is not served. */
 export const ENDPOINT_TIERS: Record<string, TierName> = {
   // reflex
-  '/api/gm/interpret-directive': 'reflex',
-  '/api/gm/action-review': 'reflex',
   '/api/gm/narrate-event': 'reflex',
   '/api/gm/introduce-event': 'reflex',
   '/api/agents/probe/dialogue': 'reflex',
@@ -44,7 +42,6 @@ export const ENDPOINT_TIERS: Record<string, TierName> = {
   '/api/agents/probe/faction-directive': 'reflex',
   '/api/agents/probe/narrative-effects': 'reflex',
   // operational
-  '/api/agents/decide': 'operational',
   '/api/agents/negotiate': 'operational',
   '/api/agents/respond': 'operational',
   '/api/agents/comms': 'operational',
@@ -57,16 +54,11 @@ export const ENDPOINT_TIERS: Record<string, TierName> = {
   '/api/gm/advice': 'operational',
   '/api/gm/ask': 'operational',
   '/api/gm/explain': 'operational',
-  '/api/gm/turn-summary': 'operational',
   '/api/gm/opening': 'operational',
   '/api/gm/summary': 'operational',
-  '/api/gm/respond-directive': 'operational',
   // strategic
   '/api/agents/launch-decision': 'strategic',
-  '/api/agents/crisis-response': 'strategic',
-  '/api/gm/adjudicate': 'strategic',
   '/api/gm/rule-quarter': 'strategic',
-  '/api/gm/retrospective': 'strategic',
 };
 
 /**
@@ -74,23 +66,18 @@ export const ENDPOINT_TIERS: Record<string, TierName> = {
  * 2 = background narration and probes. Waiting items age so nothing starves (AGENT_QUEUE_AGING_MS).
  */
 export const ENDPOINT_PRIORITY: Record<string, number> = {
-  '/api/gm/interpret-directive': 0,
-  '/api/gm/respond-directive': 0,
   '/api/gm/ask': 0,
   '/api/gm/advice': 0,
   '/api/gm/explain': 0,
   '/api/agents/comms': 0,
   '/api/agents/region-talk': 0,
   '/api/gm/chief-of-staff': 0,
-  '/api/agents/decide': 1,
   '/api/agents/intent': 1,
   '/api/gm/rule-quarter': 1,
   '/api/gm/rule-quarter-quiet': 1,
   '/api/agents/negotiate': 1,
   '/api/agents/respond': 1,
   '/api/agents/launch-decision': 1,
-  '/api/agents/crisis-response': 1,
-  '/api/gm/adjudicate': 1,
   '/api/gm/opening': 1,
 };
 

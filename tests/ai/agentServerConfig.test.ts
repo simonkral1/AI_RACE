@@ -11,15 +11,6 @@ describe('tier router', () => {
     expect(resolveTier('strategic', 'agents', {})).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium', timeoutMs: 120_000 });
   });
 
-  it('maps endpoints to the specified tiers', () => {
-    expect(tierForEndpoint('/api/gm/interpret-directive')).toBe('reflex');
-    expect(tierForEndpoint('/api/agents/decide')).toBe('operational');
-    expect(tierForEndpoint('/api/gm/respond-directive')).toBe('operational');
-    expect(tierForEndpoint('/api/agents/launch-decision')).toBe('strategic');
-    expect(tierForEndpoint('/api/gm/retrospective')).toBe('strategic');
-    expect(tierForEndpoint('/api/llm')).toBeNull();
-  });
-
   it('lets AGENT_TIER_* env vars override, taking precedence over legacy knobs', () => {
     const env = {
       AGENT_TIER_STRATEGIC_MODEL: 'claude-test',
@@ -40,12 +31,6 @@ describe('tier router', () => {
 
   it('ignores an invalid effort value', () => {
     expect(resolveTier('reflex', 'gm', { AGENT_TIER_REFLEX_EFFORT: 'turbo' }).effort).toBe('low');
-  });
-
-  it('reports the tier table for health', () => {
-    const table = describeTiers({});
-    expect(Object.keys(table)).toEqual(['reflex', 'operational', 'strategic']);
-    expect(table.strategic.endpoints).toContain('/api/gm/adjudicate');
   });
 
   it('keeps the browser tier map in sync with the server', () => {
