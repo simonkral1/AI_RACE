@@ -1,12 +1,13 @@
 /**
  * Suggestion chips for the command rail: plain-language text the player can drop into a composer.
- * Everything here is derived from what is legal and relevant right now, never a fixed menu.
+ * Order chips are ideas drawn from the situation (a rival, a region, a government), never a menu of moves:
+ * the player rewrites them and the gamemaster rules on the words.
  * Pure functions of game state, so they can be unit tested.
  */
 import type { GameState } from '../../core/types.js';
-import { type AgreementKind, activeAgreements, canRegulate, ensureCampaignState } from '../../core/campaign.js';
+import { type AgreementKind, activeAgreements, canRegulate, ensureCampaignState, homeGovernment } from '../../core/campaign.js';
+import { contestedAssets, regionLabel } from '../../core/regions.js';
 import { getActionIssue, labsWithOpenWindow } from '../../core/actionRules.js';
-import { getPostureHeadroom } from '../../core/posture.js';
 import type { Suggestion } from './types.js';
 import { ADVISOR_ID } from './railState.js';
 
@@ -49,23 +50,29 @@ export const orderSuggestions = (state: GameState, playerId: string, max = 4): S
     out.push(chip('investigate', 'Investigate the safety warning', 'Investigate the safety warning and fix what is causing it.'));
   }
 
+  // Ideas, not moves: open-ended starting points the player is expected to rewrite. The gamemaster rules on the words.
+  const leader = [...rivalLabs].sort((x, y) => y.capabilityScore - x.capabilityScore)[0];
+  const blocGov = rivals.find((f) => f.type === 'government' && f.id === homeGovernment(playerId));
+  const region = [...contestedAssets(state)].sort((x, y) => Math.abs(x.alignment ?? 0) - Math.abs(y.alignment ?? 0))[0];
+  const regionName = region ? regionLabel(region.id) : null;
+  const place = regionName && /^(Gulf|EU|Netherlands)$/.test(regionName) ? `the ${regionName}` : regionName;
   if (player.type === 'lab') {
-    if (legal(state, playerId, 'hardware_partnership')) out.push(chip('lease', 'Lease compute', 'Lease compute for the next three quarters.'));
-    if (legal(state, playerId, 'publish_research')) out.push(chip('publish-safety', 'Publish safety research', 'Publish our safety research openly.'));
-    if (legal(state, playerId, 'build_compute')) out.push(chip('build', 'Build compute', 'Build one owned compute facility.'));
-    if (legal(state, playerId, 'deploy_products')) out.push(chip('product', 'Launch a product', 'Launch a revenue product.'));
     if (player.canDeployAgi && legal(state, playerId, 'deploy_agi')) {
       out.push(chip('deploy', 'Announce a launch window', 'Announce an AGI deployment window.'));
     }
+    if (leader) out.push(chip(`intel-${leader.id}`, `Find out what ${leader.name} is building`, `Quietly find out what ${leader.name} is working on and how close they are to their next model.`));
+    if (place) out.push(chip(`region-${region.id}`, `Win over ${place}`, `Open talks with ${place}: find out what they want from us and what they would give in return.`));
+    if (blocGov) out.push(chip(`gov-${blocGov.id}`, `Get the ${blocGov.name} behind us`, `Brief the ${blocGov.name} on our safety work and ask what they would need to back us over our rivals.`));
+    out.push(chip('talent', 'Hire the best safety people', 'Recruit the best safety researchers we can find, wherever they work now.'));
   } else {
     for (const lab of rivalLabs) {
       if (canRegulate(state, playerId, lab.id) && agreementOpen(state, playerId, lab.id, 'license')) {
         out.push(chip(`license-${lab.id}`, `Offer ${lab.name} a license`, `Offer ${lab.name} a license.`));
       }
     }
-    const target = rivalLabs.find((lab) => legal(state, playerId, 'subsidize', lab.id));
-    if (target) out.push(chip(`subsidize-${target.id}`, `Subsidize ${target.name}`, `Subsidize ${target.name}.`));
-    if (legal(state, playerId, 'secure_funding')) out.push(chip('funding', 'Secure funding', 'Secure funding for our oversight programme.'));
+    if (leader) out.push(chip(`inspect-${leader.id}`, `Find out how safe ${leader.name} really is`, `Send inspectors into ${leader.name} and find out how well it has tested its frontier system.`));
+    out.push(chip('convene', 'Call the lab leaders in', 'Call the lab leaders in and press them to agree a testing standard before anyone launches.'));
+    if (place) out.push(chip(`region-${region.id}`, `Bring ${place} to our side`, `Open talks with ${place}: find out what they want and what it would take to bring them closer to us.`));
   }
 
   // Joint evaluations with the most capable rival lab that is not already covered.
@@ -73,16 +80,6 @@ export const orderSuggestions = (state: GameState, playerId: string, max = 4): S
     .sort((a, b) => b.capabilityScore - a.capabilityScore)
     .find((lab) => agreementOpen(state, playerId, lab.id, 'joint_evaluation') && !activeAgreements(state, playerId).some((a) => [a.proposerId, a.targetId].includes(lab.id)));
   if (evaluate) out.push(chip(`eval-${evaluate.id}`, `Offer ${evaluate.name} a joint evaluation`, `Offer ${evaluate.name} a joint evaluation.`));
-
-  const headroom = getPostureHeadroom(player);
-  if (headroom >= 10) {
-    const towardSafety = player.posture.safety < 50;
-    out.push(towardSafety
-      ? chip('posture-safety', 'Shift 20 points to safety', 'Shift 20 points of our compute to safety.')
-      : chip('posture-capability', 'Shift 20 points to capability', 'Shift 20 points of our compute to capability.'));
-  }
-
-  if (player.type === 'lab' && legal(state, playerId, 'research_safety')) out.push(chip('safety-sprint', 'Run a safety sprint', 'Run a safety research sprint this quarter.'));
 
   const seen = new Set<string>();
   return out.filter((item) => (seen.has(item.id) ? false : (seen.add(item.id), true))).slice(0, max);

@@ -131,12 +131,12 @@ describe('prepared posture from the chief of staff', () => {
     app.playerFactionId = 'us_lab_a';
     app.isAdvancing = false;
     app.lockedDirectives = [];
-    answerWith({ plan: 'Shift ten points to safety.', expectation: 'It costs nothing up front; research on capability slows a little.', posture: { capability: 40, safety: 45, products: 15 } });
+    answerWith({ reply: 'Shift ten points to safety. It costs nothing up front; research on capability slows a little.', posture: { capability: 40, safety: 45, products: 15 } });
 
     directives.submitDirective('Do a safety sprint and shift ten points to safety.');
     await vi.waitFor(() => expect(app.directiveInterpretationPending).toBe(false));
     expect(app.directiveInterpretationSource).toBe('llm');
-    expect(app.cosReplies[0]?.plan).toBe('Shift ten points to safety.');
+    expect(app.cosReplies[0]?.reply).toContain('Shift ten points to safety.');
     expect(rail.preparedPosture).toEqual({ capability: 40, safety: 45, products: 15 });
     expect(app.state.factions.us_lab_a.posture).toMatchObject({ capability: 55, safety: 30, products: 15 });
 
@@ -157,7 +157,7 @@ describe('prepared posture from the chief of staff', () => {
     app.state = createInitialState();
     app.lockedDirectives = [];
     app.cosReplies = [];
-    answerWith({ plan: 'Start talks with the Gulf.', expectation: 'Expect to spend some capital and some trust.', question: 'Do you want this kept quiet?' });
+    answerWith({ reply: 'Start talks with the Gulf. Expect to spend some capital and some trust.', question: 'Do you want this kept quiet?' });
     directives.submitDirective('Start talks with the Gulf about hosting compute.');
     await vi.waitFor(() => expect(app.directiveInterpretationPending).toBe(false));
     expect(app.directiveInterpretationSource).toBe('llm');

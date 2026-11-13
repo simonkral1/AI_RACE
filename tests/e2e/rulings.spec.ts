@@ -28,7 +28,7 @@ async function clearEvent(page: Page): Promise<void> {
 const INTENT = 'Quietly find out how close DeepCent is to its next training run, and start talks with the Gulf about hosting our compute';
 
 test.describe('Orders are a conversation with the chief of staff', () => {
-  test('any length of text gets a restated plan, a cost and risk estimate and at most one question; no move cards', async ({ page }) => {
+  test('any length of text gets a plain reply and at most one question; no move cards, no cost table', async ({ page }) => {
     const mock = await mockRulingAgents(page);
     await openCampaign(page);
     await page.locator('.command-center__directive-input').fill(INTENT);
@@ -36,7 +36,7 @@ test.describe('Orders are a conversation with the chief of staff', () => {
     const reply = page.locator('.rail-cos');
     await expect(reply).toBeVisible();
     await expect(reply).toContainText('Probe DeepCent quietly');
-    await expect(reply).toContainText('Likely cost and risk');
+    await expect(reply).not.toContainText('Likely cost and risk');
     await expect(reply.locator('.rail-cos__question')).toHaveCount(1);
     await expect(page.locator('.rail-move:not(.rail-move--posture)')).toHaveCount(0);
     expect((await gameText(page)).turn).toBe(0);

@@ -61,7 +61,7 @@ export async function mockRulingAgents(page: Page, initial: Partial<RulingMock> 
         return mock.rulingOk ? route.fulfill({ json: { output: mockRuling() } }) : fail();
       case 'gm/chief-of-staff':
         return mock.chiefOk
-          ? route.fulfill({ json: { output: { plan: 'Probe DeepCent quietly and open talks with the Gulf.', expectation: 'Expect to spend a little capital. The probe risks exposure if it is noticed.', question: 'Should the Gulf talks stay private?' } } })
+          ? route.fulfill({ json: { output: { reply: 'Probe DeepCent quietly and open talks with the Gulf. Expect to spend a little capital. The probe risks exposure if it is noticed.', question: 'Should the Gulf talks stay private?' } } })
           : fail();
       case 'gm/turn-summary': return route.fulfill({ json: { content: JSON.stringify({ answer: 'The quarter closed quietly.' }) } });
       default: return route.fulfill({ json: { content: JSON.stringify({ answer: 'Noted.' }), output: null } });

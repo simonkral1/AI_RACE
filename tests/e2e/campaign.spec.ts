@@ -98,7 +98,8 @@ test.describe('Campaign command center', () => {
     await page.goto('/?autostart=1&research_prompt=0');
     await page.locator('.command-center__directive-input').fill('Build one owned compute facility. Keep the rest of the budget uncommitted.');
     await page.locator('.command-center__directive-submit').click();
-    await expect(page.locator('.rail-cos')).toContainText('Likely cost and risk');
+    await expect(page.locator('.rail-cos')).toBeVisible();
+    await expect(page.locator('.rail-cos')).not.toContainText('Likely cost and risk');
     await expect(page.locator('.rail-move:not(.rail-move--posture)')).toHaveCount(0);
     expect((await gameText(page)).turn).toBe(0);
     await page.locator('.command-center__advance-btn').click();
@@ -126,18 +127,21 @@ test.describe('Campaign command center', () => {
     await expect(page.locator('.command-center__directive-input')).toHaveValue(draft);
   });
 
-  test('sends a typed draft to the chief of staff on advance, then allows revision and retry without spending a turn', async ({ page }) => {
+  test('revising and retrying orders spends no turn; one press of Advance sends a typed draft straight to the gamemaster', async ({ page }) => {
+    // Premise changed: Advance no longer stops for the chief of staff. Text still in the composer joins the orders and
+    // the quarter resolves on the first press.
     const mock = await mockRulingAgents(page);
     await page.goto('/?autostart=1&research_prompt=0');
-    await page.locator('.command-center__directive-input').fill('Improve safety through open research.');
-    await page.locator('.command-center__advance-btn').click();
+    const input = page.locator('.command-center__directive-input');
+    await input.fill('Improve safety through open research.');
+    await input.press('Control+Enter');
     await expect(page.locator('.rail-cos')).toBeVisible();
     expect((await gameText(page)).turn).toBe(0);
 
     await page.locator('.rail-orders__edit').click();
-    await expect(page.locator('.command-center__directive-input')).toHaveValue('Improve safety through open research.');
+    await expect(input).toHaveValue('Improve safety through open research.');
     mock.chiefOk = false;
-    await page.locator('.command-center__directive-input').press('Control+Enter');
+    await input.press('Control+Enter');
     await expect(page.locator('.rail-orders__failed')).toContainText('did not answer');
     expect((await page.evaluate(() => (window as any).render_game_to_text())).includes('[AI Error]')).toBe(false);
     expect((await gameText(page)).turn).toBe(0);
@@ -145,6 +149,13 @@ test.describe('Campaign command center', () => {
     await page.locator('.rail-orders__retry').click();
     await expect(page.locator('.rail-cos')).toBeVisible();
     expect((await gameText(page)).turn).toBe(0);
+
+    await input.fill('Also brief Washington on what we find.');
+    await page.locator('.command-center__advance-btn').click();
+    await expect.poll(async () => (await gameText(page)).turn, { timeout: 20000 }).toBe(1);
+    const sent = (mock.bodies['gm/rule-quarter'].at(-1) as { prompt: string }).prompt;
+    expect(sent).toContain('Improve safety through open research.');
+    expect(sent).toContain('Also brief Washington on what we find.');
   });
 
   test('shows typed agreement terms and consent controls inline in Talk', async ({ page }) => {

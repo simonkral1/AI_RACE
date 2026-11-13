@@ -124,7 +124,19 @@ export const agentRespond = async (
 export const agentComms = async (factionId: string, prompt: string): Promise<{ reply?: unknown } | null> =>
   asObject(await callOutputOrNull('agents/comms', { factionId, prompt }));
 
-export type IntentReply = { intent?: unknown; posture?: unknown; research?: unknown; offers?: unknown };
+/**
+ * Operational tier: a region's representative answers the player, or writes first (`kind` 'open'). Strict: throws
+ * AgentUnavailableError / AgentInvalidReplyError; returns null only under ?no_llm=1. There is no scripted reply.
+ */
+export const agentRegion = async (kind: 'talk' | 'open', contactId: string, prompt: string): Promise<{ reply?: unknown } | null> => {
+  if (isAgentLlmDisabled()) return null;
+  const endpoint = kind === 'talk' ? 'agents/region-talk' : 'agents/region-open';
+  const out = asObject<{ reply?: unknown }>(await callOutput(endpoint, { factionId: contactId, prompt }));
+  if (!out) return invalid(endpoint, 'expected { reply }');
+  return out;
+};
+
+export type IntentReply ={ intent?: unknown; posture?: unknown; research?: unknown; offers?: unknown };
 
 /**
  * Operational tier: a faction's quarterly intent (package GM2). Throws AgentUnavailableError / AgentInvalidReplyError;

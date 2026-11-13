@@ -22,7 +22,7 @@ import { ACTION_REVIEW_AI_ERROR, app, gamemaster, hooks, lastInboundTurnByFactio
 import { renderGamemasterPanelUI, updateGamemasterNarrative } from './gamemasterPanel.js';
 import { areAllied, formAlliance, renderEventPanel, renderWorldMapPanel } from './panels.js';
 import { updateGamemasterModalState } from './modals.js';
-import { takePreparedLaunch, takePreparedOffers, clearDirectiveQueue, findInvalidTargetedOrder, prepareDirectivePlan, readPlayerOrders, renderOrdersSection, submitDirective, summarizeOrdersForDirectiveNote } from './directives.js';
+import { takePreparedLaunch, takePreparedOffers, clearDirectiveQueue, findInvalidTargetedOrder, prepareDirectivePlan, readPlayerOrders, settleDirectivePlan, renderOrdersSection, submitDirective, summarizeOrdersForDirectiveNote } from './directives.js';
 import { setTurnAdvanceLoading, withRequestTimeout } from './asyncUi.js';
 import { TurnSnapshot, buildDeterministicActionReviewItems, buildTurnActionReviewDrafts, buildTurnMechanicsExplanation, buildTurnNarrativeEntries, buildTurnNetDeltas, captureTurnSnapshot, narrateActionReviewItems } from './actionReview.js';
 import { confirmResearchBeforeAdvance } from '../research/advancePrompt.js';
@@ -39,6 +39,7 @@ import { AgentStepFailure } from '../../ai/agentRetry.js';
 import { clearDueFollowUps, resolveQuarterByRuling, type Intent, type QuarterRecord } from '../../core/adjudication/index.js';
 import { getActionIssue } from '../../core/actionRules.js';
 import { VERDICT_LABELS } from '../rail/briefModel.js';
+import { maybeRegionSpeaksFirst } from './regionComms.js';
 
 export const applyEventEffects = (effects: EventEffect[], factionId: string): void => {
   applyEventEffectsCore(effects, factionId, app.state);
@@ -214,17 +215,34 @@ const runRulingQuarter = async ({ nameOf, guarded, negotiationRound }: RulingQua
   return record;
 };
 
+/** True while Advance waits for the chief of staff, so a second press does nothing. */
+let settlingOrders = false;
+
 export const advance = async (): Promise<void> => {
   if (app.state.gameOver) return;
   if (app.pendingEvent) {
     renderEventPanel();
     return;
   }
-  if (app.isAdvancing || app.directiveInterpretationPending) return;
-  if (app.directiveDraft.trim()) { submitDirective(app.directiveDraft); return; }
-  const queued = app.lockedDirectives.join(' | ').trim();
-  // With agents on, a chief of staff that did not answer does not hold the quarter: the orders go to the gamemaster as written.
-  if (queued && app.preparedDirective !== queued && !(agentsEnabled() && app.directiveInterpretationSource === 'error')) { await prepareDirectivePlan(); return; }
+  if (app.isAdvancing || settlingOrders) return;
+  if (agentsEnabled()) {
+    // One press advances. Text still in the composer joins the orders, and the quarter waits only for the chief of
+    // staff's reply (posture, offers or a launch asked for in words ride on it). The orders reach the gamemaster verbatim.
+    settlingOrders = true;
+    try {
+      if (app.directiveDraft.trim()) submitDirective(app.directiveDraft);
+      if (app.lockedDirectives.length) setTurnAdvanceLoading(true, 'Sending your orders...');
+      await settleDirectivePlan();
+    } finally {
+      settlingOrders = false;
+      setTurnAdvanceLoading(false);
+    }
+  } else {
+    if (app.directiveInterpretationPending) return;
+    if (app.directiveDraft.trim()) { submitDirective(app.directiveDraft); return; }
+    const queued = app.lockedDirectives.join(' | ').trim();
+    if (queued && app.preparedDirective !== queued) { await prepareDirectivePlan(); return; }
+  }
   if (!(await confirmResearchBeforeAdvance())) return;
   app.isAdvancing = true;
   hooks.render(app.state);
@@ -669,6 +687,9 @@ export const advance = async (): Promise<void> => {
         updateFactionChatModalState();
       }
     }
+
+    // A region may write first after a ruled quarter (at most one, in the background; a failure is silent).
+    maybeRegionSpeaksFirst();
 
     if (app.lockedDirectives.length > 0 || app.narrativeDirective) {
       clearDirectiveQueue();

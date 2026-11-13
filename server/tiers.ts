@@ -48,6 +48,8 @@ export const ENDPOINT_TIERS: Record<string, TierName> = {
   '/api/agents/negotiate': 'operational',
   '/api/agents/respond': 'operational',
   '/api/agents/comms': 'operational',
+  '/api/agents/region-talk': 'operational',
+  '/api/agents/region-open': 'operational',
   '/api/agents/intent': 'operational',
   '/api/gm/chief-of-staff': 'operational',
   /** A quiet quarter (no open launch window, no crisis-stage lab, no situation due) when the setting asks for the cheaper tier. */
@@ -78,6 +80,7 @@ export const ENDPOINT_PRIORITY: Record<string, number> = {
   '/api/gm/advice': 0,
   '/api/gm/explain': 0,
   '/api/agents/comms': 0,
+  '/api/agents/region-talk': 0,
   '/api/gm/chief-of-staff': 0,
   '/api/agents/decide': 1,
   '/api/agents/intent': 1,

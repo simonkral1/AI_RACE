@@ -17,6 +17,9 @@ import { app, autoStart, endgameOverlay, factionChatHistory, gamemaster, hooks, 
 import { hideEndgameOverlay } from './endgame.js';
 import { ensureSelectedChatFaction, updateFactionChatModalState } from './factionComms.js';
 import { resetRailState } from '../rail/railState.js';
+import { clearRegionThreads } from '../../ai/regionTalk.js';
+import { resetRegionLife } from './regionLife.js';
+import { resetRegionVoice } from './regionComms.js';
 import { setTurnAdvanceLoading } from './asyncUi.js';
 import { renderGamemasterPanelUI, requestAnalystText } from './gamemasterPanel.js';
 import { initEventModal, updateGamemasterModalState } from './modals.js';
@@ -56,6 +59,9 @@ export const reset = (): void => {
   app.eventHistory = [];
   app.commsFeed = [];
   factionChatHistory.clear();
+  clearRegionThreads();
+  resetRegionLife();
+  resetRegionVoice();
   app.factionChatLoading = false;
   app.factionCommsUnreadCount = 0;
   lastInboundTurnByFaction.clear();

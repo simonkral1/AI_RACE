@@ -93,7 +93,7 @@ describe('what the prompts may contain', () => {
     expect(gm).toContain('hidden true launch risk');
     expect(gm).toMatch(/something that leader said/);
     expect(gm).toMatch(/costs as well as gains/);
-    expect(buildChiefOfStaffPrompt()).toMatch(/at most one clarifying question/i);
+    expect(buildChiefOfStaffPrompt()).toMatch(/at most one question/i);
   });
 });
 
@@ -182,11 +182,11 @@ describe('intent and chief-of-staff replies', () => {
     expect(bad.ok).toBe(false);
   });
 
-  it('wants a plan and an expectation from the chief of staff, and refuses a launch that is not possible', () => {
+  it('wants a plain reply from the chief of staff, and refuses a launch that is not possible', () => {
     const state = fresh();
     expect(validateCosReply({ plan: 'x' }, state, 'us_lab_a').ok).toBe(false);
-    expect(validateCosReply({ plan: 'Find out about DeepCent.', expectation: 'Cheap, but exposure rises if it is spotted.' }, state, 'us_lab_a').ok).toBe(true);
-    expect(validateCosReply({ plan: 'Launch.', expectation: 'Risky.', launch: true }, state, 'us_lab_a').ok).toBe(false);
+    expect(validateCosReply({ reply: 'Cheap to try, but you will be exposed if it is spotted.' }, state, 'us_lab_a').ok).toBe(true);
+    expect(validateCosReply({ reply: 'That is a risky launch.', launch: true }, state, 'us_lab_a').ok).toBe(false);
   });
 });
 

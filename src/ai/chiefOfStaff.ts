@@ -1,7 +1,7 @@
 /**
- * The chief of staff (package GM2): the conversation that replaces the order interpreter. The player writes anything;
- * the reply restates the plan, says in words what it will likely cost and risk, and may ask one question. It is an
- * estimate, not the ruling. A posture change asked for in words, agreement offers and an announced launch come back as
+ * The chief of staff: a conversation about the player's orders. The player writes anything; the orders go to the
+ * gamemaster verbatim. The reply is an adviser's reaction in plain speech and may ask one question. It is a read,
+ * not the ruling, and it never turns the orders into moves. A posture change asked for in words, agreement offers and an announced launch come back as
  * structured side fields and are applied as before.
  */
 import type { GameState, Posture } from '../core/types.js';
@@ -15,8 +15,8 @@ import { getActionIssue } from '../core/actionRules.js';
 import { buildChiefOfStaffRequest } from './rulingPrompts.js';
 
 export interface CosReply {
-  plan: string;
-  expectation: string;
+  /** What the chief of staff says back, in plain speech. */
+  reply: string;
   question?: string;
   posture?: Posture;
   offers?: AgreementOffer[];
@@ -29,12 +29,12 @@ const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
 export const validateCosReply = (raw: unknown, state: GameState, playerId: string): RepairValidation<CosReply> => {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  if (!text(o.plan) || !text(o.expectation)) return { ok: false, message: 'Reply must be {"plan":"...","expectation":"...","question":"..."?,"posture":{...}?,"offers":[...]?,"launch":true?}. "plan" and "expectation" are required text.' };
+  if (!text(o.reply)) return { ok: false, message: 'Reply must be {"reply":"...","question":"..."?,"posture":{...}?,"offers":[...]?,"launch":true?}. "reply" is required text.' };
   const posture = validatePostureReply(o);
   if (!posture.ok) return posture;
   const offers = validateOffersReply(o, state, playerId);
   if (!offers.ok) return offers;
-  const reply: CosReply = { plan: text(o.plan), expectation: text(o.expectation) };
+  const reply: CosReply = { reply: text(o.reply) };
   if (text(o.question)) reply.question = text(o.question);
   if (posture.value) reply.posture = posture.value;
   if (offers.value.length) reply.offers = offers.value;

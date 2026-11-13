@@ -6,6 +6,7 @@ import { buildGameRules } from './gameRules.js';
 import { CHIEF_OF_STAFF_SCHEMA, DECIDE_SCHEMA, INTENT_SCHEMA } from './agentSchemas.js';
 import { INTENT_TASK_LINE, buildChiefOfStaffPrompt, buildGamemasterRulingPrompt } from './rulingPrompts.js';
 import { QUARTER_RULING_SCHEMA } from '../src/core/adjudication/schema.js';
+import { REGION_OPEN_TASK_LINE, REGION_PERSONAS, REGION_TALK_TASK_LINE } from './regionPersonas.js';
 
 /**
  * Agent Server — one persistent Claude agent per faction, plus the Gamemaster (GM) agent,
@@ -33,6 +34,8 @@ import { QUARTER_RULING_SCHEMA } from '../src/core/adjudication/schema.js';
  *   POST /api/agents/intent          { gameId, factionId, prompt } -> {intent, posture?, research?, offers?}   (GM2: the quarterly reply with agents on)
  *   POST /api/agents/respond         { gameId, factionId, prompt } -> {accept, reply}
  *   POST /api/agents/comms           { gameId, factionId, prompt } -> {reply}
+ *   POST /api/agents/region-talk     { gameId, factionId: 'region:<assetId>', prompt } -> {reply}   (a region's representative answers the player)
+ *   POST /api/agents/region-open     { gameId, factionId: 'region:<assetId>', prompt } -> {reply}   (a region writes first, rarely)
  *   POST /api/agents/launch-decision { gameId, factionId, prompt } -> {launch, reasoning}      (strategic)
  *   POST /api/agents/crisis-response { gameId, factionId, prompt } -> {move, targetFactionId?, message} (strategic)
  *   POST /api/agents/probe/<task>    { gameId, prompt }            -> { content } (stateless, reflex;
@@ -48,7 +51,7 @@ import { QUARTER_RULING_SCHEMA } from '../src/core/adjudication/schema.js';
  *   POST /api/gm/retrospective { gameId, prompt } -> { output: {content}, content }            (strategic)
  *   POST /api/gm/rule-quarter  { gameId, prompt } -> { output: QuarterRuling }                  (strategic; GM2)
  *   POST /api/gm/rule-quarter-quiet { gameId, prompt } -> { output: QuarterRuling }             (operational: quiet quarters, when the client asks)
- *   POST /api/gm/chief-of-staff { gameId, prompt } -> { output: {plan, expectation, question?, posture?, offers?, launch?} } (operational; the player's orders conversation)
+ *   POST /api/gm/chief-of-staff { gameId, prompt } -> { output: {reply, question?, posture?, offers?, launch?} } (operational; the player's orders conversation)
  *
  * On failure `output`/`content` is null and `error` says why: 'timeout' | 'agent_error' | 'invalid_reply'.
  * Structured replies are schema-checked here before they are returned.
@@ -301,7 +304,7 @@ const RETROSPECTIVE_SCHEMA = {
 
 const sessionKey = (gameId: string, factionId: string): string => `${gameId}:${factionId}`;
 
-type FactionAgentKind = 'negotiate' | 'decide' | 'intent' | 'respond' | 'comms' | 'launch-decision' | 'crisis-response';
+type FactionAgentKind = 'negotiate' | 'decide' | 'intent' | 'respond' | 'comms' | 'region-talk' | 'region-open' | 'launch-decision' | 'crisis-response';
 
 const FACTION_KINDS: Record<FactionAgentKind, { schema: Record<string, unknown>; taskLine: string }> = {
   negotiate: {
@@ -324,6 +327,14 @@ const FACTION_KINDS: Record<FactionAgentKind, { schema: Record<string, unknown>;
     schema: COMMS_SCHEMA as unknown as Record<string, unknown>,
     taskLine: 'INCOMING MESSAGE — reply in character in 1-3 sentences, strictly by your faction\'s incentives and history.',
   },
+  'region-talk': {
+    schema: COMMS_SCHEMA as unknown as Record<string, unknown>,
+    taskLine: REGION_TALK_TASK_LINE,
+  },
+  'region-open': {
+    schema: COMMS_SCHEMA as unknown as Record<string, unknown>,
+    taskLine: REGION_OPEN_TASK_LINE,
+  },
   'launch-decision': {
     schema: LAUNCH_DECISION_SCHEMA as unknown as Record<string, unknown>,
     taskLine: 'LAUNCH DECISION — you can announce or launch AGI now. A launch is a gamble: you see only a risk band, never the true value. Success wins the race, a contained failure is costly and blocks relaunch for four quarters, a catastrophe ends the game with no winner. Decide whether to go ahead this quarter or hold.',
@@ -342,7 +353,7 @@ const runFactionAgent = async (
   prompt: string,
   priority: number,
 ): Promise<AgentResult<unknown>> => {
-  const persona = PERSONAS[factionId];
+  const persona = PERSONAS[factionId] ?? REGION_PERSONAS[factionId];
   if (!persona) return { ok: false, error: 'agent_error' };
   const { schema, taskLine } = FACTION_KINDS[kind];
   const label = `${factionId}/${kind}`;
@@ -443,6 +454,8 @@ const FACTION_ENDPOINTS: Record<string, FactionAgentKind> = {
   '/api/agents/intent': 'intent',
   '/api/agents/respond': 'respond',
   '/api/agents/comms': 'comms',
+  '/api/agents/region-talk': 'region-talk',
+  '/api/agents/region-open': 'region-open',
   '/api/agents/launch-decision': 'launch-decision',
   '/api/agents/crisis-response': 'crisis-response',
 };

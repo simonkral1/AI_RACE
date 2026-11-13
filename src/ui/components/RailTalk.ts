@@ -4,11 +4,13 @@
  * agent writes, failures inline with Retry, suggested openers and a pinned composer.
  */
 import '../styles/rail.css';
+import '../styles/regions.css';
 import { div, el, span, button } from './base.js';
 import { quarterLabel } from '../rail/railState.js';
 import { avatar, iconSpan, plural, typingDots } from '../rail/dom.js';
 import type { ContactView, OfferView, ThreadMessage, ThreadView } from '../rail/types.js';
 import { getFactionIdentity } from '../factionIdentity.js';
+import { regionProfileByContact } from '../../data/regionProfiles.js';
 import { renderInlineMarkdown } from '../utils/markdownLite.js';
 
 export interface RailTalkOptions {
@@ -29,11 +31,19 @@ export interface RailTalkCallbacks {
 
 /** Short label under each avatar; names that would not fit the five-wide row are shortened. */
 const shortName = (contact: ContactView): string =>
-  contact.kind === 'advisor' ? 'Analyst' : getFactionIdentity(contact.id).name.replace(' Executive', ' Exec').replace(' Labs', '');
+  contact.kind === 'advisor' ? 'Analyst'
+    : contact.kind === 'region' ? regionProfileByContact(contact.id)?.shortName ?? contact.name
+      : getFactionIdentity(contact.id).name.replace(' Executive', ' Exec').replace(' Labs', '');
 
 const renderContacts = (options: RailTalkOptions, callbacks: RailTalkCallbacks): HTMLElement => {
   const row = div({ className: 'rail-contacts', attrs: { role: 'tablist', 'aria-label': 'Conversations' } });
+  let regionsStarted = false;
   for (const contact of options.contacts) {
+    // The regions follow the factions under their own heading.
+    if (contact.kind === 'region' && !regionsStarted) {
+      regionsStarted = true;
+      row.appendChild(span({ className: 'rail-contacts__heading', text: 'Regions', attrs: { role: 'presentation' } }));
+    }
     const active = contact.id === options.thread.contact.id;
     const item = button({
       className: `rail-contact${active ? ' is-active' : ''}`,
@@ -111,7 +121,9 @@ const renderThread = (options: RailTalkOptions, callbacks: RailTalkCallbacks): H
       className: 'rail-empty rail-talk__empty',
       text: thread.contact.kind === 'advisor'
         ? 'Ask your analyst anything about the race. Pick a question below or write your own.'
-        : `No messages with ${thread.contact.name} yet. Start with an opener below or write your own.`,
+        : thread.contact.kind === 'region'
+          ? `No messages with ${thread.contact.name} yet. They speak for their region and bargain for it. Nothing they agree to is settled until it happens.`
+          : `No messages with ${thread.contact.name} yet. Start with an opener below or write your own.`,
     }));
   }
 

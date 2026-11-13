@@ -7,7 +7,10 @@ import { round1 } from '../../core/utils.js';
 import { app, eventPanel, factionList, focusCard, headerElement, hooks, recentActions, victoryTrackerContainer, worldMapContainer } from './appState.js';
 import { initEventModal } from './modals.js';
 import { focusDirective } from './directives.js';
-import { offerAgreementFromMap, openFactionChatModal } from './factionComms.js';
+import { offerAgreementFromMap, openFactionChatModal, openTalk, unreadFor } from './factionComms.js';
+import { REGION_PROFILES } from '../../data/regionProfiles.js';
+import { CONTESTED_REGIONS, regionForAsset } from '../map/geography.js';
+import { REGION_MARK_AT, refreshRegionMoves } from './regionLife.js';
 import { MAX_TURN } from '../../core/constants.js';
 import { renderResourceBar } from '../components/ResourceBar.js';
 import { renderRaceStrip } from '../components/RaceStrip.js';
@@ -225,6 +228,19 @@ const seedDirective = (text: string): void => {
   focusDirective();
 };
 
+/** Per region on the map: last quarter's move (only when it is large enough to mark) and unread messages. */
+export const regionFlags = (): NonNullable<Parameters<typeof mountWorldMap>[1]['regionFlags']> => {
+  const moves = refreshRegionMoves(app.state);
+  const flags: NonNullable<Parameters<typeof mountWorldMap>[1]['regionFlags']> = {};
+  for (const profile of REGION_PROFILES) {
+    const id = regionForAsset({ id: profile.assetId });
+    if (!id || !CONTESTED_REGIONS.some((r) => r.id === id)) continue;
+    const move = moves[profile.assetId] ?? 0;
+    flags[id] = { move: Math.abs(move) >= REGION_MARK_AT ? move : 0, unread: unreadFor(profile.contactId) };
+  }
+  return flags;
+};
+
 export const renderWorldMapPanel = (): void => {
   if (!worldMapContainer) return;
   mountWorldMap(
@@ -236,6 +252,7 @@ export const renderWorldMapPanel = (): void => {
       negotiations: app.latestNegotiations,
       targetActions: app.selectedMapFactionId ? getMapTargetActions(app.selectedMapFactionId) : [],
       campaignStarted: app.campaignStarted,
+      regionFlags: regionFlags(),
     },
     {
       onSelectFaction: (factionId) => {
@@ -257,6 +274,8 @@ export const renderWorldMapPanel = (): void => {
       // An offer from the inspector opens the faction's thread in Talk as a pending card; their agent answers it.
       onOfferAgreement: offerAgreementFromMap,
       onSeedDirective: seedDirective,
+      // A region card's Talk button opens that representative's thread.
+      onTalkToRegion: (contactId) => openTalk(contactId),
     },
   );
 };

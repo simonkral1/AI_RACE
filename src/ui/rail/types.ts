@@ -14,7 +14,7 @@ export type FactionChatMessage = ThreadMessage;
 export interface ContactView {
   id: string;
   name: string;
-  kind: 'advisor' | 'lab' | 'government';
+  kind: 'advisor' | 'lab' | 'government' | 'region';
   unread: number;
   /** A decision is waiting in this thread (an offer to answer). */
   needsYou: boolean;

@@ -62,6 +62,8 @@ export type WorldMapProps = {
   negotiations: NegotiationExchange[];
   targetActions: MapTargetAction[];
   campaignStarted: boolean;
+  /** Per region: points its alignment moved over the last resolved quarter (+ toward the US bloc) and unread messages from its representative. */
+  regionFlags?: Partial<Record<ContestedRegionId, { move: number; unread: number }>>;
 };
 
 export type WorldMapCallbacks = {
@@ -73,6 +75,8 @@ export type WorldMapCallbacks = {
   onOfferAgreement?: (kind: AgreementKind, targetFactionId: string) => void;
   /** Suggested orders on asset and region cards: seed the directive composer with plain language. */
   onSeedDirective?: (text: string) => void;
+  /** "Talk to <representative>" on a region card: open that contact in the Talk tab. */
+  onTalkToRegion?: (contactId: string) => void;
 };
 
 // ---------------------------------------------------------------------------
@@ -1309,6 +1313,15 @@ const drawFrame = (inst: Instance): void => {
     ctx.restore();
   }
 
+  // Regions that are alive: a marker with the direction of last quarter's move, and a dot for unread messages
+  for (const region of CONTESTED_REGIONS) {
+    const flag = inst.props.regionFlags?.[region.id];
+    const pos = regionAnchors.get(region.id);
+    if (!flag || !pos) continue;
+    if (flag.move) drawRegionMove(ctx, pos, flag.move);
+    if (flag.unread > 0) drawRegionUnread(ctx, pos);
+  }
+
   // Faction markers and the living layer (training pulse, launch countdown)
   const flags: Array<{ id: string; pos: Pt; n: number }> = [];
   for (const faction of Object.values(state.factions)) {
@@ -1393,6 +1406,45 @@ const drawFrame = (inst: Instance): void => {
     ? inst.card.kind === 'asset' ? inst.assetPos.get(inst.card.id) ?? null : regionAnchors.get(inst.card.id) ?? null
     : null;
   dockDossier(inst, screenPos, placed, focusPoint, w, h);
+};
+
+/** A small pill beside a region: who its alignment moved toward last quarter and by how much. Stays until the next quarter. */
+const drawRegionMove = (ctx: CanvasRenderingContext2D, pos: Pt, move: number): void => {
+  const toward = move > 0 ? 'US' : 'PRC';
+  const [r, g, b] = alignmentRgb(move > 0 ? 100 : -100);
+  const text = `toward ${toward} ${Math.round(Math.abs(move))}`;
+  ctx.save();
+  ctx.font = REGION_FONT;
+  const w = ctx.measureText(text).width + 10;
+  const x = pos.x + 11;
+  const y = pos.y - 21;
+  ctx.fillStyle = 'rgba(10, 16, 26, 0.88)';
+  ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.95)`;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, 13, 6.5);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, x + 5, y + 7);
+  ctx.restore();
+};
+
+/** The rail's unread dot, on a region with messages waiting. */
+const drawRegionUnread = (ctx: CanvasRenderingContext2D, pos: Pt): void => {
+  ctx.save();
+  ctx.shadowColor = 'rgba(47, 168, 208, 0.7)';
+  ctx.shadowBlur = 8;
+  ctx.fillStyle = '#2fa8d0';
+  ctx.strokeStyle = '#0e1621';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(pos.x - 12, pos.y - 12, 4.5, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fill();
+  ctx.restore();
 };
 
 /** Slow expanding rings around a lab that is running a training run. */
@@ -1914,6 +1966,8 @@ const buildOverlay = (inst: Instance): HTMLElement | null => {
       actionsEnabled: props.campaignStarted && !!callbacks.onSeedDirective,
       onClose: () => clearSelection(inst),
       onOrder: (text) => callbacks.onSeedDirective?.(text),
+      onTalk: callbacks.onTalkToRegion,
+      onOrdersAbout: callbacks.onSeedDirective,
     });
   }
   return null;

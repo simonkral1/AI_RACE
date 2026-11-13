@@ -204,8 +204,8 @@ export const gmChiefOfStaff = async (prompt: string): Promise<unknown | null> =>
   if (isAgentLlmDisabled()) return null;
   const payload = await postAgent<GmBody>('gm/chief-of-staff', { gameId: currentGameId, prompt }, 'gm');
   if (!payload.output || typeof payload.output !== 'object') {
-    recordAgentFailure('operational', 'gm/chief-of-staff', 'invalid', 'expected a plan and an expectation');
-    throw new AgentInvalidReplyError('gm/chief-of-staff', 'operational', 'expected a plan and an expectation');
+    recordAgentFailure('operational', 'gm/chief-of-staff', 'invalid', 'expected a reply');
+    throw new AgentInvalidReplyError('gm/chief-of-staff', 'operational', 'expected a reply');
   }
   return payload.output;
 };

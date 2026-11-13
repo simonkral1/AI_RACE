@@ -9,7 +9,10 @@ import { lastRulingRecord } from '../rail/briefModel.js';
 import { situationsVisibleTo } from '../../core/adjudication/index.js';
 import { situationView } from '../../ai/rulingPrompts.js';
 import { ADVISOR_ID, rail } from '../rail/railState.js';
-import { getChatHistoryForFaction } from './factionComms.js';
+import { getChatHistoryForFaction, unreadFor } from './factionComms.js';
+import { REGION_PROFILES } from '../../data/regionProfiles.js';
+import { describeLean, contestedAssets } from '../../core/regions.js';
+import { refreshRegionMoves } from './regionLife.js';
 import { getAdvisorThread } from './gamemasterPanel.js';
 import { app, hooks } from './appState.js';
 
@@ -99,6 +102,13 @@ export const renderGameToText = (): string => {
       contact: rail.contact,
       threadCount: rail.contact === ADVISOR_ID ? getAdvisorThread().length : getChatHistoryForFaction(rail.contact).length,
     },
+    regions: (() => {
+      const moves = refreshRegionMoves(app.state);
+      return REGION_PROFILES.map((profile) => {
+        const alignment = contestedAssets(app.state).find((asset) => asset.id === profile.assetId)?.alignment ?? 0;
+        return { id: profile.assetId, label: profile.label, alignment: round1(alignment), lean: describeLean(alignment), unread: unreadFor(profile.contactId), movedLastQuarter: moves[profile.assetId] ?? 0 };
+      });
+    })(),
     coordSystem: 'origin top-left, +x right, +y down',
     factions: Object.values(app.state.factions).map((faction) => ({
       id: faction.id,

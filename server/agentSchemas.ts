@@ -72,13 +72,12 @@ export const INTENT_SCHEMA = {
 export const CHIEF_OF_STAFF_SCHEMA = {
   type: 'object',
   properties: {
-    plan: { type: 'string', description: 'The plan restated in one or two sentences, as you understood it.' },
-    expectation: { type: 'string', description: 'In words, what it will likely cost and what it risks, using the precedents. An estimate, not a promise.' },
+    reply: { type: 'string', description: 'What you say back, as an adviser across the table: two to four sentences of plain speech. No list of moves, no figures from the reference notes.' },
     question: { type: 'string', description: 'At most one clarifying question, only when the answer would change the plan. Omit otherwise.' },
     posture: DECIDE_SCHEMA.properties.posture,
     offers: DECIDE_SCHEMA.properties.offers,
     launch: { type: 'boolean', description: 'True only when the orders say to announce the AGI deployment window or to launch.' },
   },
-  required: ['plan', 'expectation'],
+  required: ['reply'],
   additionalProperties: false,
 } as const;

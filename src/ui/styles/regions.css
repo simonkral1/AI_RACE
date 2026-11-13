@@ -1,0 +1,16 @@
+/* ==========================================================================
+   Regions as actors: the Talk tab's region contacts. Map card additions live in map.css.
+   ========================================================================== */
+
+.rail-contacts__heading {
+  grid-column: 1 / -1;
+  padding: 6px 4px 0;
+  border-top: 1px solid var(--rail-line);
+  margin-top: 4px;
+  color: var(--rail-dim);
+  font: 600 10px var(--display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.rail-avatar--region { --fc: var(--rail-warn); }

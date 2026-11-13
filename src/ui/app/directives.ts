@@ -111,11 +111,30 @@ export const findInvalidTargetedOrder = (orders: ActionChoice[]): ActionChoice |
   orders.find((order) => TARGETED_ACTION_IDS.has(order.actionId) && !order.targetFactionId) ?? null;
 
 /**
- * Ask the chief of staff about the orders written so far. The reply is an estimate in words: the plan restated, what it
- * will likely cost and risk, at most one question. A posture change, agreement offers and an announced launch ride along
+ * Ask the chief of staff about the orders written so far. The reply is an adviser's read in plain speech and at most
+ * one question; the orders themselves are never rewritten. A posture change, agreement offers and an announced launch ride along
  * and are applied as the quarter advances. Failure shows Retry; the orders still go to the gamemaster as written.
  */
-export const prepareDirectivePlan = async (): Promise<void> => {
+let planInFlight: Promise<void> | null = null;
+export const prepareDirectivePlan = (): Promise<void> => {
+  const run = runDirectivePlan();
+  planInFlight = run;
+  void run.finally(() => { if (planInFlight === run) planInFlight = null; });
+  return run;
+};
+
+/**
+ * Before a quarter advances with agents on: wait for the chief of staff's reply to the orders as they stand, so a posture
+ * change, an offer or a launch asked for in words is picked up. One press of Advance is enough; a chief of staff that
+ * does not answer never holds the quarter, because the orders go to the gamemaster as written either way.
+ */
+export const settleDirectivePlan = async (): Promise<void> => {
+  if (planInFlight) await planInFlight.catch(() => undefined);
+  const queued = app.lockedDirectives.join(' | ').trim();
+  if (queued && app.preparedDirective !== queued && app.directiveInterpretationSource !== 'error') await prepareDirectivePlan().catch(() => undefined);
+};
+
+const runDirectivePlan = async (): Promise<void> => {
   const messages = [...app.lockedDirectives];
   const text = messages.join(' | ').trim();
   const requestKey = ++app.directiveInterpretationRequestKey;
@@ -140,7 +159,7 @@ export const prepareDirectivePlan = async (): Promise<void> => {
       preparedOffers = reply.offers ?? [];
       preparedLaunch = reply.launch === true;
       app.directiveInterpretationSource = 'llm';
-      app.directiveInterpretationNote = reply.question ? 'Your chief of staff has a question. Answer it, revise your orders, or advance.' : 'Your orders are understood. Revise them, or advance the quarter.';
+      app.directiveInterpretationNote = reply.question ? 'Your chief of staff has a question. Answer it, revise your orders, or advance.' : 'Your orders go to the gamemaster as written. Add to them, or advance the quarter.';
     }
   } catch (error) {
     if (requestKey !== app.directiveInterpretationRequestKey) return;

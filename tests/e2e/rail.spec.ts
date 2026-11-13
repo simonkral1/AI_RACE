@@ -22,7 +22,7 @@ async function mockAgents(page: any, options: { orders?: unknown[]; askFailures?
     const url = route.request().url();
     if (options.delayMs) await new Promise((resolve) => setTimeout(resolve, options.delayMs));
     if (url.includes('/gm/chief-of-staff')) {
-      return route.fulfill({ json: { output: { plan: 'Lease compute for three quarters.', expectation: 'About 4 capital up front and 3 a quarter; it adds compute but does not make you safer.' } } });
+      return route.fulfill({ json: { output: { reply: 'A quiet look at their work is a coin toss, and they will be angry if they catch you.' } } });
     }
     if (url.includes('/gm/ask')) {
       if (state.askFailures > 0) {
@@ -91,10 +91,12 @@ test.describe('Command rail', () => {
     await mockAgents(page);
     await openCampaign(page, 'autostart=1&tutorial=0');
     const input = page.locator('.command-center__directive-input');
-    const chip = page.locator('.rail-chip', { hasText: 'Lease compute' });
+    // Premise changed: chips are ideas drawn from the situation (a rival, a region), not a menu of moves.
+    await expect(page.locator('.rail-chip', { hasText: /^(Lease compute|Build compute|Launch a product|Publish safety research)$/ })).toHaveCount(0);
+    const chip = page.locator('.rail-chip', { hasText: /^Find out what .* is building$/ });
     await expect(chip).toBeVisible();
     await chip.click();
-    await expect(input).toHaveValue(/Lease compute/);
+    await expect(input).toHaveValue(/Quietly find out what/);
     expect((await gameText(page)).lockedDirectives).toEqual([]);
 
     await input.press('Enter');
@@ -105,9 +107,9 @@ test.describe('Command rail', () => {
     await input.press('Control+Enter');
     await expect(page.locator('.rail-orders__prepared')).toBeVisible();
     const reply = page.locator('.rail-cos');
-    await expect(reply).toContainText('Lease compute for three quarters.');
-    await expect(reply).toContainText('Likely cost and risk');
-    expect((await gameText(page)).intent).toMatch(/Lease compute[\s\S]*Keep it private/);
+    await expect(reply).toContainText('A quiet look at their work is a coin toss');
+    await expect(reply).not.toContainText('Likely cost and risk');
+    expect((await gameText(page)).intent).toMatch(/Quietly find out what[\s\S]*Keep it private/);
     expect((await gameText(page)).playerOrders).toEqual([]);
   });
 

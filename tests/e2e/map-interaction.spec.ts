@@ -77,7 +77,7 @@ test.describe('Map interaction', () => {
     await expect(inspector.locator('.world-map__dossier-action-btn')).toHaveCount(0);
   });
 
-  test('asset and region cards seed suggested orders', async ({ page }) => {
+  test('asset cards seed suggested orders; region cards offer Talk and Give orders', async ({ page }) => {
     await openMap(page);
     await page.locator('.world-map__asset-marker[data-asset-id="shanghai_compute"]').click();
     const card = page.locator('.world-map__card');
@@ -90,7 +90,8 @@ test.describe('Map interaction', () => {
     await page.locator('.world-map__region-marker[data-region-id="gulf"]').click({ force: true });
     await expect(page.locator('.world-map__card')).toContainText('Gulf');
     await expect(page.locator('.world-map__card')).toContainText('Contested region');
-    await expect(page.locator('.world-map__card [data-order-index]')).toHaveCount(2);
+    await expect(page.locator('.world-map__card [data-region-action]')).toHaveCount(2);
+    await expect(page.locator('.world-map__card [data-region-action="talk"]')).toContainText('Talk to the Gulf sovereign compute fund');
     await expect(page.locator('.world-map__dossier')).toHaveCount(0);
   });
 

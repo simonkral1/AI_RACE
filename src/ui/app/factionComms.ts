@@ -25,6 +25,9 @@ import { ADVISOR_ID, rail } from '../rail/railState.js';
 import { talkOpeners } from '../rail/suggestions.js';
 import type { ContactView, FactionChatMessage, OfferView, ThreadMessage, ThreadView } from '../rail/types.js';
 import { askAdvisor, getAdvisorThread } from './gamemasterPanel.js';
+import { getRegionThread } from '../../ai/regionTalk.js';
+import { isRegionContact } from '../../data/regionProfiles.js';
+import { buildRegionContacts, regionOpeners, retryRegionMessage, sendRegionMessage } from './regionComms.js';
 
 export type FactionChatTarget = { id: string; name: string; type: 'lab' | 'government' };
 
@@ -116,7 +119,7 @@ const rerender = (): void => hooks.renderCommandCenter?.();
 /* ------------------------------------------------------------------ thread data */
 
 const threadFor = (contactId: string): ThreadMessage[] =>
-  contactId === ADVISOR_ID ? getAdvisorThread() : getChatHistoryForFaction(contactId);
+  contactId === ADVISOR_ID ? getAdvisorThread() : isRegionContact(contactId) ? getRegionThread(contactId) : getChatHistoryForFaction(contactId);
 
 const isViewing = (contactId: string): boolean => rail.tab === 'talk' && rail.contact === contactId;
 
@@ -124,7 +127,8 @@ export const markThreadSeen = (contactId: string): void => {
   rail.seen[contactId] = threadFor(contactId).length;
 };
 
-const unreadFor = (contactId: string): number => {
+/** Unread replies in a contact's thread (for the rail, the map and the debug hook). */
+export const unreadFor = (contactId: string): number => {
   if (isViewing(contactId)) return 0;
   const thread = threadFor(contactId);
   const seen = rail.seen[contactId] ?? 0;
@@ -180,7 +184,7 @@ export const buildContacts = (): ContactView[] => {
     role: getFactionIdentity(target.id).kindLabel,
     status: windows.includes(target.id) ? 'Launch window open' : null,
   }));
-  return [advisor, ...others];
+  return [advisor, ...others, ...buildRegionContacts(unreadFor)];
 };
 
 export const buildTalkView = (contacts: ContactView[] = buildContacts()): ThreadView => {
@@ -192,7 +196,7 @@ export const buildTalkView = (contacts: ContactView[] = buildContacts()): Thread
     offers: offersFor(contact.id),
     typing: rail.typing.has(contact.id),
     failure: failure ? { message: failure.message } : null,
-    openers: talkOpeners(app.state, app.playerFactionId, contact.id),
+    openers: contact.kind === 'region' ? regionOpeners(contact.id) : talkOpeners(app.state, app.playerFactionId, contact.id),
     draft: rail.drafts[contact.id] ?? '',
   };
 };
@@ -207,15 +211,15 @@ export const talkBadge = (contacts: ContactView[]): { unread: number; needsYou: 
 
 export const selectContact = (contactId: string): void => {
   rail.contact = contactId;
-  if (contactId !== ADVISOR_ID) app.selectedChatFactionId = contactId;
+  if (contactId !== ADVISOR_ID && !isRegionContact(contactId)) app.selectedChatFactionId = contactId;
   rerender();
 };
 
 /** Switch the rail to Talk, optionally with a contact open. */
 export const openTalk = (contactId?: string): void => {
-  const known = contactId === ADVISOR_ID || getFactionChatTargets().some((target) => target.id === contactId);
+  const known = contactId === ADVISOR_ID || isRegionContact(contactId ?? '') || getFactionChatTargets().some((target) => target.id === contactId);
   if (contactId && known) rail.contact = contactId;
-  if (contactId && contactId !== ADVISOR_ID && known) app.selectedChatFactionId = contactId;
+  if (contactId && contactId !== ADVISOR_ID && !isRegionContact(contactId) && known) app.selectedChatFactionId = contactId;
   rail.tab = 'talk';
   hooks.render(app.state);
 };
@@ -386,6 +390,10 @@ export const sendTalkMessage = (contactId: string, raw: string): void => {
     void askAdvisor(text);
     return;
   }
+  if (isRegionContact(contactId)) {
+    sendRegionMessage(contactId, text);
+    return;
+  }
   appendFactionChatMessage(contactId, { role: 'user', content: text, timestamp: Date.now() });
   const kind = detectAgreement(text);
   if (kind) {
@@ -408,6 +416,10 @@ export const retryTalk = (contactId: string): void => {
   }
   if (contactId === ADVISOR_ID) {
     void askAdvisor(failure.text, true);
+    return;
+  }
+  if (isRegionContact(contactId)) {
+    retryRegionMessage(contactId, failure.text);
     return;
   }
   void requestFactionReply(contactId, failure.text);

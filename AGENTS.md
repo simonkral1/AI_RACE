@@ -224,6 +224,18 @@ The browser reaches it through the Vite proxy (`/api/agents`, `/api/gm`).
     and the situations the player can see (what they do each quarter, when they end). A ruled quarter has no per-action review
     items. `render_game_to_text()` gains `intent`, `lastRuling` and `situations`; `playerOrders` and `playerActionResults` stay for
     `?no_llm=1`.
+  - Regions as actors (`src/data/regionProfiles.ts` holds the five profiles, the one-sentence "wants" line and the contact ids
+    `region:<assetId>`; `server/regionPersonas.ts` builds each persona from them). Talk lists them under "Regions" after the
+    factions; `/api/agents/region-talk` (reply) and `/api/agents/region-open` (a region writes first) are operational, one warm
+    session per game and region. A representative is given only public facts (`regionKnowledge` in `src/ai/regionTalk.ts`: stance
+    in words, public moves on it, public narratives, situations visible to all, generation, public trust, announced windows) and
+    never `riskBias`, opsec or exposure, private narratives or other parties' messages. There is no scripted reply: a failure
+    shows the Retry card. Nothing a region says is applied by the engine: the ruling request has a `regionTalk` section (each
+    stance in words and the player-region conversation since the last ruling, verbatim, capped at `REGION_TALK_CAP`) and the
+    gamemaster prompt has a "REGIONS ARE ACTORS" paragraph. After a ruled quarter at most one region writes first (alignment moved
+    5 or more, or a public situation opened there; `maybeRegionSpeaksFirst`, silent on failure). The map region card has Talk and
+    Give orders buttons, the wants line and the latest event; regions show a marker for a move of 3 or more last quarter and an
+    unread dot (`regionLife.ts`). `render_game_to_text().regions` lists id, label, alignment, lean, unread and movedLastQuarter.
 - `?no_llm=1` makes every agent client return `null` without touching the network. Use it in browser tests
   unless you are explicitly validating live agent behaviour. Mocked `/api/**` routes in `tests/e2e` work as before.
 

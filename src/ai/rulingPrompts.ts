@@ -18,6 +18,7 @@ import type { FactionState, GameState } from '../core/types.js';
 import { erosionSection, governmentSection, ownRiskSection, postureSection, researchSection, rivalLabsSection, trainingRunSection } from './agentContext.js';
 import { offersSection } from './agentOffers.js';
 import { researchChoicesSection } from './researchChoices.js';
+import { regionTalkSection } from './regionTalk.js';
 
 const r1 = (n: number): number => Math.round(n * 10) / 10;
 
@@ -182,6 +183,7 @@ export const buildRulingPrompt = (state: GameState, intents: Intent[]): string =
     globalSafety: r1(state.globalSafety),
     relations: relations(state),
     regions: getRegionEffects(state, 'us_lab_a').regions.map((r) => ({ id: r.assetId, name: r.label, alignment: r1(r.alignment), lean: r.lean })),
+    regionTalk: regionTalkSection(state),
     standingAgreements: campaign.agreements.filter((a) => a.status === 'active' || a.status === 'offered').map((a) => ({ id: a.id, kind: a.kind, proposer: a.proposerId, target: a.targetId, status: a.status, endsTurn: a.endTurn })),
     openSituations: getOpenSituations(state).map((s) => ({ ...situationView(state, s), visibleTo: s.visibleTo })),
     dueFollowUps: dueFollowUps(state, resolving).map((f) => ({ note: f.note, faction: f.factionId ?? null })),
@@ -205,7 +207,7 @@ export const buildChiefOfStaffRequest = (state: GameState, playerId: string, mes
   const payload = {
     quarter: { label: quarterOfTurn(state.turn) },
     orders: messages.map((text, i) => ({ message: i + 1, text })),
-    outputFormat: 'Return JSON only: {"plan":"...","expectation":"...","question":"..."?,"posture":{"capability":N,"safety":N,"products":N}?,"offers":[{"kind":"...","targetFactionId":"..."}]?,"launch":true?}',
+    outputFormat: 'Return JSON only: {"reply":"...","question":"..."?,"posture":{"capability":N,"safety":N,"products":N}?,"offers":[{"kind":"...","targetFactionId":"..."}]?,"launch":true?}',
     ...ownView(state, playerId),
     precedents: buildPrecedents(state, playerId),
     situations: situationsVisibleTo(state, playerId).map((s) => situationView(state, s)),

@@ -3,6 +3,7 @@ import { div, el, span } from '../components/base.js';
 import { icon } from '../icons.js';
 import { factionSigil, getFactionIdentity } from '../factionIdentity.js';
 import { ADVISOR_ID } from './railState.js';
+import { isRegionContact } from '../../data/regionProfiles.js';
 
 /** An icon from icons.ts as an element. */
 export const iconSpan = (name: string, className = 'rail-icon'): HTMLElement => {
@@ -18,12 +19,15 @@ export const typingDots = (label: string): HTMLElement => {
   return node;
 };
 
-/** Round avatar: a faction sigil tinted with its colour, or the analyst icon. */
+/** Round avatar: a faction sigil tinted with its colour, the analyst icon, or a globe for a region. */
 export const avatar = (contactId: string, size = 28): HTMLElement => {
-  const node = span({ className: `rail-avatar${contactId === ADVISOR_ID ? ' rail-avatar--advisor' : ''}` });
+  const region = isRegionContact(contactId);
+  const node = span({ className: `rail-avatar${contactId === ADVISOR_ID ? ' rail-avatar--advisor' : ''}${region ? ' rail-avatar--region' : ''}` });
   node.style.setProperty('--avatar-size', `${size}px`);
   if (contactId === ADVISOR_ID) {
     node.innerHTML = icon('compass');
+  } else if (region) {
+    node.innerHTML = icon('globe');
   } else {
     node.style.setProperty('--fc', getFactionIdentity(contactId).color);
     node.innerHTML = factionSigil(contactId, Math.round(size * 0.62));

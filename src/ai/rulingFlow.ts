@@ -59,6 +59,8 @@ export const requestQuarterRuling = async (state: GameState, intents: Intent[]):
       },
       (raw) => {
         const problems = validateQuarterRuling(state, raw);
+        // Each repair costs a second ruling call, so say why in the console when one happens.
+        if (problems.length) console.info('[ruling] sent back for repair:', problems.join(' | '));
         return problems.length ? { ok: false, message: problems.join('\n') } : { ok: true, value: raw as QuarterRuling };
       },
     );

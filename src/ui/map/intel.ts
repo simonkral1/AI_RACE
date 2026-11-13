@@ -28,6 +28,8 @@ import {
   type ContestedRegionId,
 } from './geography.js';
 import { glyphSpec } from './glyphs.js';
+import { regionProfile } from '../../data/regionProfiles.js';
+import { regionRecentEvent } from '../../ai/regionTalk.js';
 
 export const MAX_GENERATION = 4;
 
@@ -303,6 +305,22 @@ const withArticle = (name: string): string => {
   return `the ${lowerFirstWords.test(first) ? first.toLowerCase() : first}${rest.length ? ` ${rest.join(' ')}` : ''}`;
 };
 
+/** What a tracked region adds to its card: who to talk to, where to give orders, what it wants, and what last happened there. */
+export interface RegionBlock {
+  assetId: string;
+  label: string;
+  /** "Talk to the Dutch trade ministry" opens that contact in the Talk tab. */
+  talk: { contactId: string; label: string };
+  /** "Give orders about Taiwan" opens Orders with the composer seeded. */
+  orders: { label: string; seed: string };
+  /** One sentence on what the region is after. */
+  wants: string;
+  /** The ends of the alignment bar. */
+  blocs: { low: string; high: string };
+  /** The latest thing the player can see that happened there, or null. */
+  recent: string | null;
+}
+
 export interface MapCard {
   kind: 'asset' | 'region';
   id: string;
@@ -318,8 +336,26 @@ export interface MapCard {
   /** Extra muted sentence. */
   note: string | null;
   alignment: number | null;
+  /** Suggested orders for assets that are not contested regions. Empty on a tracked region: it has the two buttons in `region`. */
   orders: string[];
+  region: RegionBlock | null;
 }
+
+/** The region block for a tracked region (one with an alignment), or null. */
+export const regionBlock = (state: GameState, playerId: string, assetId: string): RegionBlock | null => {
+  const profile = regionProfile(assetId);
+  if (!profile) return null;
+  const the = /^(Netherlands|Gulf|EU)$/.test(profile.label) ? `the ${profile.label}` : profile.label;
+  return {
+    assetId,
+    label: profile.label,
+    talk: { contactId: profile.contactId, label: `Talk to ${profile.representative}` },
+    orders: { label: `Give orders about ${the}`, seed: profile.orderSeed },
+    wants: profile.wants,
+    blocs: { low: 'PRC bloc', high: 'US bloc' },
+    recent: regionRecentEvent(state, playerId, assetId),
+  };
+};
 
 const ownerName = (state: GameState, id: string): string => state.factions[id]?.name ?? id;
 
@@ -350,10 +386,8 @@ export const assetCard = (state: GameState, playerId: string, asset: AssetLike):
       if (!mine) orders.push(`Lobby ${owner} over ${target}`);
   }
   // Contested assets: the orders are the region moves the engine understands (court_region, pressure_region).
-  if (alignment !== null && regionLabel) {
-    orders.length = 0;
-    orders.push(...regionOrders(state, playerId, regionLabel));
-  }
+  const block = alignment !== null && regionLabel ? regionBlock(state, playerId, asset.id) : null;
+  if (block) orders.length = 0;
 
   const control = alignment !== null && regionLabel
     ? `${owner}. ${regionLabel}: ${alignmentLabel(alignment).toLowerCase()}`
@@ -370,14 +404,9 @@ export const assetCard = (state: GameState, playerId: string, asset: AssetLike):
     note: [ASSET_GIVES[asset.kind] ? asset.description : null, alignment !== null ? regionEffectNote(state, playerId, asset.id) : null].filter(Boolean).join(' ') || null,
     alignment,
     orders: orders.slice(0, 2),
+    region: block,
   };
 };
-
-/** Two suggested orders on a tracked region: the region moves, in words the player can edit. */
-const regionOrders = (state: GameState, playerId: string, label: string): string[] =>
-  state.factions[playerId]?.type === 'government'
-    ? [`Pressure ${label} to move toward our bloc`, `Court ${label} in public`]
-    : [`Court ${label} to bring it toward our bloc`, `Offer ${label} a partnership on our terms`];
 
 /** What this region does for the player right now, in one or two plain sentences. */
 const regionEffectNote = (state: GameState, playerId: string, assetId: string): string | null => {
@@ -438,6 +467,7 @@ export const regionCard = (state: GameState, playerId: string, id: ContestedRegi
     gives: info.gives,
     note: [inRegion.length ? `Assets here: ${inRegion.map((a) => a.name).join(', ')}.` : null, alignment !== null && inRegion[0] ? regionEffectNote(state, playerId, inRegion[0].id) : null].filter(Boolean).join(' ') || null,
     alignment,
-    orders: alignment !== null ? regionOrders(state, playerId, region.label) : info.orders,
+    orders: alignment !== null ? [] : info.orders,
+    region: alignment !== null ? regionBlock(state, playerId, region.assetIds[0]) : null,
   };
 };

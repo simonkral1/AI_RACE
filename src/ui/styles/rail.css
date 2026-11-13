@@ -595,3 +595,9 @@
 .rail-situation { border-left: 2px solid var(--color-border, #3a4256); padding: 4px 0 4px 10px; margin: 8px 0; }
 .rail-situation__title { font-weight: 600; }
 .rail-situation__meta { opacity: 0.75; font-size: 0.9em; margin-top: 2px; }
+
+/* Chief of staff: a plain reply in the Orders thread, not a card of moves. */
+.rail-cos { max-width: 100%; white-space: normal; }
+.rail-cos__question { margin-top: 8px; color: var(--ink); font-weight: 600; }
+.rail-cos__aside { margin-top: 8px; font-size: 12px; color: var(--text-3, var(--color-muted, #8a93a6)); }
+.rail-cos .rail-move { margin-top: 10px; }

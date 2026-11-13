@@ -222,6 +222,10 @@ export interface CardOptions {
   actionsEnabled: boolean;
   onClose: () => void;
   onOrder: (text: string) => void;
+  /** Tracked regions: open this contact in the Talk tab. */
+  onTalk?: (contactId: string) => void;
+  /** Tracked regions: open Orders with the composer seeded with this opening. */
+  onOrdersAbout?: (seed: string) => void;
 }
 
 export const buildCard = (options: CardOptions): HTMLElement => {
@@ -256,7 +260,8 @@ export const buildCard = (options: CardOptions): HTMLElement => {
     const pin = make('span', 'world-map__alignment-pin');
     pin.style.left = `${50 + Math.max(-100, Math.min(100, card.alignment)) / 2}%`;
     pin.style.background = `rgb(${r}, ${g}, ${b})`;
-    meter.append(make('span', 'world-map__alignment-end', 'PRC'), make('span', 'world-map__alignment-track'), make('span', 'world-map__alignment-end', 'US'));
+    const blocs = card.region?.blocs ?? { low: 'PRC', high: 'US' };
+    meter.append(make('span', 'world-map__alignment-end', blocs.low), make('span', 'world-map__alignment-track'), make('span', 'world-map__alignment-end', blocs.high));
     meter.querySelector('.world-map__alignment-track')?.append(pin);
     facts.append(meter);
   }
@@ -266,9 +271,38 @@ export const buildCard = (options: CardOptions): HTMLElement => {
   gives.append(make('div', 'world-map__dossier-copy', card.gives));
   if (card.note) gives.append(make('div', 'world-map__dossier-copy world-map__dossier-copy--muted', card.note));
   body.append(gives);
+
+  if (card.region) {
+    const wants = section('What they want', 'world-map__region-wants');
+    wants.append(make('div', 'world-map__dossier-copy', card.region.wants));
+    body.append(wants);
+    if (card.region.recent) {
+      const recent = section('Latest here', 'world-map__region-recent');
+      recent.append(make('div', 'world-map__dossier-copy', card.region.recent));
+      body.append(recent);
+    }
+  }
   root.append(body);
 
-  if (options.actionsEnabled && card.orders.length) {
+  if (options.actionsEnabled && card.region) {
+    const { talk, orders } = card.region;
+    const actions = make('div', 'world-map__dossier-actions');
+    const list = make('div', 'world-map__dossier-offer-list');
+    if (options.onTalk) {
+      const onTalk = options.onTalk;
+      const b = button('world-map__dossier-action-btn world-map__dossier-action-btn--chat world-map__dossier-action-btn--region-talk', talk.label, () => onTalk(talk.contactId));
+      b.dataset.regionAction = 'talk';
+      list.append(b);
+    }
+    if (options.onOrdersAbout) {
+      const onOrdersAbout = options.onOrdersAbout;
+      const b = button('world-map__dossier-action-btn world-map__dossier-action-btn--region-orders', orders.label, () => onOrdersAbout(orders.seed));
+      b.dataset.regionAction = 'orders';
+      list.append(b);
+    }
+    actions.append(list);
+    root.append(actions);
+  } else if (options.actionsEnabled && card.orders.length) {
     const actions = make('div', 'world-map__dossier-actions');
     actions.append(make('div', 'world-map__dossier-actions-title', 'Suggested orders'));
     const list = make('div', 'world-map__dossier-offer-list');

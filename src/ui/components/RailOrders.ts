@@ -1,7 +1,7 @@
 /**
- * Orders tab: compute posture, then a conversation with your chief of staff. Write anything, any length. The reply
- * restates the plan, says in words what it will likely cost and risk, and may ask one question. It is an estimate:
- * the gamemaster rules on what you actually do when you advance.
+ * Orders tab: compute posture, then a conversation with your chief of staff. Write anything, any length. Your words
+ * go to the gamemaster as written; the chief of staff only talks them over with you and may ask one question.
+ * The gamemaster rules on what you actually do when you advance.
  */
 import '../styles/rail.css';
 import { div, el, span, button } from './base.js';
@@ -74,12 +74,11 @@ const replyRow = (...children: HTMLElement[]): HTMLElement => {
 };
 
 const renderAnswer = (reply: CosReply, latest: boolean, options: RailOrdersOptions): HTMLElement => {
-  const card = div({ className: 'rail-card rail-orders__prepared rail-cos' });
-  card.appendChild(div({ className: 'rail-cos__plan', text: reply.plan }));
-  card.appendChild(detailRow('Likely cost and risk', reply.expectation));
-  if (reply.launch) card.appendChild(detailRow('Launch', 'These orders announce your deployment window or launch.'));
-  if (latest && options.preparedPosture) card.appendChild(renderPreparedPosture(options, options.preparedPosture));
+  const card = div({ className: 'rail-bubble rail-bubble--them rail-orders__prepared rail-cos' });
+  card.appendChild(div({ className: 'rail-cos__plan', text: reply.reply }));
   if (reply.question) card.appendChild(div({ className: 'rail-cos__question', text: reply.question }));
+  if (reply.launch) card.appendChild(div({ className: 'rail-cos__aside', text: 'These orders announce your deployment window or launch.' }));
+  if (latest && options.preparedPosture) card.appendChild(renderPreparedPosture(options, options.preparedPosture));
   return card;
 };
 
@@ -88,16 +87,14 @@ const renderReply = (options: RailOrdersOptions, callbacks: RailOrdersCallbacks,
   const reply = options.replies[index] ?? null;
   if (reply) {
     const node = renderAnswer(reply, latest, options);
-    if (latest) {
-      const actions = div({ className: 'rail-actions' });
-      const edit = button({ className: 'rail-btn rail-orders__edit', text: 'Edit' }) as HTMLButtonElement;
-      edit.disabled = options.busy;
-      edit.addEventListener('click', () => callbacks.onEditDirective(index));
-      actions.appendChild(edit);
-      node.appendChild(actions);
-      node.appendChild(div({ className: 'rail-card__hint', text: reply.question ? 'Answer below, revise, or advance the quarter. Nothing is decided until you advance.' : 'Add more below, or advance the quarter. The gamemaster decides what happens.' }));
-    }
-    return replyRow(node);
+    if (!latest) return replyRow(node);
+    const actions = div({ className: 'rail-actions' });
+    const edit = button({ className: 'rail-btn rail-orders__edit', text: 'Edit my orders' }) as HTMLButtonElement;
+    edit.disabled = options.busy;
+    edit.addEventListener('click', () => callbacks.onEditDirective(index));
+    actions.appendChild(edit);
+    const hint = div({ className: 'rail-card__hint', text: reply.question ? 'Answer below, change your orders, or advance. Your words go to the gamemaster as you wrote them.' : 'Add more below, or advance. Your words go to the gamemaster as you wrote them.' });
+    return replyRow(node, actions, hint);
   }
   if (!latest) return null;
   if (options.pending) {
@@ -106,7 +103,7 @@ const renderReply = (options: RailOrdersOptions, callbacks: RailOrdersCallbacks,
   const card = div({ className: 'rail-card rail-card--bad rail-orders__failed' });
   card.append(
     div({ className: 'rail-card__title', text: 'Your chief of staff did not answer' }),
-    div({ className: 'rail-card__text', text: options.source === 'error' ? options.note : 'Your orders have not been read yet. Retry to get an estimate.' }),
+    div({ className: 'rail-card__text', text: options.source === 'error' ? options.note : 'Your chief of staff has not replied yet. Your orders still go to the gamemaster as written.' }),
   );
   const actions = div({ className: 'rail-actions' });
   const retry = button({ className: 'rail-btn rail-btn--primary rail-orders__retry', text: 'Retry' }) as HTMLButtonElement;
@@ -126,7 +123,7 @@ const renderThread = (options: RailOrdersOptions, callbacks: RailOrdersCallbacks
     const intro = div({ className: 'rail-card rail-orders__intro' });
     intro.append(
       div({ className: 'rail-card__title', text: 'What do you want to happen this quarter?' }),
-      div({ className: 'rail-card__text', text: 'Write anything, as long as you like: several initiatives, secret work, deals, conditions. Your chief of staff will say back what it understood and what it will likely cost and risk. The gamemaster decides what actually happens when you advance.' }),
+      div({ className: 'rail-card__text', text: 'Write anything, as long as you like: several initiatives, secret work, deals, conditions. There is no list of moves. Your words go to the gamemaster exactly as you wrote them, and it decides what happens when you advance. Your chief of staff will talk them over with you first if you send them.' }),
     );
     thread.appendChild(replyRow(intro));
     return thread;
